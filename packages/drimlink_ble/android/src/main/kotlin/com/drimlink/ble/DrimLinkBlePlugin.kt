@@ -36,7 +36,7 @@ class DrimLinkBlePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "startDualRole", "stopDualRole", "refreshScan" -> result.success(true)
+            "startDualRole", "stopDualRole", "refreshScan", "writeChunksBatch" -> result.success(true)
             else -> result.notImplemented()
         }
     }

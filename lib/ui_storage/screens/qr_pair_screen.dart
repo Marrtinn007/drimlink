@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -9,14 +10,19 @@ import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/drim_primitives.dart';
 
+/// Displays either the user's Personal Pass or a Group Room Pass, and scans both!
 class QrPairScreen extends StatefulWidget {
   final DrimController controller;
   final int initialTab;
+
+  /// When provided, Tab 0 shows this Group Room's 256-bit E2EE invite pass.
+  final GroupRoom? groupPass;
 
   const QrPairScreen({
     super.key,
     required this.controller,
     this.initialTab = 0,
+    this.groupPass,
   });
 
   @override
@@ -84,11 +90,11 @@ class _QrPairScreenState extends State<QrPairScreen> {
     });
 
     try {
-      final PeerContact friend =
-          await widget.controller.addFriendFromQrPayload(raw);
+      final QrScanOutcome outcome =
+          await widget.controller.processScannedQr(raw);
       HapticFeedback.mediumImpact();
       if (!mounted) return;
-      Navigator.of(context).pop(friend);
+      Navigator.of(context).pop(outcome);
     } on FormatException catch (e) {
       HapticFeedback.vibrate();
       if (mounted) {
@@ -119,7 +125,8 @@ class _QrPairScreenState extends State<QrPairScreen> {
 
   void _cycleFinish() {
     final all = DrimFinish.values;
-    final next = all[(all.indexOf(widget.controller.activeFinish) + 1) % all.length];
+    final next =
+        all[(all.indexOf(widget.controller.activeFinish) + 1) % all.length];
     widget.controller.selectFinish(next);
   }
 
@@ -129,15 +136,18 @@ class _QrPairScreenState extends State<QrPairScreen> {
       listenable: widget.controller,
       builder: (context, _) {
         final me = widget.controller.identity!;
+        final grp = widget.groupPass;
         final finish = widget.controller.activeFinish;
-        final qrUri = me.toQrInviteUri();
+        final qrUri = grp != null
+            ? grp.toQrInvite().toQrInviteUri()
+            : me.toQrInviteUri();
         final gutter = DrimTokens.pageGutter(context);
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text(
-              'Offline pass',
-              style: TextStyle(
+            title: Text(
+              grp != null ? 'Group invite pass' : 'Offline pass',
+              style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.3,
@@ -146,7 +156,6 @@ class _QrPairScreenState extends State<QrPairScreen> {
           ),
           body: Column(
             children: [
-              // Tactile Segmented Switcher
               Padding(
                 padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 16),
                 child: ConstrainedBox(
@@ -163,7 +172,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       children: [
                         Expanded(
                           child: _SegmentButton(
-                            label: 'My pass',
+                            label: grp != null ? 'Group pass' : 'My pass',
                             icon: Icons.qr_code_2_rounded,
                             selected: _selectedTab == 0,
                             onTap: () => _switchTab(0),
@@ -172,7 +181,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                         const SizedBox(width: 4),
                         Expanded(
                           child: _SegmentButton(
-                            label: 'Scan friend',
+                            label: 'Scan QR',
                             icon: Icons.center_focus_weak_rounded,
                             selected: _selectedTab == 1,
                             onTap: () => _switchTab(1),
@@ -183,10 +192,23 @@ class _QrPairScreenState extends State<QrPairScreen> {
                   ),
                 ),
               ),
-
               Expanded(
                 child: _selectedTab == 0
-                    ? _buildBackstagePassView(me, finish, qrUri, gutter)
+                    ? _buildBackstagePassView(
+                        title: grp != null ? grp.name : me.nickname,
+                        subtitle: grp != null
+                            ? 'Group room · ${grp.shortTag}'
+                            : 'DrimLink ${me.shortTag}',
+                        keyLabel:
+                            grp != null ? '256-bit group ID' : 'X25519 key ID',
+                        keyId: grp != null ? grp.groupId : me.userId,
+                        avatarBytes:
+                            grp != null ? null : widget.controller.localAvatarBytes,
+                        isGroup: grp != null,
+                        finish: finish,
+                        qrUri: qrUri,
+                        gutter: gutter,
+                      )
                     : _buildScannerView(finish, gutter),
               ),
             ],
@@ -196,55 +218,63 @@ class _QrPairScreenState extends State<QrPairScreen> {
     );
   }
 
-  Widget _buildBackstagePassView(
-    dynamic me,
-    DrimFinish finish,
-    String qrUri,
-    double gutter,
-  ) {
+  Widget _buildBackstagePassView({
+    required String title,
+    required String subtitle,
+    required String keyLabel,
+    required String keyId,
+    required Uint8List? avatarBytes,
+    required bool isGroup,
+    required DrimFinish finish,
+    required String qrUri,
+    required double gutter,
+  }) {
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 28),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 344),
+          constraints: const BoxConstraints(maxWidth: 348),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Physical die-cut festival backstage pass
               CustomPaint(
                 painter: BackstagePassPainter(
                   surfaceColor: DrimColors.surface,
                   borderColor: DrimColors.hairline,
                   accentColor: finish.accent,
-                  dividerY: 368,
+                  dividerY: 374,
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 44, 24, 20),
+                  padding: const EdgeInsets.fromLTRB(22, 44, 22, 20),
                   child: Column(
                     children: [
-                      // Handle + Finish Edition Pill
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Flexible(
+                          DrimAvatar(
+                            label: title,
+                            avatarBytes: avatarBytes,
+                            size: 40,
+                            highlighted: true,
+                            finish: finish,
+                            isGroup: isGroup,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  me.nickname as String,
+                                  title,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 21,
+                                    fontSize: 18,
                                     fontWeight: FontWeight.w600,
-                                    letterSpacing: -0.4,
+                                    letterSpacing: -0.3,
                                     color: DrimColors.inkPrimary,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'DrimLink ${me.shortTag}',
-                                  style: DrimType.meta,
-                                ),
+                                const SizedBox(height: 1),
+                                Text(subtitle, style: DrimType.meta),
                               ],
                             ),
                           ),
@@ -254,7 +284,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                             onTap: _cycleFinish,
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                                horizontal: 9,
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
@@ -273,11 +303,11 @@ class _QrPairScreenState extends State<QrPairScreen> {
                                       color: finish.accent,
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
+                                  const SizedBox(width: 5),
                                   Text(
                                     finish.label,
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w500,
                                       color: finish.accent,
                                     ),
@@ -289,8 +319,6 @@ class _QrPairScreenState extends State<QrPairScreen> {
                         ],
                       ),
                       const SizedBox(height: 20),
-
-                      // High-contrast QR zone
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -306,26 +334,16 @@ class _QrPairScreenState extends State<QrPairScreen> {
                           errorCorrectionLevel: QrErrorCorrectLevel.M,
                         ),
                       ),
-
-                      // Spacer landing cleanly across perforated dividerY = 368
                       const SizedBox(height: 36),
-
-                      // Lower ticket stub: Key ID + Copy URI with animated icon swap
                       Row(
                         children: [
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'X25519 key ID',
-                                  style: DrimType.meta,
-                                ),
+                                Text(keyLabel, style: DrimType.meta),
                                 const SizedBox(height: 2),
-                                Text(
-                                  me.userId as String,
-                                  style: DrimType.monoFigure,
-                                ),
+                                Text(keyId, style: DrimType.monoFigure),
                               ],
                             ),
                           ),
@@ -374,8 +392,10 @@ class _QrPairScreenState extends State<QrPairScreen> {
                 ),
               ),
               const SizedBox(height: DrimTokens.s16),
-              const Text(
-                'Scan each other’s pass on both devices so both sides verify X25519 keys offline',
+              Text(
+                isGroup
+                    ? 'Friends who scan this group pass receive the 256-bit group key and can chat over multi-hop mesh immediately'
+                    : 'Scan each other’s pass on both devices to pair 1-to-1, or scan any friend’s group pass to join their squad',
                 textAlign: TextAlign.center,
                 style: DrimType.meta,
               ),
@@ -412,8 +432,6 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     )
                   else
                     const ColoredBox(color: DrimColors.surface),
-
-                  // Precision L-corner viewfinder brackets
                   Center(
                     child: SizedBox(
                       width: 232,
@@ -423,7 +441,6 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       ),
                     ),
                   ),
-
                   if (_scanError != null)
                     Positioned(
                       left: 16,
@@ -464,7 +481,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
               children: [
                 const Expanded(
                   child: Text(
-                    'Align a friend’s DrimLink pass inside the frame',
+                    'Scans both 1-to-1 friend passes and E2EE group passes',
                     style: DrimType.meta,
                   ),
                 ),
@@ -583,7 +600,6 @@ class _CornerReticlePainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
-    // Top-left
     canvas.drawPath(
       Path()
         ..moveTo(0, len)
@@ -592,7 +608,6 @@ class _CornerReticlePainter extends CustomPainter {
         ..lineTo(len, 0),
       paint,
     );
-    // Top-right
     canvas.drawPath(
       Path()
         ..moveTo(w - len, 0)
@@ -601,7 +616,6 @@ class _CornerReticlePainter extends CustomPainter {
         ..lineTo(w, len),
       paint,
     );
-    // Bottom-right
     canvas.drawPath(
       Path()
         ..moveTo(w, h - len)
@@ -610,7 +624,6 @@ class _CornerReticlePainter extends CustomPainter {
         ..lineTo(w - len, h),
       paint,
     );
-    // Bottom-left
     canvas.drawPath(
       Path()
         ..moveTo(len, h)

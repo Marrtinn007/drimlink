@@ -2,6 +2,23 @@ import Flutter
 import UIKit
 import CoreBluetooth
 
+/// Active high-speed batch transfer job using CoreBluetooth hardware flow control
+/// (.withoutResponse burst window + periodic .withResponse GATT barrier ACK).
+private final class BatchWriteJob {
+  let peripheralId: String
+  let chunks: [Data]
+  var nextIndex: Int = 0
+  var awaitingBarrierAck: Bool = false
+  let barrierInterval: Int = 12
+  let completion: (Error?) -> Void
+
+  init(peripheralId: String, chunks: [Data], completion: @escaping (Error?) -> Void) {
+    self.peripheralId = peripheralId
+    self.chunks = chunks
+    self.completion = completion
+  }
+}
+
 public class DrimLinkBlePlugin: NSObject,
   FlutterPlugin,
   FlutterStreamHandler,
@@ -37,6 +54,7 @@ public class DrimLinkBlePlugin: NSObject,
   private var pendingPrepares: [String: [(Result<[String: Any], Error>) -> Void]] = [:]
   private var pendingPrepareTimers: [String: DispatchWorkItem] = [:]
   private var pendingWrites: [String: (Error?) -> Void] = [:]
+  private var activeBatchJobs: [String: BatchWriteJob] = [:]
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let methodChannel = FlutterMethodChannel(
@@ -73,7 +91,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   private func emitAdapterState() {
     let centralState = stateString(centralManager?.state)
-    let peripheralState = peripheralStateString(peripheralManager?.state)
+    let peripheralState = stateString(peripheralManager?.state)
     let isScanning = centralManager?.isScanning ?? false
     let isAdvertising = peripheralManager?.isAdvertising ?? false
     emitEvent([
@@ -128,6 +146,7 @@ public class DrimLinkBlePlugin: NSObject,
         centralManager?.cancelPeripheralConnection(p)
       }
       discoveredIngressChars.removeAll()
+      activeBatchJobs.removeAll()
       emitAdapterState()
       result(true)
 
@@ -169,10 +188,30 @@ public class DrimLinkBlePlugin: NSObject,
         return
       }
       let withResponse = (args["withResponse"] as? Bool) ?? true
-      writeChunkToPeripheral(peripheralId: peripheralId, data: typedBytes.data, withResponse: withResponse) { err in
+      writeSingleChunk(peripheralId: peripheralId, data: typedBytes.data, withResponse: withResponse) { err in
         DispatchQueue.main.async {
           if let err = err {
             result(FlutterError(code: "WRITE_FAILED", message: err.localizedDescription, details: nil))
+          } else {
+            result(true)
+          }
+        }
+      }
+
+    case "writeChunksBatch":
+      guard let args = call.arguments as? [String: Any],
+            let peripheralId = args["peripheralId"] as? String,
+            let rawList = args["chunks"] as? [FlutterStandardTypedData],
+            !rawList.isEmpty
+      else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing peripheralId or chunks", details: nil))
+        return
+      }
+      let dataChunks = rawList.map { $0.data }
+      writeChunksBatch(peripheralId: peripheralId, chunks: dataChunks) { err in
+        DispatchQueue.main.async {
+          if let err = err {
+            result(FlutterError(code: "BATCH_WRITE_FAILED", message: err.localizedDescription, details: nil))
           } else {
             result(true)
           }
@@ -251,7 +290,6 @@ public class DrimLinkBlePlugin: NSObject,
     if pm.isAdvertising {
       pm.stopAdvertising()
     }
-    // Prefix "DL-" + 16-char userId = 19 ASCII chars (fits cleanly in iOS BLE scan response)
     let advName = "DL-\(localUserId)"
     pm.startAdvertising([
       CBAdvertisementDataServiceUUIDsKey: [sUUID],
@@ -295,11 +333,10 @@ public class DrimLinkBlePlugin: NSObject,
         ])
       }
     }
-    // Apple spec: respond once using the first request object to fulfill the batch
     peripheral.respond(to: first, withResult: .success)
   }
 
-  // MARK: - Central Role (Scanning + GATT Client)
+  // MARK: - Central Role (Scanning + High-Throughput GATT Client)
 
   public func centralManagerDidUpdateState(_ central: CBCentralManager) {
     if central.state == .poweredOn && shouldRunDualRole {
@@ -341,7 +378,6 @@ public class DrimLinkBlePlugin: NSObject,
     let lastEmit = lastDiscoveryEmitAt[pId] ?? 0
     let knownUserId = discoveredPeerUserIds[pId]
 
-    // Throttle duplicate RSSI updates per peer to once every 1.2s
     if now - lastEmit >= 1.2 || (knownUserId == nil) {
       lastDiscoveryEmitAt[pId] = now
       emitEvent([
@@ -353,17 +389,13 @@ public class DrimLinkBlePlugin: NSObject,
       ])
     }
 
-    // If iOS background/crowded RF stripped LocalName, proactively connect gently to read Identity char
     if knownUserId == nil && peripheral.state == .disconnected && pendingPrepares[pId] == nil {
       connectAndPreparePeripheral(peripheralId: pId) { _ in }
     }
   }
 
   private func parseUserId(fromAdvName name: String) -> String? {
-    if name.hasPrefix("DL-") && name.count > 3 {
-      return String(name.dropFirst(3)).lowercased()
-    }
-    if name.hasPrefix("DL:") && name.count > 3 {
+    if (name.hasPrefix("DL-") || name.hasPrefix("DL:")) && name.count > 3 {
       return String(name.dropFirst(3)).lowercased()
     }
     return nil
@@ -393,7 +425,6 @@ public class DrimLinkBlePlugin: NSObject,
       return
     }
 
-    // Fast path: already connected and ingress characteristic ready
     if peripheral.state == .connected,
        discoveredIngressChars[peripheralId] != nil
     {
@@ -440,7 +471,14 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     let maxWithResp = peripheral.maximumWriteValueLength(for: .withResponse)
     let maxWithoutResp = peripheral.maximumWriteValueLength(for: .withoutResponse)
-    let safeMax = max(20, min(512, maxWithResp > 0 ? maxWithResp : maxWithoutResp))
+    // Use the conservative minimum of both modes so hybrid burst + barrier writes always fit MTU
+    let rawMin: Int
+    if maxWithResp > 0 && maxWithoutResp > 0 {
+      rawMin = min(maxWithResp, maxWithoutResp)
+    } else {
+      rawMin = max(maxWithResp, maxWithoutResp)
+    }
+    let safeMax = max(20, min(248, rawMin))
     return [
       "peripheralId": pId,
       "userId": discoveredPeerUserIds[pId] as Any,
@@ -471,6 +509,9 @@ public class DrimLinkBlePlugin: NSObject,
     discoveredIngressChars.removeValue(forKey: pId)
     if let writeCb = pendingWrites.removeValue(forKey: pId) {
       writeCb(error ?? makeError("Disconnected during BLE write"))
+    }
+    if let batch = activeBatchJobs.removeValue(forKey: pId) {
+      batch.completion(error ?? makeError("Disconnected during BLE batch transfer"))
     }
     if pendingPrepares[pId] != nil {
       finishPrepare(
@@ -526,7 +567,6 @@ public class DrimLinkBlePlugin: NSObject,
       return
     }
 
-    // If we still don't know this peer's userId, read the Identity characteristic before completing prepare
     if discoveredPeerUserIds[pId] == nil, let idChar = identityChar {
       peripheral.readValue(for: idChar)
     } else {
@@ -556,10 +596,20 @@ public class DrimLinkBlePlugin: NSObject,
     }
   }
 
-  private func writeChunkToPeripheral(
+  // MARK: - Single & High-Throughput Batch Writes
+
+  private func writeSingleChunk(
     peripheralId: String,
     data: Data,
     withResponse: Bool,
+    completion: @escaping (Error?) -> Void
+  ) {
+    writeChunksBatch(peripheralId: peripheralId, chunks: [data], completion: completion)
+  }
+
+  private func writeChunksBatch(
+    peripheralId: String,
+    chunks: [Data],
     completion: @escaping (Error?) -> Void
   ) {
     connectAndPreparePeripheral(peripheralId: peripheralId) { [weak self] outcome in
@@ -570,30 +620,104 @@ public class DrimLinkBlePlugin: NSObject,
       case .success:
         guard let peripheral = self.peripherals[peripheralId],
               peripheral.state == .connected,
-              let char = self.discoveredIngressChars[peripheralId]
+              self.discoveredIngressChars[peripheralId] != nil
         else {
           completion(self.makeError("Peripheral disconnected before write"))
           return
         }
+        let job = BatchWriteJob(
+          peripheralId: peripheralId,
+          chunks: chunks,
+          completion: completion
+        )
+        self.activeBatchJobs[peripheralId] = job
+        self.pumpBatchJob(peripheral: peripheral)
+      }
+    }
+  }
 
-        if withResponse && char.properties.contains(.write) {
-          self.pendingWrites[peripheralId] = completion
-          peripheral.writeValue(data, for: char, type: .withResponse)
-        } else if char.properties.contains(.writeWithoutResponse) {
-          peripheral.writeValue(data, for: char, type: .withoutResponse)
-          completion(nil)
-        } else {
-          self.pendingWrites[peripheralId] = completion
-          peripheral.writeValue(data, for: char, type: .withResponse)
+  private func pumpBatchJob(peripheral: CBPeripheral) {
+    let pId = peripheral.identifier.uuidString
+    guard let job = activeBatchJobs[pId],
+          let char = discoveredIngressChars[pId]
+    else { return }
+
+    if job.awaitingBarrierAck {
+      return
+    }
+
+    if job.nextIndex >= job.chunks.count {
+      activeBatchJobs.removeValue(forKey: pId)
+      job.completion(nil)
+      return
+    }
+
+    let canWithoutResp = char.properties.contains(.writeWithoutResponse)
+    let canWithResp = char.properties.contains(.write)
+
+    while job.nextIndex < job.chunks.count {
+      let idx = job.nextIndex
+      let isLast = (idx == job.chunks.count - 1)
+      let isBarrier = isLast || ((idx + 1) % job.barrierInterval == 0) || !canWithoutResp
+
+      if isBarrier && canWithResp {
+        job.awaitingBarrierAck = true
+        job.nextIndex += 1
+        peripheral.writeValue(job.chunks[idx], for: char, type: .withResponse)
+        emitProgressIfNeeded(pId: pId, sent: job.nextIndex, total: job.chunks.count)
+        return
+      } else if canWithoutResp {
+        if !peripheral.canSendWriteWithoutResponse {
+          // Wait for CoreBluetooth hardware TX buffer callback peripheralIsReady(toSendWriteWithoutResponse:)
+          return
+        }
+        job.nextIndex += 1
+        peripheral.writeValue(job.chunks[idx], for: char, type: .withoutResponse)
+        if job.nextIndex % 6 == 0 || isLast {
+          emitProgressIfNeeded(pId: pId, sent: job.nextIndex, total: job.chunks.count)
+        }
+        if isLast {
+          activeBatchJobs.removeValue(forKey: pId)
+          job.completion(nil)
+          return
         }
       }
     }
   }
 
+  private func emitProgressIfNeeded(pId: String, sent: Int, total: Int) {
+    guard total > 4 else { return }
+    emitEvent([
+      "type": "transferProgress",
+      "peripheralId": pId,
+      "sentChunks": sent,
+      "totalChunks": total
+    ])
+  }
+
+  public func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+    pumpBatchJob(peripheral: peripheral)
+  }
+
   public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
     let pId = peripheral.identifier.uuidString
-    if let cb = pendingWrites.removeValue(forKey: pId) {
-      cb(error)
+    if let singleCb = pendingWrites.removeValue(forKey: pId) {
+      singleCb(error)
+      return
+    }
+    if let job = activeBatchJobs[pId] {
+      if let error = error {
+        activeBatchJobs.removeValue(forKey: pId)
+        job.completion(error)
+        return
+      }
+      job.awaitingBarrierAck = false
+      if job.nextIndex >= job.chunks.count {
+        activeBatchJobs.removeValue(forKey: pId)
+        job.completion(nil)
+      } else {
+        pumpBatchJob(peripheral: peripheral)
+      }
     }
   }
 
@@ -614,9 +738,5 @@ public class DrimLinkBlePlugin: NSObject,
     case .unknown: fallthrough
     @unknown default: return "unknown"
     }
-  }
-
-  private func peripheralStateString(_ state: CBManagerState?) -> String {
-    return stateString(state)
   }
 }

@@ -43,7 +43,6 @@ class ByteCodec {
 
 /// The local user's cryptographic identity (stored offline on device).
 class LocalIdentity {
-  /// 16-char lowercase hex (8 bytes) derived from SHA-256(publicKeyBytes)[0..8].
   final String userId;
   final String nickname;
   final Uint8List publicKeyBytes;
@@ -57,12 +56,9 @@ class LocalIdentity {
   });
 
   Uint8List get userIdBytes => ByteCodec.fromHex(userId);
-
   String get publicKeyBase64Url => ByteCodec.toBase64UrlNoPad(publicKeyBytes);
-
   String get shortTag => '#${userId.substring(0, 6).toUpperCase()}';
 
-  /// Compact offline QR invite URI (~95 chars -> fast low-density QR scan in dark venues).
   String toQrInviteUri() {
     return Uri(
       scheme: 'drimlink',
@@ -77,7 +73,7 @@ class LocalIdentity {
   }
 }
 
-/// Parsed friend invitation scanned from a DrimLink QR code.
+/// Parsed 1-to-1 friend invitation scanned from a DrimLink QR pass.
 class PeerQrInvite {
   final String userId;
   final String nickname;
@@ -104,7 +100,6 @@ class PeerQrInvite {
       if (id.length != 16 || name.isEmpty || pkRaw.isEmpty) {
         return null;
       }
-      // Validate hex format
       final idBytes = ByteCodec.fromHex(id);
       if (idBytes.length != 8) return null;
 
@@ -120,6 +115,156 @@ class PeerQrInvite {
     } catch (_) {
       return null;
     }
+  }
+}
+
+/// Offline E2EE Group Pass containing an 8-byte Group ID and 256-bit Symmetric Key.
+class GroupQrInvite {
+  /// 16-char lowercase hex (8 bytes — maps cleanly into MeshPacket's 8-byte recipient slot).
+  final String groupId;
+  final String groupName;
+
+  /// 32-byte (256-bit) symmetric group master key.
+  final Uint8List secretKeyBytes;
+
+  const GroupQrInvite({
+    required this.groupId,
+    required this.groupName,
+    required this.secretKeyBytes,
+  });
+
+  Uint8List get groupIdBytes => ByteCodec.fromHex(groupId);
+  String get shortTag => '#G-${groupId.substring(0, 4).toUpperCase()}';
+
+  String toQrInviteUri() {
+    return Uri(
+      scheme: 'drimlink',
+      host: 'group',
+      queryParameters: {
+        'v': '1',
+        'gid': groupId,
+        'name': groupName,
+        'gk': ByteCodec.toBase64UrlNoPad(secretKeyBytes),
+      },
+    ).toString();
+  }
+
+  static GroupQrInvite? tryParse(String raw) {
+    try {
+      final uri = Uri.parse(raw.trim());
+      if (uri.scheme != 'drimlink' || uri.host != 'group') {
+        return null;
+      }
+      final gid = (uri.queryParameters['gid'] ?? '').trim().toLowerCase();
+      final name = (uri.queryParameters['name'] ?? '').trim();
+      final gkRaw = (uri.queryParameters['gk'] ?? '').trim();
+
+      if (gid.length != 16 || name.isEmpty || gkRaw.isEmpty) {
+        return null;
+      }
+      final gidBytes = ByteCodec.fromHex(gid);
+      if (gidBytes.length != 8) return null;
+
+      final gkBytes = ByteCodec.fromBase64Url(gkRaw);
+      if (gkBytes.length != 32) return null;
+
+      final safeName = name.length > 36 ? name.substring(0, 36) : name;
+      return GroupQrInvite(
+        groupId: gid,
+        groupName: safeName,
+        secretKeyBytes: gkBytes,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Content kinds carried inside E2EE encrypted payloads.
+enum RichMessageKind {
+  text,
+  image,
+  pin,
+  sos,
+  profile;
+
+  static RichMessageKind fromWire(String? raw) {
+    for (final k in RichMessageKind.values) {
+      if (k.name == raw) return k;
+    }
+    return RichMessageKind.text;
+  }
+}
+
+/// Structured inner payload encrypted inside ChaCha20-Poly1305 ciphertext.
+/// Backwards-compatible with plain UTF-8 text strings sent by v1 nodes.
+class RichPayloadEnvelope {
+  static const String _magicPrefix = '{"dl2":1,';
+
+  final RichMessageKind kind;
+  final String text;
+  final String? senderName;
+  final Uint8List? imageBytes;
+  final String? spotLabel;
+  final Uint8List? avatarBytes;
+
+  const RichPayloadEnvelope({
+    required this.kind,
+    this.text = '',
+    this.senderName,
+    this.imageBytes,
+    this.spotLabel,
+    this.avatarBytes,
+  });
+
+  String encodeToPlaintext() {
+    // Keep pure 1-to-1 text compact if no extra metadata is attached
+    if (kind == RichMessageKind.text &&
+        senderName == null &&
+        imageBytes == null &&
+        spotLabel == null &&
+        avatarBytes == null) {
+      return text;
+    }
+    final map = <String, dynamic>{
+      'dl2': 1,
+      'k': kind.name,
+      if (text.isNotEmpty) 't': text,
+      if (senderName != null && senderName!.isNotEmpty) 'n': senderName,
+      if (spotLabel != null && spotLabel!.isNotEmpty) 's': spotLabel,
+      if (imageBytes != null) 'img': base64Encode(imageBytes!),
+      if (avatarBytes != null) 'av': base64Encode(avatarBytes!),
+    };
+    return jsonEncode(map);
+  }
+
+  static RichPayloadEnvelope decodeFromPlaintext(String clearText) {
+    if (clearText.startsWith(_magicPrefix) ||
+        (clearText.startsWith('{') && clearText.contains('"dl2":1'))) {
+      try {
+        final map = jsonDecode(clearText) as Map<String, dynamic>;
+        if (map['dl2'] == 1) {
+          final imgB64 = map['img'] as String?;
+          final avB64 = map['av'] as String?;
+          return RichPayloadEnvelope(
+            kind: RichMessageKind.fromWire(map['k'] as String?),
+            text: (map['t'] as String?) ?? '',
+            senderName: map['n'] as String?,
+            spotLabel: map['s'] as String?,
+            imageBytes:
+                imgB64 != null ? Uint8List.fromList(base64Decode(imgB64)) : null,
+            avatarBytes:
+                avB64 != null ? Uint8List.fromList(base64Decode(avB64)) : null,
+          );
+        }
+      } catch (_) {
+        // Fallback to plain text
+      }
+    }
+    return RichPayloadEnvelope(
+      kind: RichMessageKind.text,
+      text: clearText,
+    );
   }
 }
 

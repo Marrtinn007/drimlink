@@ -31,7 +31,9 @@
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>DrimLink uses Bluetooth peripheral mode so nearby friends can deliver encrypted messages offline.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>DrimLink uses the camera to scan friend QR codes and exchange public keys offline.</string>
+	<string>DrimLink uses the camera to scan friend and group QR passes and capture photos to send offline.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

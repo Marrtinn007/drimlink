@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../ble_transport/ble_transport_service.dart';
@@ -7,19 +8,25 @@ import '../identity_crypto/identity_models.dart';
 import 'dedup_cache.dart';
 import 'mesh_packet.dart';
 
-/// Callback signature resolving a known friend's 32-byte X25519 public key by User ID.
 typedef PeerPublicKeyLookup = Future<Uint8List?> Function(String userId);
+typedef GroupSecretKeyLookup = Future<Uint8List?> Function(String groupId);
 
 class IncomingDecryptedMessage {
   final String msgId;
   final String senderUserId;
-  final String plaintext;
+
+  /// Non-null when delivered to an Offline E2EE Group Room.
+  final String? groupId;
+  final RichPayloadEnvelope envelope;
+  final int hopCount;
   final DateTime receivedAt;
 
   const IncomingDecryptedMessage({
     required this.msgId,
     required this.senderUserId,
-    required this.plaintext,
+    this.groupId,
+    required this.envelope,
+    required this.hopCount,
     required this.receivedAt,
   });
 }
@@ -27,32 +34,40 @@ class IncomingDecryptedMessage {
 class DeliveryReceiptEvent {
   final String acknowledgedMsgId;
   final String fromUserId;
+  final int hopCount;
   final DateTime receivedAt;
 
   const DeliveryReceiptEvent({
     required this.acknowledgedMsgId,
     required this.fromUserId,
+    required this.hopCount,
     required this.receivedAt,
   });
 }
 
-/// Coordinates packet encryption, deduplication, direct BLE delivery (Phase 1),
-/// and multi-hop TTL forwarding (Phase 2 ready).
+/// Phase 2 Multi-Hop Mesh Router with 2.4 GHz collision-avoidance jitter,
+/// zero-knowledge packet bridging, and Offline E2EE Group broadcast routing.
 class MeshRouterService {
+  static final Random _rng = Random.secure();
+
   final CryptoService _crypto;
   final BleTransportService _transport;
   final PeerPublicKeyLookup _peerKeyLookup;
+  final GroupSecretKeyLookup _groupKeyLookup;
   final SeenMessageCache _seenCache;
 
-  /// Phase 1: Direct P2P (`enableMultiHopRelay = false`, `defaultTtl = 1`).
-  /// Phase 2: Flip `enableMultiHopRelay = true` & `defaultTtl = 5`.
-  final bool enableMultiHopRelay;
-  final int defaultTtl;
+  bool enableMultiHopRelay;
+  int defaultTtl;
+
+  /// Set to `false` in unit simulations for instant deterministic forwarding.
+  final bool enableCollisionJitter;
 
   final StreamController<IncomingDecryptedMessage> _messageController =
       StreamController<IncomingDecryptedMessage>.broadcast();
   final StreamController<DeliveryReceiptEvent> _ackController =
       StreamController<DeliveryReceiptEvent>.broadcast();
+  final StreamController<int> _relayRewardController =
+      StreamController<int>.broadcast();
 
   StreamSubscription<Uint8List>? _packetSub;
 
@@ -60,28 +75,35 @@ class MeshRouterService {
     required CryptoService crypto,
     required BleTransportService transport,
     required PeerPublicKeyLookup peerKeyLookup,
+    GroupSecretKeyLookup? groupKeyLookup,
     SeenMessageCache? seenCache,
-    this.enableMultiHopRelay = false,
-    this.defaultTtl = 1,
+    this.enableMultiHopRelay = true,
+    this.defaultTtl = 6,
+    this.enableCollisionJitter = true,
   })  : _crypto = crypto,
         _transport = transport,
         _peerKeyLookup = peerKeyLookup,
-        _seenCache = seenCache ?? SeenMessageCache();
+        _groupKeyLookup = groupKeyLookup ?? ((_) async => null),
+        _seenCache = seenCache ?? SeenMessageCache(maxEntries: 2048);
 
   Stream<IncomingDecryptedMessage> get incomingMessages =>
       _messageController.stream;
   Stream<DeliveryReceiptEvent> get deliveryReceipts => _ackController.stream;
 
+  /// Emits `+1` every time this device acts as a zero-knowledge bridge for another concertgoer.
+  Stream<int> get onPacketRelayed => _relayRewardController.stream;
+
   void startListening() {
-    _packetSub ??= _transport.incomingPacketsStream.listen(_onRawPacketReceived);
+    _packetSub ??=
+        _transport.incomingPacketsStream.listen(_onRawPacketReceived);
   }
 
-  /// Encrypts [plaintext] end-to-end for [recipientUserId] and sends over BLE.
-  /// Returns the generated 16-char hex `msgId`.
-  Future<String> sendEncryptedChat({
+  /// Encrypts and routes a 1-to-1 RichPayloadEnvelope (text, image, pin, SOS, or avatar sync).
+  /// Uses Direct BLE when the friend is 1 hop away, or Multi-Hop Mesh Relay across nearby nodes!
+  Future<String> sendDirectEnvelope({
     required String recipientUserId,
     required Uint8List recipientPublicKeyBytes,
-    required String plaintext,
+    required RichPayloadEnvelope envelope,
     String? existingMsgIdHex,
   }) async {
     final me = _crypto.currentIdentity;
@@ -105,15 +127,17 @@ class MeshRouterService {
     );
 
     final encrypted = await _crypto.encryptForPeer(
-      plaintext: plaintext,
+      plaintext: envelope.encodeToPlaintext(),
       recipientUserId: recipientUserId,
       recipientPublicKeyBytes: recipientPublicKeyBytes,
       aad: aad,
     );
 
+    final effectiveTtl = enableMultiHopRelay ? defaultTtl : 1;
     final packet = MeshPacket(
       packetType: MeshPacketType.chat,
-      ttl: defaultTtl,
+      ttl: effectiveTtl,
+      initialTtl: effectiveTtl,
       msgIdBytes: msgIdBytes,
       senderIdBytes: senderIdBytes,
       recipientIdBytes: recipientIdBytes,
@@ -125,21 +149,86 @@ class MeshRouterService {
     _seenCache.markIfNew(msgIdHex);
     final encoded = packet.encode();
 
-    if (enableMultiHopRelay && !_transport.isUserNearby(recipientUserId)) {
+    if (_transport.isUserNearby(recipientUserId)) {
+      await _transport.sendDirectPacket(
+        targetUserId: recipientUserId,
+        packetBytes: encoded,
+      );
+    } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
       final sent = await _transport.broadcastPacket(
         packetBytes: encoded,
         excludeUserIds: {me.userId},
       );
       if (sent == 0) {
-        throw StateError('No nearby DrimLink nodes in range to relay.');
+        throw StateError('No nearby mesh nodes available to relay');
       }
     } else {
+      // Final attempt: direct probe in case peer's AdvName wasn't parsed yet
       await _transport.sendDirectPacket(
         targetUserId: recipientUserId,
         packetBytes: encoded,
       );
     }
 
+    return msgIdHex;
+  }
+
+  /// Encrypts and broadcasts a Group Room message/photo/pin across the BLE mesh.
+  Future<String> sendGroupEnvelope({
+    required String groupId,
+    required Uint8List groupSecretKeyBytes,
+    required RichPayloadEnvelope envelope,
+    String? existingMsgIdHex,
+  }) async {
+    final me = _crypto.currentIdentity;
+    if (me == null) {
+      throw StateError('Identity not initialized');
+    }
+
+    final msgIdBytes = existingMsgIdHex != null
+        ? ByteCodec.fromHex(existingMsgIdHex)
+        : MeshPacket.generateRandomMsgId();
+    final msgIdHex = ByteCodec.toHex(msgIdBytes);
+    final senderIdBytes = me.userIdBytes;
+    final groupIdBytes = ByteCodec.fromHex(groupId);
+
+    final aad = CryptoService.buildPacketAad(
+      protocolVersion: MeshPacket.currentVersion,
+      packetType: MeshPacketType.groupChat,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: groupIdBytes,
+    );
+
+    final encrypted = await _crypto.encryptForGroup(
+      plaintext: envelope.encodeToPlaintext(),
+      groupId: groupId,
+      groupSecretKeyBytes: groupSecretKeyBytes,
+      msgIdBytes: msgIdBytes,
+      aad: aad,
+    );
+
+    final effectiveTtl = enableMultiHopRelay ? defaultTtl : 1;
+    final packet = MeshPacket(
+      packetType: MeshPacketType.groupChat,
+      ttl: effectiveTtl,
+      initialTtl: effectiveTtl,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: groupIdBytes,
+      nonce: encrypted.nonce,
+      mac: encrypted.mac,
+      ciphertext: encrypted.ciphertext,
+    );
+
+    _seenCache.markIfNew(msgIdHex);
+    final sent = await _transport.broadcastPacket(
+      packetBytes: packet.encode(),
+      excludeUserIds: {me.userId},
+    );
+    if (sent == 0) {
+      throw StateError('No nearby DrimLink devices in Bluetooth range');
+    }
     return msgIdHex;
   }
 
@@ -150,33 +239,113 @@ class MeshRouterService {
     final packet = MeshPacket.tryDecode(rawBytes);
     if (packet == null) return;
 
-    // Drop duplicates immediately (prevents replay & mesh storms)
+    // 1. Deduplicate via bounded LRU cache (stops loops & broadcast storms)
     if (!_seenCache.markIfNew(packet.msgIdHex)) {
       return;
     }
 
-    // Ignore packets originating from ourselves
     if (packet.senderIdHex == me.userId) {
       return;
     }
 
-    // Case 1: Packet is addressed to us -> Authenticate & Decrypt
-    if (packet.recipientIdHex == me.userId) {
-      await _handlePacketForMe(packet);
+    // 2. Group Broadcast Packet: decrypt if we belong to group, AND forward to mesh neighbors!
+    if (packet.packetType == MeshPacketType.groupChat) {
+      await _tryDecryptGroupPacket(packet);
+      if (enableMultiHopRelay && packet.ttl > 1) {
+        unawaited(_relayToMeshNeighbors(packet, myUserId: me.userId));
+      }
       return;
     }
 
-    // Case 2: Addressed to another node (Phase 2 Multi-Hop Relay hook)
+    // 3. Direct / Multi-Hop 1-to-1 Packet addressed to us
+    if (packet.recipientIdHex == me.userId) {
+      await _handleDirectPacketForMe(packet);
+      return;
+    }
+
+    // 4. Addressed to someone else -> Zero-Knowledge Multi-Hop Relay Bridge!
     if (enableMultiHopRelay && packet.ttl > 1) {
-      final relayed = packet.decrementTtl();
-      await _transport.broadcastPacket(
-        packetBytes: relayed.encode(),
-        excludeUserIds: {me.userId, packet.senderIdHex},
-      );
+      await _relayToMeshNeighbors(packet, myUserId: me.userId);
     }
   }
 
-  Future<void> _handlePacketForMe(MeshPacket packet) async {
+  Future<void> _relayToMeshNeighbors(
+    MeshPacket packet, {
+    required String myUserId,
+  }) async {
+    // Randomized 2.4 GHz collision-avoidance backoff (55..220ms) for high-density crowds
+    if (enableCollisionJitter) {
+      await Future<void>.delayed(
+        Duration(milliseconds: 55 + _rng.nextInt(165)),
+      );
+    }
+
+    final relayed = packet.decrementTtl();
+    if (relayed.ttl <= 0) return;
+
+    try {
+      // Fast-path: if the final 1-to-1 recipient is right next to us, deliver straight to them!
+      if (relayed.packetType != MeshPacketType.groupChat &&
+          _transport.isUserNearby(relayed.recipientIdHex)) {
+        await _transport.sendDirectPacket(
+          targetUserId: relayed.recipientIdHex,
+          packetBytes: relayed.encode(),
+        );
+        if (!_relayRewardController.isClosed) {
+          _relayRewardController.add(1);
+        }
+        return;
+      }
+
+      final count = await _transport.broadcastPacket(
+        packetBytes: relayed.encode(),
+        excludeUserIds: {myUserId, packet.senderIdHex},
+      );
+      if (count > 0 && !_relayRewardController.isClosed) {
+        _relayRewardController.add(1);
+      }
+    } catch (e) {
+      debugPrint('Mesh relay forward skipped: $e');
+    }
+  }
+
+  Future<void> _tryDecryptGroupPacket(MeshPacket packet) async {
+    final groupKey = await _groupKeyLookup(packet.recipientIdHex);
+    if (groupKey == null) {
+      // We are not a member of this group — cannot read it, only relay blindly
+      return;
+    }
+    try {
+      final clearText = await _crypto.decryptFromGroup(
+        payload: EncryptedPayload(
+          nonce: packet.nonce,
+          mac: packet.mac,
+          ciphertext: packet.ciphertext,
+        ),
+        groupId: packet.recipientIdHex,
+        senderUserId: packet.senderIdHex,
+        groupSecretKeyBytes: groupKey,
+        msgIdBytes: packet.msgIdBytes,
+        aad: packet.aadBytes,
+      );
+
+      final env = RichPayloadEnvelope.decodeFromPlaintext(clearText);
+      _messageController.add(
+        IncomingDecryptedMessage(
+          msgId: packet.msgIdHex,
+          senderUserId: packet.senderIdHex,
+          groupId: packet.recipientIdHex,
+          envelope: env,
+          hopCount: packet.hopCount,
+          receivedAt: DateTime.now(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Group AEAD verification failed for ${packet.msgIdHex}: $e');
+    }
+  }
+
+  Future<void> _handleDirectPacketForMe(MeshPacket packet) async {
     final senderPubKey = await _peerKeyLookup(packet.senderIdHex);
     if (senderPubKey == null) {
       debugPrint(
@@ -198,33 +367,41 @@ class MeshRouterService {
       );
 
       if (packet.packetType == MeshPacketType.chat) {
+        final env = RichPayloadEnvelope.decodeFromPlaintext(clearText);
         _messageController.add(
           IncomingDecryptedMessage(
             msgId: packet.msgIdHex,
             senderUserId: packet.senderIdHex,
-            plaintext: clearText,
+            envelope: env,
+            hopCount: packet.hopCount,
             receivedAt: DateTime.now(),
           ),
         );
-        // Send authenticated E2EE delivery receipt back to sender (best-effort)
-        unawaited(_sendDeliveryAck(
-          toUserId: packet.senderIdHex,
-          toPublicKeyBytes: senderPubKey,
-          ackedMsgIdHex: packet.msgIdHex,
-        ));
+        if (env.kind != RichMessageKind.profile) {
+          unawaited(
+            _sendDeliveryAck(
+              toUserId: packet.senderIdHex,
+              toPublicKeyBytes: senderPubKey,
+              ackedMsgIdHex: packet.msgIdHex,
+            ),
+          );
+        }
       } else if (packet.packetType == MeshPacketType.deliveryAck) {
         if (clearText.length == 16) {
           _ackController.add(
             DeliveryReceiptEvent(
               acknowledgedMsgId: clearText.toLowerCase(),
               fromUserId: packet.senderIdHex,
+              hopCount: packet.hopCount,
               receivedAt: DateTime.now(),
             ),
           );
         }
       }
     } catch (e) {
-      debugPrint('AEAD authentication/decryption failed for ${packet.msgIdHex}: $e');
+      debugPrint(
+        'AEAD authentication/decryption failed for ${packet.msgIdHex}: $e',
+      );
     }
   }
 
@@ -251,9 +428,11 @@ class MeshRouterService {
         recipientPublicKeyBytes: toPublicKeyBytes,
         aad: aad,
       );
+      final effectiveTtl = enableMultiHopRelay ? defaultTtl : 1;
       final ackPacket = MeshPacket(
         packetType: MeshPacketType.deliveryAck,
-        ttl: defaultTtl,
+        ttl: effectiveTtl,
+        initialTtl: effectiveTtl,
         msgIdBytes: ackPacketId,
         senderIdBytes: me.userIdBytes,
         recipientIdBytes: ByteCodec.fromHex(toUserId),
@@ -262,12 +441,21 @@ class MeshRouterService {
         ciphertext: encrypted.ciphertext,
       );
       _seenCache.markIfNew(ackPacket.msgIdHex);
-      await _transport.sendDirectPacket(
-        targetUserId: toUserId,
-        packetBytes: ackPacket.encode(),
-      );
+      final encoded = ackPacket.encode();
+
+      if (_transport.isUserNearby(toUserId)) {
+        await _transport.sendDirectPacket(
+          targetUserId: toUserId,
+          packetBytes: encoded,
+        );
+      } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
+        await _transport.broadcastPacket(
+          packetBytes: encoded,
+          excludeUserIds: {me.userId},
+        );
+      }
     } catch (_) {
-      // Delivery receipt is best-effort; never disrupt incoming message flow
+      // Delivery receipt is best-effort
     }
   }
 
@@ -275,5 +463,6 @@ class MeshRouterService {
     await _packetSub?.cancel();
     await _messageController.close();
     await _ackController.close();
+    await _relayRewardController.close();
   }
 }

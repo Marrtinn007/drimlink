@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/foundation.dart';
 
@@ -37,8 +38,10 @@ class NearbyBlePeer {
   }
 }
 
-/// High-level BLE Dual-Role Transport Orchestrator (Central + Peripheral + Framing).
+/// High-level BLE Dual-Role Transport Orchestrator (Central + Peripheral + High-Speed Batch Framing).
 class BleTransportService {
+  static final Random _rng = Random.secure();
+
   final DrimLinkBle _nativeBle;
   final ChunkReassembler _reassembler = ChunkReassembler();
 
@@ -50,6 +53,8 @@ class BleTransportService {
       StreamController<DrimBleStateEvent>.broadcast();
   final StreamController<Uint8List> _incomingPacketController =
       StreamController<Uint8List>.broadcast();
+  final StreamController<double> _txProgressController =
+      StreamController<double>.broadcast();
 
   StreamSubscription<DrimBleEvent>? _eventSub;
   Timer? _pruneTimer;
@@ -69,10 +74,13 @@ class BleTransportService {
 
   Stream<List<NearbyBlePeer>> get nearbyPeersStream => _nearbyController.stream;
   Stream<DrimBleStateEvent> get stateStream => _stateController.stream;
-  Stream<Uint8List> get incomingPacketsStream => _incomingPacketController.stream;
+  Stream<Uint8List> get incomingPacketsStream =>
+      _incomingPacketController.stream;
+  Stream<double> get transferProgressStream => _txProgressController.stream;
 
   DrimBleStateEvent get currentState => _lastState;
   List<NearbyBlePeer> get currentNearbyPeers => _sortedActivePeers();
+  bool get hasAnyNearbyPeers => _sortedActivePeers().isNotEmpty;
 
   bool isUserNearby(String userId) {
     final target = userId.toLowerCase();
@@ -99,7 +107,6 @@ class BleTransportService {
     return best;
   }
 
-  /// Starts BLE Central scanning and Peripheral GATT Server advertising simultaneously.
   Future<void> start({required String localUserId}) async {
     _localUserId = localUserId.toLowerCase();
     _eventSub ??= _nativeBle.events.listen(_handleNativeEvent);
@@ -127,8 +134,7 @@ class BleTransportService {
     await _nativeBle.stopDualRole();
   }
 
-  /// Sends a serialized [packetBytes] directly to [targetUserId] over BLE.
-  /// Serialized via an async mutex so chunk writes never interleave.
+  /// Sends [packetBytes] directly to [targetUserId] over BLE using high-speed batch transfer.
   Future<void> sendDirectPacket({
     required String targetUserId,
     required Uint8List packetBytes,
@@ -136,7 +142,7 @@ class BleTransportService {
     final completer = Completer<void>();
     _sendChain = _sendChain.then((_) async {
       try {
-        await _executeDirectSend(
+        await _executeDirectSendWithRetry(
           targetUserId: targetUserId.toLowerCase(),
           packetBytes: packetBytes,
         );
@@ -148,10 +154,29 @@ class BleTransportService {
     return completer.future;
   }
 
-  /// Broadcasts [packetBytes] to all nearby DrimLink peers (used by Phase 2 multi-hop relay).
+  /// Broadcasts [packetBytes] to all nearby DrimLink peers (used by Group Chat & Multi-Hop Relay).
   Future<int> broadcastPacket({
     required Uint8List packetBytes,
     Set<String> excludeUserIds = const {},
+  }) {
+    final completer = Completer<int>();
+    _sendChain = _sendChain.then((_) async {
+      try {
+        final count = await _executeBroadcast(
+          packetBytes: packetBytes,
+          excludeUserIds: excludeUserIds,
+        );
+        completer.complete(count);
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<int> _executeBroadcast({
+    required Uint8List packetBytes,
+    required Set<String> excludeUserIds,
   }) async {
     final peers = _sortedActivePeers();
     var deliveredCount = 0;
@@ -173,11 +198,35 @@ class BleTransportService {
     return deliveredCount;
   }
 
-  Future<void> _executeDirectSend({
+  Future<void> _executeDirectSendWithRetry({
     required String targetUserId,
     required Uint8List packetBytes,
   }) async {
-    // 1. Fast path: we already mapped targetUserId -> peripheralId from scan/identity read
+    Object? lastErr;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        // Randomized backoff jitter (160..340ms) mitigates 2.4 GHz crowd collisions
+        await Future<void>.delayed(
+          Duration(milliseconds: 160 + _rng.nextInt(180)),
+        );
+      }
+      try {
+        await _executeDirectSendOnce(
+          targetUserId: targetUserId,
+          packetBytes: packetBytes,
+        );
+        return;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr ?? StateError('BLE direct send failed');
+  }
+
+  Future<void> _executeDirectSendOnce({
+    required String targetUserId,
+    required Uint8List packetBytes,
+  }) async {
     final known = findNearbyPeer(targetUserId);
     if (known != null) {
       await _writePacketToPeripheral(
@@ -187,8 +236,7 @@ class BleTransportService {
       return;
     }
 
-    // 2. Fallback for crowded RF / backgrounded peer whose LocalName wasn't in ADV packet:
-    // Probe unidentified nearby DrimLink peripherals by reading their Identity characteristic.
+    // Probe unidentified nearby DrimLink peripherals via Identity GATT characteristic
     final unidentified = _sortedActivePeers()
         .where((p) => p.userId == null || p.userId!.isEmpty)
         .toList();
@@ -207,7 +255,7 @@ class BleTransportService {
           _emitNearbyList();
         }
         if (resolvedId == targetUserId) {
-          await _writeChunksWithPrepared(
+          await _writeBatchWithPrepared(
             peripheralId: candidate.peripheralId,
             maxWriteLength: prepared.maxWriteLength,
             packetBytes: packetBytes,
@@ -219,7 +267,7 @@ class BleTransportService {
       }
     }
 
-    throw StateError('Friend is not within Bluetooth range right now.');
+    throw StateError('Peer is not in direct Bluetooth range');
   }
 
   Future<void> _writePacketToPeripheral({
@@ -241,14 +289,14 @@ class BleTransportService {
       }
     }
 
-    await _writeChunksWithPrepared(
+    await _writeBatchWithPrepared(
       peripheralId: peripheralId,
       maxWriteLength: prepared.maxWriteLength,
       packetBytes: packetBytes,
     );
   }
 
-  Future<void> _writeChunksWithPrepared({
+  Future<void> _writeBatchWithPrepared({
     required String peripheralId,
     required int maxWriteLength,
     required Uint8List packetBytes,
@@ -257,15 +305,15 @@ class BleTransportService {
       packetBytes,
       maxWriteLength: maxWriteLength,
     );
-    for (final chunk in chunks) {
-      await _nativeBle
-          .writeChunk(
-            peripheralId: peripheralId,
-            bytes: chunk,
-            withResponse: true,
-          )
-          .timeout(const Duration(seconds: 6));
-    }
+
+    // Dynamic timeout scaled to payload size (base 8s + ~45ms per chunk for large images)
+    final timeoutMs = max(8000, 4000 + chunks.length * 60);
+    await _nativeBle
+        .writeChunksBatch(
+          peripheralId: peripheralId,
+          chunks: chunks,
+        )
+        .timeout(Duration(milliseconds: timeoutMs));
   }
 
   void _handleNativeEvent(DrimBleEvent event) {
@@ -276,7 +324,6 @@ class BleTransportService {
 
       case DrimBlePeerDiscoveredEvent():
         final uid = event.userId?.toLowerCase();
-        // Ignore self-echo if any
         if (uid != null && uid == _localUserId) return;
 
         final prev = _nearbyByPeripheral[event.peripheralId];
@@ -300,6 +347,11 @@ class BleTransportService {
           _incomingPacketController.add(assembled);
         }
 
+      case DrimBleTransferProgressEvent():
+        if (!_txProgressController.isClosed) {
+          _txProgressController.add(event.fraction);
+        }
+
       case DrimBleErrorEvent():
         debugPrint('DrimLink BLE [${event.source}]: ${event.message}');
     }
@@ -320,7 +372,9 @@ class BleTransportService {
   List<NearbyBlePeer> _sortedActivePeers() {
     final now = DateTime.now();
     final list = _nearbyByPeripheral.values
-        .where((p) => now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout)
+        .where(
+          (p) => now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout,
+        )
         .toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     return list;
@@ -339,5 +393,6 @@ class BleTransportService {
     await _nearbyController.close();
     await _stateController.close();
     await _incomingPacketController.close();
+    await _txProgressController.close();
   }
 }

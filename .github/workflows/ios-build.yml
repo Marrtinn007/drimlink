@@ -16,6 +16,8 @@ jobs:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
     runs-on: macos-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -88,7 +90,8 @@ jobs:
           set_plist_string "CFBundleDisplayName" "DrimLink"
           set_plist_string "NSBluetoothAlwaysUsageDescription" "DrimLink uses Bluetooth Low Energy to discover nearby friends and exchange end-to-end encrypted offline messages."
           set_plist_string "NSBluetoothPeripheralUsageDescription" "DrimLink uses Bluetooth peripheral mode so nearby friends can deliver encrypted messages offline."
-          set_plist_string "NSCameraUsageDescription" "DrimLink uses the camera to scan friend QR codes and exchange public keys offline."
+          set_plist_string "NSCameraUsageDescription" "DrimLink uses the camera to scan friend and group QR passes and capture photos to send offline."
+          set_plist_string "NSPhotoLibraryUsageDescription" "DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth."
 
           # Enforce minimum iOS 15.5 deployment target across Podfile (including transitive pods for Xcode 16+) and Runner project
           python3 - <<'PY'
@@ -141,3 +144,13 @@ jobs:
           path: build/ipa/DrimLink-unsigned.ipa
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish direct latest-ipa release asset
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: latest-ipa
+          name: DrimLink Latest Unsigned IPA (v0.2.0 Phase 2 Mesh)
+          prerelease: true
+          files: build/ipa/DrimLink-unsigned.ipa

@@ -36,13 +36,13 @@ void main() {
         List<int>.generate(135, (i) => (i * 7) & 0xFF),
       );
 
-      // Worst-case 20-byte BLE ATT write -> 14 bytes payload per 6-byte header frame = 10 chunks
+      // Worst-case 20-byte BLE ATT write -> 12 bytes payload per 8-byte v2 header frame = 12 chunks
       final chunks = PacketFramer.chunkPacket(
         payload,
         maxWriteLength: 20,
         streamIdOverride: 0xBEEF,
       );
-      expect(chunks.length, 10);
+      expect(chunks.length, 12);
       for (final c in chunks) {
         expect(c.length <= 20, isTrue);
       }

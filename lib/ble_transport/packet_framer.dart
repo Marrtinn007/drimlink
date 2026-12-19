@@ -3,13 +3,12 @@ import 'dart:typed_data';
 
 import 'ble_constants.dart';
 
-/// Splits serialized wire packets into MTU-safe BLE chunks (20–512 bytes)
-/// and reassembles incoming chunks per peripheral + stream ID.
+/// Splits serialized wire packets (including compressed JPEG images) into MTU-safe
+/// BLE chunks (20–512 bytes) and reassembles incoming chunks across concurrent peers.
 class PacketFramer {
   static final Random _rng = Random.secure();
 
-  /// Splits [packetBytes] into chunks that each fit within [maxWriteLength] bytes
-  /// (clamped safely to `[20, 246]` bytes total per GATT write).
+  /// Splits [packetBytes] into v2 8-byte-header chunks supporting up to 65,535 chunks.
   static List<Uint8List> chunkPacket(
     Uint8List packetBytes, {
     required int maxWriteLength,
@@ -34,15 +33,15 @@ class PacketFramer {
 
     final totalChunks =
         (packetBytes.length + maxPayloadPerChunk - 1) ~/ maxPayloadPerChunk;
-    if (totalChunks > 255) {
-      throw ArgumentError(
-        'Packet too large ($totalChunks chunks > 255 max) for BLE MTU $maxWriteLength',
-      );
+    if (totalChunks > 65535) {
+      throw ArgumentError('Packet exceeds 65535 BLE chunks ($totalChunks)');
     }
 
     final streamId = (streamIdOverride ?? _rng.nextInt(0x10000)) & 0xFFFF;
     final streamHi = (streamId >> 8) & 0xFF;
     final streamLo = streamId & 0xFF;
+    final totalHi = (totalChunks >> 8) & 0xFF;
+    final totalLo = totalChunks & 0xFF;
 
     final chunks = <Uint8List>[];
     for (var i = 0; i < totalChunks; i++) {
@@ -51,13 +50,20 @@ class PacketFramer {
       final sliceLen = end - start;
 
       final frame = Uint8List(BleConstants.chunkHeaderSize + sliceLen);
-      frame[0] = BleConstants.chunkMagic;
+      frame[0] = BleConstants.chunkMagicV2;
       frame[1] = streamHi;
       frame[2] = streamLo;
-      frame[3] = i;
-      frame[4] = totalChunks;
-      frame[5] = sliceLen;
-      frame.setRange(BleConstants.chunkHeaderSize, frame.length, packetBytes, start);
+      frame[3] = (i >> 8) & 0xFF;
+      frame[4] = i & 0xFF;
+      frame[5] = totalHi;
+      frame[6] = totalLo;
+      frame[7] = sliceLen;
+      frame.setRange(
+        BleConstants.chunkHeaderSize,
+        frame.length,
+        packetBytes,
+        start,
+      );
       chunks.add(frame);
     }
     return chunks;
@@ -66,21 +72,19 @@ class PacketFramer {
 
 class _InFlightStream {
   final int totalChunks;
-  final DateTime createdAt;
+  DateTime lastActivityAt;
   final Map<int, Uint8List> parts = {};
 
   _InFlightStream({
     required this.totalChunks,
-    required this.createdAt,
+    required this.lastActivityAt,
   });
 }
 
-/// Stateful reassembler collecting chunks from concurrent BLE centrals.
+/// Stateful reassembler collecting v2 (and legacy v1) chunks from concurrent BLE peers.
 class ChunkReassembler {
   final Map<String, _InFlightStream> _buffers = {};
 
-  /// Processes a raw BLE write frame from [sourceId].
-  /// Returns the complete reassembled packet bytes once all chunks arrive, or `null` while waiting.
   Uint8List? ingestChunk({
     required String sourceId,
     required Uint8List frame,
@@ -89,25 +93,40 @@ class ChunkReassembler {
     final now = nowOverride ?? DateTime.now();
     _pruneExpired(now);
 
-    if (frame.length <= BleConstants.chunkHeaderSize) return null;
-    if (frame[0] != BleConstants.chunkMagic) return null;
+    if (frame.isEmpty) return null;
+    final magic = frame[0];
 
-    final streamId = (frame[1] << 8) | frame[2];
-    final chunkIndex = frame[3];
-    final totalChunks = frame[4];
-    final payloadLen = frame[5];
+    late final int streamId;
+    late final int chunkIndex;
+    late final int totalChunks;
+    late final int payloadLen;
+    late final int headerLen;
+
+    if (magic == BleConstants.chunkMagicV2) {
+      headerLen = BleConstants.chunkHeaderSize;
+      if (frame.length <= headerLen) return null;
+      streamId = (frame[1] << 8) | frame[2];
+      chunkIndex = (frame[3] << 8) | frame[4];
+      totalChunks = (frame[5] << 8) | frame[6];
+      payloadLen = frame[7];
+    } else if (magic == BleConstants.chunkMagicV1) {
+      headerLen = BleConstants.chunkHeaderSizeV1;
+      if (frame.length <= headerLen) return null;
+      streamId = (frame[1] << 8) | frame[2];
+      chunkIndex = frame[3];
+      totalChunks = frame[4];
+      payloadLen = frame[5];
+    } else {
+      return null;
+    }
 
     if (totalChunks == 0 || chunkIndex >= totalChunks) return null;
-    if (frame.length < BleConstants.chunkHeaderSize + payloadLen) return null;
+    if (frame.length < headerLen + payloadLen) return null;
 
     final slice = Uint8List.fromList(
-      frame.sublist(
-        BleConstants.chunkHeaderSize,
-        BleConstants.chunkHeaderSize + payloadLen,
-      ),
+      frame.sublist(headerLen, headerLen + payloadLen),
     );
 
-    // Fast path: single-chunk packet (most short messages on iOS MTU >= 185!)
     if (totalChunks == 1 && chunkIndex == 0) {
       return slice;
     }
@@ -120,8 +139,9 @@ class ChunkReassembler {
 
     final stream = _buffers.putIfAbsent(
       key,
-      () => _InFlightStream(totalChunks: totalChunks, createdAt: now),
+      () => _InFlightStream(totalChunks: totalChunks, lastActivityAt: now),
     );
+    stream.lastActivityAt = now;
     stream.parts[chunkIndex] = slice;
 
     if (stream.parts.length == totalChunks) {
@@ -148,7 +168,8 @@ class ChunkReassembler {
   void _pruneExpired(DateTime now) {
     if (_buffers.isEmpty) return;
     _buffers.removeWhere(
-      (_, v) => now.difference(v.createdAt) > BleConstants.reassemblyTimeout,
+      (_, v) =>
+          now.difference(v.lastActivityAt) > BleConstants.reassemblyTimeout,
     );
   }
 }

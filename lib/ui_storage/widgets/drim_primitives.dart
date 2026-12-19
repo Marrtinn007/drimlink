@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -78,26 +79,39 @@ class _DrimTouchableState extends State<DrimTouchable> {
   }
 }
 
-/// Flat geometric DrimLink brand mark (interlocking stadium links + single signal node).
-/// Zero gradients, zero glows — pure industrial graphic mark.
+/// Official DrimLink brand logo emblem used across AppBar, Onboarding, and Passes.
+/// Uses the generated high-res `assets/icon/app_icon.png` asset with vector fallback.
 class DrimBrandMark extends StatelessWidget {
   final double size;
   final Color accent;
 
   const DrimBrandMark({
     super.key,
-    this.size = 28,
+    this.size = 30,
     required this.accent,
   });
 
   @override
   Widget build(BuildContext context) {
+    final radius = (size * 0.24).clamp(6.0, 14.0);
     return ExcludeSemantics(
-      child: SizedBox(
+      child: Container(
         width: size,
         height: size,
-        child: CustomPaint(
-          painter: _DrimBrandMarkPainter(accent: accent),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: DrimColors.canvas,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: DrimColors.hairline),
+        ),
+        child: Image.asset(
+          'assets/icon/app_icon.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => CustomPaint(
+            painter: _DrimBrandMarkPainter(accent: accent),
+          ),
         ),
       ),
     );
@@ -144,6 +158,76 @@ class _DrimBrandMarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DrimBrandMarkPainter oldDelegate) {
     return oldDelegate.accent != accent;
+  }
+}
+
+/// Structured avatar displaying a compressed profile photo or crisp monogram fallback.
+class DrimAvatar extends StatelessWidget {
+  final String label;
+  final Uint8List? avatarBytes;
+  final double size;
+  final bool highlighted;
+  final DrimFinish finish;
+  final bool isGroup;
+
+  const DrimAvatar({
+    super.key,
+    required this.label,
+    this.avatarBytes,
+    this.size = 44,
+    this.highlighted = false,
+    required this.finish,
+    this.isGroup = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = (size * 0.24).clamp(8.0, 14.0);
+    final initial = label.trim().isNotEmpty
+        ? label.trim().characters.first.toUpperCase()
+        : '?';
+
+    return Container(
+      width: size,
+      height: size,
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: highlighted ? finish.accentMuted : DrimColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: highlighted ? finish.bubbleBorder : DrimColors.hairline,
+        ),
+      ),
+      child: avatarBytes != null && avatarBytes!.isNotEmpty
+          ? Image.memory(
+              avatarBytes!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => _buildFallback(initial),
+            )
+          : _buildFallback(initial),
+    );
+  }
+
+  Widget _buildFallback(String initial) {
+    if (isGroup) {
+      return Icon(
+        Icons.workspaces_outline,
+        size: size * 0.45,
+        color: highlighted ? finish.accent : DrimColors.inkPrimary,
+      );
+    }
+    return Text(
+      initial,
+      style: TextStyle(
+        fontSize: size * 0.36,
+        fontWeight: FontWeight.w600,
+        color: highlighted ? finish.accent : DrimColors.inkPrimary,
+      ),
+    );
   }
 }
 

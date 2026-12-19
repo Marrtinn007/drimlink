@@ -47,6 +47,21 @@ class DrimBleChunkReceivedEvent extends DrimBleEvent {
   });
 }
 
+class DrimBleTransferProgressEvent extends DrimBleEvent {
+  final String peripheralId;
+  final int sentChunks;
+  final int totalChunks;
+
+  const DrimBleTransferProgressEvent({
+    required this.peripheralId,
+    required this.sentChunks,
+    required this.totalChunks,
+  });
+
+  double get fraction =>
+      totalChunks <= 0 ? 1.0 : (sentChunks / totalChunks).clamp(0.0, 1.0);
+}
+
 class DrimBleErrorEvent extends DrimBleEvent {
   final String source;
   final String message;
@@ -79,10 +94,11 @@ class DrimLinkBle {
   Stream<DrimBleEvent>? _eventStream;
 
   Stream<DrimBleEvent> get events {
-    return _eventStream ??=
-        _events.receiveBroadcastStream().map(_parseEvent).where(
-              (e) => e != null,
-            ).cast<DrimBleEvent>();
+    return _eventStream ??= _events
+        .receiveBroadcastStream()
+        .map(_parseEvent)
+        .where((e) => e != null)
+        .cast<DrimBleEvent>();
   }
 
   DrimBleEvent? _parseEvent(dynamic raw) {
@@ -109,6 +125,12 @@ class DrimLinkBle {
         return DrimBleChunkReceivedEvent(
           peripheralId: (raw['peripheralId'] as String?) ?? '',
           bytes: bytes,
+        );
+      case 'transferProgress':
+        return DrimBleTransferProgressEvent(
+          peripheralId: (raw['peripheralId'] as String?) ?? '',
+          sentChunks: (raw['sentChunks'] as num?)?.toInt() ?? 0,
+          totalChunks: (raw['totalChunks'] as num?)?.toInt() ?? 1,
         );
       case 'error':
         return DrimBleErrorEvent(
@@ -171,6 +193,16 @@ class DrimLinkBle {
       'peripheralId': peripheralId,
       'bytes': bytes,
       'withResponse': withResponse,
+    });
+  }
+
+  Future<void> writeChunksBatch({
+    required String peripheralId,
+    required List<Uint8List> chunks,
+  }) async {
+    await _methods.invokeMethod<bool>('writeChunksBatch', {
+      'peripheralId': peripheralId,
+      'chunks': chunks,
     });
   }
 }

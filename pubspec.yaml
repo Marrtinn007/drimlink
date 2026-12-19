@@ -1,7 +1,7 @@
 name: drimlink
 description: DrimLink - Offline End-to-End Encrypted BLE Mesh Chat App
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
 
   # 100% Owned Native Dual-Role BLE Transport (iOS CoreBluetooth + Android BLE)
-  # Commercial-free forever (no third-party paid BLE license restrictions)
   drimlink_ble:
     path: packages/drimlink_ble
 
@@ -25,9 +24,12 @@ dependencies:
   sqflite: ^2.4.8
   path: ^1.9.1
 
-  # Offline QR Key Exchange (BSD-3)
+  # Offline QR Key & Group Exchange (BSD-3)
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.5.1
+
+  # Native Hardware-Accelerated Photo & Avatar Compression (BSD-3)
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
@@ -36,3 +38,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png

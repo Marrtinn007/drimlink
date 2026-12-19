@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
@@ -8,11 +9,13 @@ import 'key_storage.dart';
 /// End-to-End Encryption & Cryptographic Identity Engine for DrimLink.
 ///
 /// Primitives:
-/// - Key Agreement: X25519 (RFC 7748)
-/// - Key Derivation: HKDF-SHA256 (RFC 5869) with directional context binding
+/// - 1-to-1 Key Agreement: X25519 (RFC 7748) + HKDF-SHA256 directional derivation
+/// - Group Rooms: 256-bit CSPRNG Group Master Key + HKDF-SHA256 per-packet subkey
 /// - Symmetric AEAD: ChaCha20-Poly1305 (RFC 8439) with header AAD binding
 /// - Self-Certifying User ID: First 8 bytes (16 hex chars) of SHA-256(publicKey)
 class CryptoService {
+  static final Random _rng = Random.secure();
+
   final KeyStorage _keyStorage;
   final X25519 _x25519 = X25519();
   final Sha256 _sha256 = Sha256();
@@ -22,8 +25,6 @@ class CryptoService {
   LocalIdentity? _localIdentity;
   SimpleKeyPair? _cachedKeyPair;
 
-  /// Cache of derived directional 32-byte symmetric keys:
-  /// key = "$peerPubHex|$senderId>$recipientId"
   final Map<String, SecretKey> _sessionKeyCache = {};
 
   CryptoService({required KeyStorage keyStorage}) : _keyStorage = keyStorage;
@@ -31,7 +32,6 @@ class CryptoService {
   LocalIdentity? get currentIdentity => _localIdentity;
   bool get usingHardwareKeychain => _keyStorage.usingHardwareKeychain;
 
-  /// Loads existing identity from secure storage, if onboarded.
   Future<LocalIdentity?> initialize() async {
     final loaded = await _keyStorage.loadIdentity();
     if (loaded != null) {
@@ -41,8 +41,6 @@ class CryptoService {
     return loaded;
   }
 
-  /// Generates a brand-new X25519 identity, derives its 8-byte self-certifying
-  /// User ID, and persists it securely.
   Future<LocalIdentity> createIdentity({required String nickname}) async {
     final cleanNickname = nickname.trim();
     if (cleanNickname.isEmpty) {
@@ -69,7 +67,44 @@ class CryptoService {
     return identity;
   }
 
-  /// Derives the 16-char lowercase hex User ID from a 32-byte X25519 public key.
+  Future<LocalIdentity> updateDisplayHandle(String nickname) async {
+    final clean = nickname.trim();
+    final cur = _localIdentity;
+    if (cur == null || clean.isEmpty) {
+      throw StateError('Identity not initialized');
+    }
+    final updated = LocalIdentity(
+      userId: cur.userId,
+      nickname: clean,
+      publicKeyBytes: cur.publicKeyBytes,
+      privateKeySeed: cur.privateKeySeed,
+    );
+    await _keyStorage.saveIdentity(updated);
+    _localIdentity = updated;
+    return updated;
+  }
+
+  /// Generates a fresh 8-byte Group ID and 256-bit Symmetric Group Key for an offline room.
+  GroupQrInvite generateGroupCredentials({required String groupName}) {
+    final clean = groupName.trim();
+    if (clean.isEmpty) {
+      throw ArgumentError('Group name cannot be empty');
+    }
+    final gid = Uint8List(8);
+    final gkey = Uint8List(32);
+    for (var i = 0; i < 8; i++) {
+      gid[i] = _rng.nextInt(256);
+    }
+    for (var i = 0; i < 32; i++) {
+      gkey[i] = _rng.nextInt(256);
+    }
+    return GroupQrInvite(
+      groupId: ByteCodec.toHex(gid),
+      groupName: clean,
+      secretKeyBytes: gkey,
+    );
+  }
+
   Future<String> deriveUserIdFromPublicKey(Uint8List publicKeyBytes) async {
     if (publicKeyBytes.length != 32) {
       throw ArgumentError('X25519 public key must be 32 bytes');
@@ -79,8 +114,6 @@ class CryptoService {
     return ByteCodec.toHex(prefix8);
   }
 
-  /// Cryptographically verifies that a scanned QR invite's User ID genuinely
-  /// belongs to its embedded X25519 public key (prevents impersonation).
   Future<bool> verifyInviteIntegrity(PeerQrInvite invite) async {
     if (invite.publicKeyBytes.length != 32) return false;
     final expectedId = await deriveUserIdFromPublicKey(invite.publicKeyBytes);
@@ -88,7 +121,7 @@ class CryptoService {
   }
 
   /// Builds Additional Authenticated Data (AAD) binding immutable packet headers
-  /// (excludes TTL so Phase 2 mesh relays can decrement TTL without breaking MAC).
+  /// (excludes mutable TTL byte so multi-hop mesh relays can decrement TTL cleanly).
   static Uint8List buildPacketAad({
     required int protocolVersion,
     required int packetType,
@@ -99,7 +132,9 @@ class CryptoService {
     if (msgIdBytes.length != 8 ||
         senderIdBytes.length != 8 ||
         recipientIdBytes.length != 8) {
-      throw ArgumentError('msgId, senderId, and recipientId must each be 8 bytes');
+      throw ArgumentError(
+        'msgId, senderId, and recipientId must each be 8 bytes',
+      );
     }
     final aad = Uint8List(26);
     aad[0] = protocolVersion & 0xFF;
@@ -110,7 +145,7 @@ class CryptoService {
     return aad;
   }
 
-  /// Encrypts a UTF-8 message for [recipientPublicKeyBytes] using X25519 + HKDF + ChaCha20-Poly1305.
+  /// Encrypts a UTF-8 payload for a 1-to-1 peer using X25519 + HKDF + ChaCha20-Poly1305.
   Future<EncryptedPayload> encryptForPeer({
     required String plaintext,
     required String recipientUserId,
@@ -128,7 +163,7 @@ class CryptoService {
     );
 
     final clearBytes = utf8.encode(plaintext);
-    final nonce = _aead.newNonce(); // 12-byte CSPRNG nonce
+    final nonce = _aead.newNonce();
     final secretBox = await _aead.encrypt(
       clearBytes,
       secretKey: secretKey,
@@ -143,8 +178,7 @@ class CryptoService {
     );
   }
 
-  /// Decrypts and authenticates an incoming payload from [senderPublicKeyBytes].
-  /// Throws [SecretBoxAuthenticationError] if ciphertext, MAC, or AAD header was tampered with.
+  /// Decrypts and authenticates an incoming 1-to-1 payload from [senderPublicKeyBytes].
   Future<String> decryptFromPeer({
     required EncryptedPayload payload,
     required String senderUserId,
@@ -175,6 +209,85 @@ class CryptoService {
     return utf8.decode(clearBytes);
   }
 
+  /// Encrypts a broadcast payload for an Offline Group Room using 256-bit HKDF + ChaCha20-Poly1305.
+  Future<EncryptedPayload> encryptForGroup({
+    required String plaintext,
+    required String groupId,
+    required Uint8List groupSecretKeyBytes,
+    required Uint8List msgIdBytes,
+    required Uint8List aad,
+  }) async {
+    final me = _localIdentity;
+    if (me == null) {
+      throw StateError('Local identity not initialized');
+    }
+    final subKey = await _deriveGroupPacketKey(
+      groupSecretKeyBytes: groupSecretKeyBytes,
+      groupId: groupId.toLowerCase(),
+      senderUserId: me.userId,
+      msgIdBytes: msgIdBytes,
+    );
+
+    final nonce = _aead.newNonce();
+    final box = await _aead.encrypt(
+      utf8.encode(plaintext),
+      secretKey: subKey,
+      nonce: nonce,
+      aad: aad,
+    );
+
+    return EncryptedPayload(
+      nonce: Uint8List.fromList(box.nonce),
+      mac: Uint8List.fromList(box.mac.bytes),
+      ciphertext: Uint8List.fromList(box.cipherText),
+    );
+  }
+
+  /// Authenticates and decrypts an incoming Offline Group Room packet.
+  Future<String> decryptFromGroup({
+    required EncryptedPayload payload,
+    required String groupId,
+    required String senderUserId,
+    required Uint8List groupSecretKeyBytes,
+    required Uint8List msgIdBytes,
+    required Uint8List aad,
+  }) async {
+    final subKey = await _deriveGroupPacketKey(
+      groupSecretKeyBytes: groupSecretKeyBytes,
+      groupId: groupId.toLowerCase(),
+      senderUserId: senderUserId.toLowerCase(),
+      msgIdBytes: msgIdBytes,
+    );
+
+    final box = SecretBox(
+      payload.ciphertext,
+      nonce: payload.nonce,
+      mac: Mac(payload.mac),
+    );
+    final clearBytes = await _aead.decrypt(
+      box,
+      secretKey: subKey,
+      aad: aad,
+    );
+    return utf8.decode(clearBytes);
+  }
+
+  Future<SecretKey> _deriveGroupPacketKey({
+    required Uint8List groupSecretKeyBytes,
+    required String groupId,
+    required String senderUserId,
+    required Uint8List msgIdBytes,
+  }) async {
+    if (groupSecretKeyBytes.length != 32) {
+      throw ArgumentError('Group secret key must be 32 bytes');
+    }
+    return _hkdf.deriveKey(
+      secretKey: SecretKey(groupSecretKeyBytes),
+      nonce: msgIdBytes,
+      info: utf8.encode('drimlink-group-v1:$groupId:$senderUserId'),
+    );
+  }
+
   Future<SecretKey> _deriveDirectionalKey({
     required Uint8List peerPublicKeyBytes,
     required String senderUserId,
@@ -201,13 +314,11 @@ class CryptoService {
       remotePublicKey: remotePubKey,
     );
 
-    // Canonical symmetric salt = sorted(userA_bytes, userB_bytes) (16 bytes)
     final ids = [senderUserId, recipientUserId]..sort();
     final saltBytes = Uint8List(16)
       ..setRange(0, 8, ByteCodec.fromHex(ids[0]))
       ..setRange(8, 16, ByteCodec.fromHex(ids[1]));
 
-    // Directional info prevents key/nonce stream reuse between Alice->Bob and Bob->Alice
     final infoBytes =
         utf8.encode('drimlink-e2ee-v1:$senderUserId->$recipientUserId');
 
