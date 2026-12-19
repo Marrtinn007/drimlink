@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../controller/drim_controller.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/drim_primitives.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final DrimController controller;
@@ -26,7 +27,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Future<void> _submit() async {
     final name = _nameCtrl.text.trim();
     if (name.length < 2) {
-      setState(() => _error = 'Enter a nickname (at least 2 characters).');
+      setState(() => _error = 'Enter at least 2 characters for your handle');
       return;
     }
     setState(() {
@@ -40,7 +41,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       if (mounted) {
         setState(() {
           _creating = false;
-          _error = 'Failed to generate identity: $e';
+          _error = 'Could not create device keypair: $e';
         });
       }
     }
@@ -48,141 +49,141 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final finish = widget.controller.activeFinish;
+    final gutter = DrimTokens.pageGutter(context);
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            padding: EdgeInsets.symmetric(
+              horizontal: gutter + 8,
+              vertical: DrimTokens.s24,
+            ),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 84,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          colors: [
-                            DrimColors.violetPrimary,
-                            DrimColors.cyanAccent,
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                  // Quiet brand header
+                  Row(
+                    children: [
+                      DrimBrandMark(size: 28, accent: finish.accent),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'DrimLink',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.3,
+                          color: DrimColors.inkPrimary,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: DrimColors.cyanAccent.withAlpha(65),
-                            blurRadius: 28,
-                            spreadRadius: 2,
-                          ),
-                        ],
                       ),
-                      child: const Icon(
-                        Icons.hub_rounded,
-                        size: 42,
-                        color: Colors.white,
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DrimColors.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: DrimColors.hairline),
+                        ),
+                        child: const Text(
+                          'Offline BLE',
+                          style: DrimType.monoFigure,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: DrimTokens.s32),
+
+                  // Editorial left-aligned headline (sentence case, no hype words)
                   const Text(
-                    'DrimLink',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.8,
-                      color: DrimColors.textPrimary,
-                    ),
+                    'Talk to nearby friends when the network drops',
+                    style: DrimType.display,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: DrimTokens.s12),
                   const Text(
-                    'Offline Encrypted Mesh Chat for Concerts, Festivals & Zero-Signal Crowds.',
-                    textAlign: TextAlign.center,
+                    'Built for concerts, crowded stages, and dead zones. Messages travel phone-to-phone over Bluetooth with X25519 end-to-end encryption.',
                     style: TextStyle(
                       fontSize: 15,
-                      height: 1.4,
-                      color: DrimColors.textSecondary,
+                      height: 1.5,
+                      color: DrimColors.inkSecondary,
                     ),
                   ),
-                  const SizedBox(height: 32),
-                  _buildFeatureRow(
-                    icon: Icons.bluetooth_connected_rounded,
-                    title: '100% Offline via Bluetooth LE',
-                    subtitle: 'Works in Airplane Mode with zero Wi-Fi or SIM.',
-                  ),
-                  const SizedBox(height: 14),
-                  _buildFeatureRow(
-                    icon: Icons.enhanced_encryption_rounded,
-                    title: 'X25519 + ChaCha20-Poly1305',
-                    subtitle: 'Keys are generated on-device and never leave.',
-                  ),
-                  const SizedBox(height: 14),
-                  _buildFeatureRow(
-                    icon: Icons.qr_code_scanner_rounded,
-                    title: 'Instant QR Pairing',
-                    subtitle: 'Scan a friend face-to-face to verify keys.',
-                  ),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: DrimTokens.s24),
+
+                  // Real Product Preview Moment (shows actual live signal card instead of 3 generic icon boxes)
+                  _buildLiveTransceiverPreview(finish),
+                  const SizedBox(height: DrimTokens.s32),
+
+                  // Accessible visible label above input
                   const Text(
-                    'CHOOSE YOUR DISPLAY HANDLE',
+                    'Display handle',
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.1,
-                      color: DrimColors.cyanAccent,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: DrimColors.inkPrimary,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: DrimTokens.s8),
                   TextField(
                     controller: _nameCtrl,
                     maxLength: 24,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _creating ? null : _submit(),
                     style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: DrimColors.inkPrimary,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'e.g. Neo, Mint, StageLeft',
+                      hintText: 'StageLeft, Mint, Leo',
                       counterText: '',
                       errorText: _error,
-                      prefixIcon: const Icon(
-                        Icons.alternate_email_rounded,
-                        color: DrimColors.cyanAccent,
-                      ),
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: _creating ? null : _submit,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: DrimColors.cyanAccent,
-                      foregroundColor: const Color(0xFF05131A),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                  const SizedBox(height: DrimTokens.s8),
+                  const Text(
+                    'Generates an X25519 keypair stored locally on this device',
+                    style: DrimType.meta,
+                  ),
+                  const SizedBox(height: DrimTokens.s20),
+
+                  // High-contrast off-white primary CTA (unslop dark-theme craft rule)
+                  DrimTouchable(
+                    haptic: true,
+                    onTap: _creating ? null : _submit,
+                    semanticLabel: 'Create offline pass',
+                    child: Container(
+                      width: double.infinity,
+                      height: 52,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: DrimColors.inkPrimary,
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusControl),
                       ),
+                      child: _creating
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: DrimColors.inkOnLight,
+                              ),
+                            )
+                          : const Text(
+                              'Create offline pass',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                                color: DrimColors.inkOnLight,
+                              ),
+                            ),
                     ),
-                    child: _creating
-                        ? const SizedBox(
-                            height: 22,
-                            width: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: Color(0xFF05131A),
-                            ),
-                          )
-                        : const Text(
-                            'Generate Keypair & Enter DrimLink',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
                   ),
                 ],
               ),
@@ -193,54 +194,104 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildFeatureRow({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: DrimColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: DrimColors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: DrimColors.cyanAccent.withAlpha(26),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: DrimColors.cyanAccent, size: 22),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildLiveTransceiverPreview(DrimFinish finish) {
+    return ExcludeSemantics(
+      child: Container(
+        padding: const EdgeInsets.all(DrimTokens.s16),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+          border: Border.all(color: DrimColors.hairline),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                    color: DrimColors.textPrimary,
-                  ),
+                const DrimSignalMeter(rssi: -54),
+                const SizedBox(width: 8),
+                const Text(
+                  '-54 dBm · Direct range',
+                  style: DrimType.monoFigure,
                 ),
-                const SizedBox(height: 2),
+                const Spacer(),
                 Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: DrimColors.textSecondary,
+                  'X25519',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: finish.accent,
+                    fontFeatures: DrimType.tabular,
                   ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: DrimTokens.s12),
+            const Divider(height: 1, color: DrimColors.hairline),
+            const SizedBox(height: DrimTokens.s12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: DrimColors.surfaceRaised,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: DrimColors.hairline),
+                  ),
+                  child: const Text(
+                    'M',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Mint',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: DrimColors.inkPrimary,
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            '#8F2C1A',
+                            style: DrimType.meta,
+                          ),
+                          Spacer(),
+                          Text(
+                            '21:40',
+                            style: DrimType.meta,
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Meet by sound booth B after the encore',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: DrimColors.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

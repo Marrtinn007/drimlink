@@ -30,28 +30,38 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'DrimLink',
-      debugShowCheckedModeBanner: false,
-      theme: DrimTheme.dark(),
-      home: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          if (_controller.isBootstrapping) {
-            return const Scaffold(
-              body: Center(
-                child: CircularProgressIndicator(
-                  color: DrimColors.cyanAccent,
-                ),
-              ),
-            );
-          }
-          if (!_controller.isOnboarded) {
-            return OnboardingScreen(controller: _controller);
-          }
-          return HomeScreen(controller: _controller);
-        },
-      ),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        final finish = _controller.activeFinish;
+        return MaterialApp(
+          title: 'DrimLink',
+          debugShowCheckedModeBanner: false,
+          theme: DrimTheme.build(finish),
+          home: _buildRoot(finish),
+        );
+      },
     );
+  }
+
+  Widget _buildRoot(DrimFinish finish) {
+    if (_controller.isBootstrapping) {
+      return Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: finish.accent,
+            ),
+          ),
+        ),
+      );
+    }
+    if (!_controller.isOnboarded) {
+      return OnboardingScreen(controller: _controller);
+    }
+    return HomeScreen(controller: _controller);
   }
 }

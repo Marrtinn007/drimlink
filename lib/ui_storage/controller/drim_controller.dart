@@ -10,9 +10,12 @@ import '../../mesh_router/mesh_packet.dart';
 import '../../mesh_router/mesh_router_service.dart';
 import '../storage/drim_database.dart';
 import '../storage/models.dart';
+import '../theme/drim_theme.dart';
 
 /// Application-wide state coordinator connecting UI, SQLite, Crypto, BLE, and Mesh Router.
 class DrimController extends ChangeNotifier {
+  static const _kPrefFinish = 'equipped_finish_v1';
+
   final DrimDatabase _db;
   final CryptoService _crypto;
   final BleTransportService _ble;
@@ -20,6 +23,7 @@ class DrimController extends ChangeNotifier {
 
   bool _isBootstrapping = true;
   LocalIdentity? _identity;
+  DrimFinish _activeFinish = DrimFinish.voltField;
   List<PeerContact> _contacts = const [];
   List<NearbyBlePeer> _nearbyPeers = const [];
   DrimBleStateEvent _bleState = const DrimBleStateEvent(
@@ -57,6 +61,7 @@ class DrimController extends ChangeNotifier {
   LocalIdentity? get identity => _identity;
   bool get isOnboarded => _identity != null;
   bool get usingHardwareKeychain => _crypto.usingHardwareKeychain;
+  DrimFinish get activeFinish => _activeFinish;
   List<PeerContact> get contacts => _contacts;
   List<NearbyBlePeer> get nearbyPeers => _nearbyPeers;
   DrimBleStateEvent get bleState => _bleState;
@@ -72,6 +77,8 @@ class DrimController extends ChangeNotifier {
   Future<void> bootstrap() async {
     try {
       await _db.initialize();
+      final savedFinish = await _db.getPref(_kPrefFinish);
+      _activeFinish = DrimFinish.fromId(savedFinish);
       _identity = await _crypto.initialize();
       _contacts = await _db.getPeersWithLatestMessage();
 
@@ -82,6 +89,13 @@ class DrimController extends ChangeNotifier {
       _isBootstrapping = false;
       notifyListeners();
     }
+  }
+
+  Future<void> selectFinish(DrimFinish finish) async {
+    if (_activeFinish == finish) return;
+    _activeFinish = finish;
+    notifyListeners();
+    await _db.setPref(_kPrefFinish, finish.id);
   }
 
   Future<void> completeOnboarding(String nickname) async {
@@ -112,25 +126,24 @@ class DrimController extends ChangeNotifier {
   }
 
   /// Validates and saves a friend scanned from a DrimLink QR code.
-  /// Returns the newly paired [PeerContact], or throws a user-facing [FormatException].
   Future<PeerContact> addFriendFromQrPayload(String rawPayload) async {
     final me = _identity;
     if (me == null) {
-      throw const FormatException('Please create your identity first.');
+      throw const FormatException('Create your pass first');
     }
 
     final invite = PeerQrInvite.tryParse(rawPayload);
     if (invite == null) {
-      throw const FormatException('Invalid DrimLink QR code.');
+      throw const FormatException('Not a valid DrimLink pass QR code');
     }
     if (invite.userId == me.userId) {
-      throw const FormatException('That is your own DrimLink QR code.');
+      throw const FormatException('Cannot pair with your own pass');
     }
 
     final validSignature = await _crypto.verifyInviteIntegrity(invite);
     if (!validSignature) {
       throw const FormatException(
-        'Security check failed: User ID does not match X25519 Public Key.',
+        'Key verification failed: ID does not match X25519 key',
       );
     }
 
@@ -144,7 +157,7 @@ class DrimController extends ChangeNotifier {
 
     final peer = await _db.getPeerById(invite.userId);
     if (peer == null) {
-      throw const FormatException('Could not load saved contact.');
+      throw const FormatException('Could not load saved contact');
     }
     return peer;
   }
@@ -216,7 +229,6 @@ class DrimController extends ChangeNotifier {
         plaintext: message.body,
         existingMsgIdHex: message.msgId,
       );
-      // Guard against overwriting 'delivered' if ultra-fast BLE ACK arrived first
       final currentList = _messagesByPeer[peer.userId] ?? const [];
       final alreadyDelivered = currentList.any(
         (m) =>

@@ -4,10 +4,10 @@ import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
 
-/// Local SQLite storage for paired friends, X25519 public keys, and message history.
+/// Local SQLite storage for paired friends, X25519 public keys, message history, and finish prefs.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
 
   Database? _db;
 
@@ -45,8 +45,24 @@ class DrimDatabase {
           CREATE INDEX idx_messages_peer_time
           ON messages (peer_user_id, created_at ASC)
         ''');
+
+        await _createPrefsTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createPrefsTable(db);
+        }
       },
     );
+  }
+
+  Future<void> _createPrefsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_prefs (
+        pref_key TEXT PRIMARY KEY,
+        pref_val TEXT NOT NULL
+      )
+    ''');
   }
 
   Database get _requireDb {
@@ -55,6 +71,26 @@ class DrimDatabase {
       throw StateError('DrimDatabase has not been initialized');
     }
     return d;
+  }
+
+  Future<String?> getPref(String key) async {
+    final rows = await _requireDb.query(
+      'app_prefs',
+      columns: ['pref_val'],
+      where: 'pref_key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['pref_val'] as String?;
+  }
+
+  Future<void> setPref(String key, String value) async {
+    await _requireDb.insert(
+      'app_prefs',
+      {'pref_key': key, 'pref_val': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> upsertPeer({

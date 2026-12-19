@@ -48,6 +48,19 @@ jobs:
             fi
           fi
 
+          # Replace default Flutter iOS AppIcon set with custom DrimLink icon across all iPhone & iPad sizes
+          ICON_SRC="assets/icon/app_icon.png"
+          ICON_SET="ios/Runner/Assets.xcassets/AppIcon.appiconset"
+          if [ -f "$ICON_SRC" ] && [ -d "$ICON_SET" ]; then
+            echo "Generating all iOS & iPadOS AppIcon sizes from $ICON_SRC..."
+            for dst in "$ICON_SET"/*.png; do
+              [ -e "$dst" ] || continue
+              w=$(sips -g pixelWidth "$dst" | awk '/pixelWidth:/{print $2}')
+              h=$(sips -g pixelHeight "$dst" | awk '/pixelHeight:/{print $2}')
+              sips -s format png -z "$h" "$w" "$ICON_SRC" --out "$dst" >/dev/null
+            done
+          fi
+
       - name: Install Dart & Flutter dependencies
         run: flutter pub get
 
