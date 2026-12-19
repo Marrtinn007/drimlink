@@ -1,0 +1,21 @@
+name: drimlink_ble
+description: Native Dual-Role BLE (Central + Peripheral GATT Server) for DrimLink.
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: DrimLinkBlePlugin
+      android:
+        package: com.drimlink.ble
+        pluginClass: DrimLinkBlePlugin

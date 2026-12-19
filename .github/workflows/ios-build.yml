@@ -1,0 +1,130 @@
+name: Build DrimLink Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-unsigned:
+    name: Build DrimLink Unsigned .ipa (Sideloadly)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verify Flutter & Xcode versions
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - name: Bootstrap native iOS/Android shell if not committed
+        run: |
+          set -euo pipefail
+          if [ ! -d "ios/Runner.xcodeproj" ]; then
+            echo "Generating native iOS/Android project shell via flutter create..."
+            if [ -f "ios/Runner/Info.plist" ]; then
+              cp ios/Runner/Info.plist /tmp/drimlink_info_backup.plist
+            fi
+            flutter create --platforms=ios,android --org com.drimlink.app --project-name drimlink .
+            # Remove default widget_test.dart created by flutter create if present
+            rm -f test/widget_test.dart
+            if [ -f "/tmp/drimlink_info_backup.plist" ]; then
+              cp /tmp/drimlink_info_backup.plist ios/Runner/Info.plist
+            fi
+          fi
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Static analysis (flutter analyze)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run cryptography & mesh framing unit tests
+        run: flutter test
+
+      - name: Generate iOS build configuration (Podfile & xcconfig)
+        run: flutter build ios --config-only --release --no-codesign
+
+      - name: Enforce Info.plist permissions & iOS 15.5 deployment target
+        run: |
+          set -euo pipefail
+          PLIST="ios/Runner/Info.plist"
+
+          set_plist_string() {
+            local key="$1"
+            local val="$2"
+            /usr/libexec/PlistBuddy -c "Set :${key} ${val}" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Add :${key} string ${val}" "$PLIST"
+          }
+
+          set_plist_string "CFBundleDisplayName" "DrimLink"
+          set_plist_string "NSBluetoothAlwaysUsageDescription" "DrimLink uses Bluetooth Low Energy to discover nearby friends and exchange end-to-end encrypted offline messages."
+          set_plist_string "NSBluetoothPeripheralUsageDescription" "DrimLink uses Bluetooth peripheral mode so nearby friends can deliver encrypted messages offline."
+          set_plist_string "NSCameraUsageDescription" "DrimLink uses the camera to scan friend QR codes and exchange public keys offline."
+
+          # Enforce minimum iOS 15.5 deployment target across Podfile (including transitive pods for Xcode 16+) and Runner project
+          python3 - <<'PY'
+          import pathlib, re
+
+          podfile = pathlib.Path("ios/Podfile")
+          if podfile.exists():
+              txt = podfile.read_text()
+              txt = re.sub(r"#?\s*platform\s+:ios,\s*'[^']+'", "platform :ios, '15.5'", txt)
+              if "IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'" not in txt:
+                  txt = txt.replace(
+                      "flutter_additional_ios_build_settings(target)",
+                      "flutter_additional_ios_build_settings(target)\n"
+                      "    target.build_configurations.each do |config|\n"
+                      "      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'\n"
+                      "    end",
+                  )
+              podfile.write_text(txt)
+
+          pbx = pathlib.Path("ios/Runner.xcodeproj/project.pbxproj")
+          if pbx.exists():
+              ptxt = pbx.read_text()
+              ptxt = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 15.5;", ptxt)
+              pbx.write_text(ptxt)
+          PY
+
+      - name: Install CocoaPods dependencies
+        run: |
+          set -euo pipefail
+          cd ios
+          pod install --repo-update
+
+      - name: Build unsigned iOS Release (.app)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package DrimLink-unsigned.ipa for Sideloadly
+        run: |
+          set -euo pipefail
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -Rp build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa
+          zip -r -y DrimLink-unsigned.ipa Payload
+          ls -lh DrimLink-unsigned.ipa
+
+      - name: Upload DrimLink-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrimLink-unsigned-ipa
+          path: build/ipa/DrimLink-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
