@@ -145,12 +145,90 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Publish direct latest-ipa release asset
+      - name: Capture real screenshots from running iOS Simulator
+        run: |
+          set -euo pipefail
+          mkdir -p build/screenshots
+
+          echo "Building iOS Simulator binary for real app screenshot capture..."
+          flutter build ios --simulator --debug --dart-define=DRIM_SCREENSHOT_TOUR=true
+
+          UDID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          cands = []
+          for rt, devs in data.get("devices", {}).items():
+              if "iOS" not in rt:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", "") and "SE" not in d.get("name", ""):
+                      cands.append((rt, d["name"], d["udid"]))
+          if not cands:
+              for rt, devs in data.get("devices", {}).items():
+                  if "iOS" in rt:
+                      for d in devs:
+                          if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                              cands.append((rt, d["name"], d["udid"]))
+          cands.sort()
+          print(cands[-1][2])
+          PY
+          )
+
+          echo "Booting iPhone Simulator UDID: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "21:35" --batteryState charged --batteryLevel 100 || true
+
+          APP_PATH="build/ios/iphonesimulator/Runner.app"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
+          echo "Installing $BUNDLE_ID onto Simulator..."
+          xcrun simctl install "$UDID" "$APP_PATH"
+
+          DATA_DIR=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+          DOCS_DIR="$DATA_DIR/Documents"
+          mkdir -p "$DOCS_DIR"
+          rm -f "$DOCS_DIR/drim_tour_ack.txt"
+          echo -n "real_ios_1_onboarding" > "$DOCS_DIR/drim_tour_cmd.txt"
+
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+
+          capture_screen() {
+            local step="$1"
+            echo -n "$step" > "$DOCS_DIR/drim_tour_cmd.txt"
+            for i in $(seq 1 60); do
+              if [ -f "$DOCS_DIR/drim_tour_ack.txt" ] && [ "$(cat "$DOCS_DIR/drim_tour_ack.txt")" = "ready:$step" ]; then
+                break
+              fi
+              sleep 0.5
+            done
+            sleep 0.5
+            xcrun simctl io "$UDID" screenshot "build/screenshots/${step}.png"
+            ls -lh "build/screenshots/${step}.png"
+          }
+
+          capture_screen "real_ios_1_onboarding"
+          capture_screen "real_ios_2_home"
+          capture_screen "real_ios_3_chat_clean"
+          capture_screen "real_ios_4_chat_swipe_time"
+          capture_screen "real_ios_5_qr_pass"
+
+          xcrun simctl shutdown "$UDID" || true
+
+      - name: Upload real iOS Simulator screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrimLink-real-ios-screenshots
+          path: build/screenshots/real_ios_*.png
+          retention-days: 14
+
+      - name: Publish direct latest-ipa release asset & real iOS screenshots
         uses: softprops/action-gh-release@v2
         continue-on-error: true
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: latest-ipa
-          name: DrimLink Latest Unsigned IPA (v0.2.0 Phase 2 Mesh)
+          name: DrimLink Latest Unsigned IPA & Real iOS Screenshots
           prerelease: true
-          files: build/ipa/DrimLink-unsigned.ipa
+          files: |
+            build/ipa/DrimLink-unsigned.ipa
+            build/screenshots/real_ios_*.png

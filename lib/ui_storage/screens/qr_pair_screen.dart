@@ -10,12 +10,10 @@ import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/drim_primitives.dart';
 
-/// Displays either the user's Personal Pass or a Group Room Pass, and scans both!
+/// Minimalist QR Pass & Scanner screen (supports 1-to-1 and Group passes).
 class QrPairScreen extends StatefulWidget {
   final DrimController controller;
   final int initialTab;
-
-  /// When provided, Tab 0 shows this Group Room's 256-bit E2EE invite pass.
   final GroupRoom? groupPass;
 
   const QrPairScreen({
@@ -41,17 +39,13 @@ class _QrPairScreenState extends State<QrPairScreen> {
   void initState() {
     super.initState();
     _selectedTab = widget.initialTab.clamp(0, 1);
-    if (_selectedTab == 1) {
-      _ensureScanner();
-    }
+    if (_selectedTab == 1) _ensureScanner();
   }
 
   void _switchTab(int index) {
     if (_selectedTab == index) return;
     HapticFeedback.selectionClick();
-    if (index == 1) {
-      _ensureScanner();
-    }
+    if (index == 1) _ensureScanner();
     setState(() {
       _selectedTab = index;
       _scanError = null;
@@ -90,8 +84,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
     });
 
     try {
-      final QrScanOutcome outcome =
-          await widget.controller.processScannedQr(raw);
+      final outcome = await widget.controller.processScannedQr(raw);
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       Navigator.of(context).pop(outcome);
@@ -103,10 +96,10 @@ class _QrPairScreenState extends State<QrPairScreen> {
           _processingScan = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _scanError = 'Could not verify pass: $e';
+          _scanError = 'Invalid QR code';
           _processingScan = false;
         });
       }
@@ -116,18 +109,8 @@ class _QrPairScreenState extends State<QrPairScreen> {
   Future<void> _pasteFromClipboard() async {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
     final text = clip?.text?.trim() ?? '';
-    if (text.isEmpty) {
-      setState(() => _scanError = 'Clipboard has no invite link');
-      return;
-    }
+    if (text.isEmpty) return;
     await _handleInviteString(text);
-  }
-
-  void _cycleFinish() {
-    final all = DrimFinish.values;
-    final next =
-        all[(all.indexOf(widget.controller.activeFinish) + 1) % all.length];
-    widget.controller.selectFinish(next);
   }
 
   @override
@@ -146,43 +129,38 @@ class _QrPairScreenState extends State<QrPairScreen> {
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              grp != null ? 'Group invite pass' : 'Offline pass',
+              grp != null ? grp.name : 'QR code',
               style: const TextStyle(
-                fontSize: 18,
+                fontSize: 17,
                 fontWeight: FontWeight.w600,
-                letterSpacing: -0.3,
               ),
             ),
           ),
           body: Column(
             children: [
               Padding(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 16),
+                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 20),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
+                  constraints: const BoxConstraints(maxWidth: 320),
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(3),
                     decoration: BoxDecoration(
                       color: DrimColors.surface,
-                      borderRadius:
-                          BorderRadius.circular(DrimTokens.radiusControl + 2),
+                      borderRadius: BorderRadius.circular(11),
                       border: Border.all(color: DrimColors.hairline),
                     ),
                     child: Row(
                       children: [
                         Expanded(
                           child: _SegmentButton(
-                            label: grp != null ? 'Group pass' : 'My pass',
-                            icon: Icons.qr_code_2_rounded,
+                            label: grp != null ? 'Group QR' : 'My QR',
                             selected: _selectedTab == 0,
                             onTap: () => _switchTab(0),
                           ),
                         ),
-                        const SizedBox(width: 4),
                         Expanded(
                           child: _SegmentButton(
-                            label: 'Scan QR',
-                            icon: Icons.center_focus_weak_rounded,
+                            label: 'Scan',
                             selected: _selectedTab == 1,
                             onTap: () => _switchTab(1),
                           ),
@@ -194,16 +172,11 @@ class _QrPairScreenState extends State<QrPairScreen> {
               ),
               Expanded(
                 child: _selectedTab == 0
-                    ? _buildBackstagePassView(
+                    ? _buildCleanPassCard(
                         title: grp != null ? grp.name : me.nickname,
-                        subtitle: grp != null
-                            ? 'Group room · ${grp.shortTag}'
-                            : 'DrimLink ${me.shortTag}',
-                        keyLabel:
-                            grp != null ? '256-bit group ID' : 'X25519 key ID',
-                        keyId: grp != null ? grp.groupId : me.userId,
-                        avatarBytes:
-                            grp != null ? null : widget.controller.localAvatarBytes,
+                        avatarBytes: grp != null
+                            ? null
+                            : widget.controller.localAvatarBytes,
                         isGroup: grp != null,
                         finish: finish,
                         qrUri: qrUri,
@@ -218,11 +191,8 @@ class _QrPairScreenState extends State<QrPairScreen> {
     );
   }
 
-  Widget _buildBackstagePassView({
+  Widget _buildCleanPassCard({
     required String title,
-    required String subtitle,
-    required String keyLabel,
-    required String keyId,
     required Uint8List? avatarBytes,
     required bool isGroup,
     required DrimFinish finish,
@@ -231,173 +201,93 @@ class _QrPairScreenState extends State<QrPairScreen> {
   }) {
     return Center(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 28),
+        padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 348),
+          constraints: const BoxConstraints(maxWidth: 300),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CustomPaint(
-                painter: BackstagePassPainter(
-                  surfaceColor: DrimColors.surface,
-                  borderColor: DrimColors.hairline,
-                  accentColor: finish.accent,
-                  dividerY: 374,
+              Container(
+                padding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
+                decoration: BoxDecoration(
+                  color: DrimColors.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: DrimColors.hairline),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 44, 22, 20),
-                  child: Column(
+                child: Column(
+                  children: [
+                    DrimAvatar(
+                      label: title,
+                      avatarBytes: avatarBytes,
+                      size: 52,
+                      highlighted: true,
+                      finish: finish,
+                      isGroup: isGroup,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      title,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: DrimColors.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: QrImageView(
+                        data: qrUri,
+                        version: QrVersions.auto,
+                        size: 204,
+                        gapless: true,
+                        errorCorrectionLevel: QrErrorCorrectLevel.M,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              DrimTouchable(
+                onTap: () => _copyInviteUri(qrUri),
+                semanticLabel: 'Copy invite link',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: DrimColors.hairline),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          DrimAvatar(
-                            label: title,
-                            avatarBytes: avatarBytes,
-                            size: 40,
-                            highlighted: true,
-                            finish: finish,
-                            isGroup: isGroup,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  title,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: -0.3,
-                                    color: DrimColors.inkPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 1),
-                                Text(subtitle, style: DrimType.meta),
-                              ],
-                            ),
-                          ),
-                          DrimTouchable(
-                            haptic: true,
-                            semanticLabel: 'Cycle pass finish style',
-                            onTap: _cycleFinish,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: finish.accentMuted,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: finish.bubbleBorder),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: finish.accent,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    finish.label,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: finish.accent,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
+                      DrimIconSwap(
+                        toggled: _copiedRecently,
+                        primaryIcon: Icons.link_rounded,
+                        toggledIcon: Icons.check_rounded,
+                        toggledColor: finish.accent,
+                        size: 17,
                       ),
-                      const SizedBox(height: 20),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius:
-                              BorderRadius.circular(DrimTokens.radiusCard),
+                      const SizedBox(width: 8),
+                      Text(
+                        _copiedRecently ? 'Copied' : 'Copy link',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: DrimColors.inkPrimary,
                         ),
-                        child: QrImageView(
-                          data: qrUri,
-                          version: QrVersions.auto,
-                          size: 206,
-                          gapless: true,
-                          errorCorrectionLevel: QrErrorCorrectLevel.M,
-                        ),
-                      ),
-                      const SizedBox(height: 36),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(keyLabel, style: DrimType.meta),
-                                const SizedBox(height: 2),
-                                Text(keyId, style: DrimType.monoFigure),
-                              ],
-                            ),
-                          ),
-                          DrimTouchable(
-                            onTap: () => _copyInviteUri(qrUri),
-                            semanticLabel: 'Copy offline pass URI',
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: DrimColors.surfaceRaised,
-                                borderRadius: BorderRadius.circular(
-                                  DrimTokens.radiusControl,
-                                ),
-                                border: Border.all(color: DrimColors.hairline),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  DrimIconSwap(
-                                    toggled: _copiedRecently,
-                                    primaryIcon: Icons.copy_rounded,
-                                    toggledIcon: Icons.check_rounded,
-                                    toggledColor: finish.accent,
-                                    size: 16,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _copiedRecently ? 'Copied' : 'Copy',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: DrimColors.inkPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: DrimTokens.s16),
-              Text(
-                isGroup
-                    ? 'Friends who scan this group pass receive the 256-bit group key and can chat over multi-hop mesh immediately'
-                    : 'Scan each other’s pass on both devices to pair 1-to-1, or scan any friend’s group pass to join their squad',
-                textAlign: TextAlign.center,
-                style: DrimType.meta,
               ),
             ],
           ),
@@ -413,7 +303,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: gutter),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(DrimTokens.radiusPanel),
+              borderRadius: BorderRadius.circular(22),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -434,8 +324,8 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     const ColoredBox(color: DrimColors.surface),
                   Center(
                     child: SizedBox(
-                      width: 232,
-                      height: 232,
+                      width: 224,
+                      height: 224,
                       child: CustomPaint(
                         painter: _CornerReticlePainter(color: finish.accent),
                       ),
@@ -449,12 +339,11 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
-                          vertical: 12,
+                          vertical: 11,
                         ),
                         decoration: BoxDecoration(
                           color: DrimColors.surface,
-                          borderRadius:
-                              BorderRadius.circular(DrimTokens.radiusControl),
+                          borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: DrimColors.danger),
                         ),
                         child: Text(
@@ -462,7 +351,6 @@ class _QrPairScreenState extends State<QrPairScreen> {
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w500,
                             color: DrimColors.inkPrimary,
                           ),
                         ),
@@ -476,42 +364,16 @@ class _QrPairScreenState extends State<QrPairScreen> {
         SafeArea(
           top: false,
           child: Padding(
-            padding: EdgeInsets.fromLTRB(gutter, 14, gutter, 16),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Scans both 1-to-1 friend passes and E2EE group passes',
-                    style: DrimType.meta,
-                  ),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: TextButton(
+              onPressed: _pasteFromClipboard,
+              child: const Text(
+                'Paste link instead',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: DrimColors.inkSecondary,
                 ),
-                const SizedBox(width: 12),
-                DrimTouchable(
-                  haptic: true,
-                  semanticLabel: 'Paste invite URI from clipboard',
-                  onTap: _pasteFromClipboard,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: DrimColors.surface,
-                      borderRadius:
-                          BorderRadius.circular(DrimTokens.radiusControl),
-                      border: Border.all(color: DrimColors.hairline),
-                    ),
-                    child: const Text(
-                      'Paste URI',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: DrimColors.inkPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -522,13 +384,11 @@ class _QrPairScreenState extends State<QrPairScreen> {
 
 class _SegmentButton extends StatelessWidget {
   final String label;
-  final IconData icon;
   final bool selected;
   final VoidCallback onTap;
 
   const _SegmentButton({
     required this.label,
-    required this.icon,
     required this.selected,
     required this.onTap,
   });
@@ -536,45 +396,24 @@ class _SegmentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: reduceMotion ? Duration.zero : DrimTokens.stateTransition,
-          curve: DrimTokens.curveOut,
-          height: 40,
-          decoration: BoxDecoration(
-            color: selected ? DrimColors.surfaceRaised : Colors.transparent,
-            borderRadius: BorderRadius.circular(DrimTokens.radiusControl - 2),
-            border: selected
-                ? Border.all(color: DrimColors.hairline)
-                : Border.all(color: Colors.transparent),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 17,
-                color:
-                    selected ? DrimColors.inkPrimary : DrimColors.inkSecondary,
-              ),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected
-                      ? DrimColors.inkPrimary
-                      : DrimColors.inkSecondary,
-                ),
-              ),
-            ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: reduceMotion ? Duration.zero : DrimTokens.stateTransition,
+        curve: DrimTokens.curveOut,
+        height: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? DrimColors.surfaceRaised : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? DrimColors.inkPrimary : DrimColors.inkSecondary,
           ),
         ),
       ),
@@ -589,7 +428,7 @@ class _CornerReticlePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const len = 28.0;
+    const len = 26.0;
     const r = 14.0;
     final paint = Paint()
       ..color = color
@@ -635,7 +474,6 @@ class _CornerReticlePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _CornerReticlePainter oldDelegate) {
-    return oldDelegate.color != color;
-  }
+  bool shouldRepaint(covariant _CornerReticlePainter oldDelegate) =>
+      oldDelegate.color != color;
 }

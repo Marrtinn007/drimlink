@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,18 +11,25 @@ import '../theme/drim_theme.dart';
 import '../widgets/drim_primitives.dart';
 import 'qr_pair_screen.dart';
 
-/// Unified Encrypted Chat Screen for both 1-to-1 Friends and Multi-Hop Group Rooms.
-/// Supports text, compressed offline JPEG photos, festival meetup pins, and SOS alerts.
+/// Ultra-clean Chat Screen inspired by Instagram DM:
+/// - No top encryption clutter banner
+/// - No timestamps inside bubbles
+/// - Swipe & hold left anywhere on messages to smoothly reveal timestamps from the right
+/// - Automatic date & time gap separators when messages are >15 minutes or days apart
 class ChatScreen extends StatefulWidget {
   final DrimController controller;
   final PeerContact? peer;
   final GroupRoom? group;
+
+  /// Used only during automated iOS Simulator screenshot capture to preview mid-swipe state.
+  final double initialRevealOffset;
 
   const ChatScreen({
     super.key,
     required this.controller,
     this.peer,
     this.group,
+    this.initialRevealOffset = 0.0,
   }) : assert(
           (peer != null) ^ (group != null),
           'Provide exactly one of peer or group',
@@ -38,15 +46,34 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen>
+    with SingleTickerProviderStateMixin {
+  static const double _maxRevealWidth = 64.0;
+
   final TextEditingController _inputCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
   final ImagePicker _picker = ImagePicker();
+
+  late final AnimationController _retractCtrl;
+  double _dragAccum = 0.0;
+  double _revealOffset = 0.0;
+  double _retractStartOffset = 0.0;
   int _lastMsgCount = 0;
 
   @override
   void initState() {
     super.initState();
+    _revealOffset = widget.initialRevealOffset.clamp(0.0, _maxRevealWidth);
+    _retractCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        final t = DrimTokens.curveOut.transform(_retractCtrl.value);
+        setState(() {
+          _revealOffset = _retractStartOffset * (1.0 - t);
+        });
+      });
+
     widget.controller.openConversation(
       widget.conversationId,
       isGroup: widget.isGroup,
@@ -54,7 +81,18 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialRevealOffset != oldWidget.initialRevealOffset) {
+      setState(() {
+        _revealOffset = widget.initialRevealOffset.clamp(0.0, _maxRevealWidth);
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    _retractCtrl.dispose();
     widget.controller.closeConversation(
       widget.conversationId,
       isGroup: widget.isGroup,
@@ -62,6 +100,31 @@ class _ChatScreenState extends State<ChatScreen> {
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onHorizontalDragStart(DragStartDetails details) {
+    _retractCtrl.stop();
+    _dragAccum = _revealOffset;
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    // Dragging finger left (delta.dx < 0) increases reveal offset
+    _dragAccum = (_dragAccum - details.delta.dx).clamp(0.0, 160.0);
+    // Smooth rubber-band curve capping at _maxRevealWidth (64px)
+    final damped =
+        _maxRevealWidth * (1.0 - math.exp(-_dragAccum / 52.0));
+    setState(() {
+      _revealOffset = damped.clamp(0.0, _maxRevealWidth);
+    });
+  }
+
+  void _onHorizontalDragEnd([DragEndDetails? _]) {
+    if (_revealOffset <= 0.5) {
+      if (_revealOffset != 0) setState(() => _revealOffset = 0);
+      return;
+    }
+    _retractStartOffset = _revealOffset;
+    _retractCtrl.forward(from: 0);
   }
 
   Future<void> _sendText() async {
@@ -140,24 +203,22 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Send over Bluetooth mesh',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: DrimColors.inkPrimary,
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: DrimColors.hairline,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              const SizedBox(height: 14),
               _TrayOption(
-                icon: Icons.photo_library_outlined,
-                title: 'Photo from gallery',
-                subtitle: 'Hardware-compressed (~20 KB) for fast BLE burst',
+                icon: Icons.photo_outlined,
+                title: 'Photo library',
                 accent: finish.accent,
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -167,8 +228,7 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 8),
               _TrayOption(
                 icon: Icons.camera_alt_outlined,
-                title: 'Take photo',
-                subtitle: 'Capture and encrypt immediately on device',
+                title: 'Camera',
                 accent: finish.accent,
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -178,8 +238,7 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 8),
               _TrayOption(
                 icon: Icons.place_outlined,
-                title: 'Stage meetup pin',
-                subtitle: 'Drop a landmark card (Main Stage, Sound Booth, Gate)',
+                title: 'Meetup location',
                 accent: finish.accent,
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -189,8 +248,7 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 8),
               _TrayOption(
                 icon: Icons.warning_amber_rounded,
-                title: 'SOS emergency beacon',
-                subtitle: 'High-priority alert relayed up to 6 hops across crowd',
+                title: 'SOS alert',
                 accent: DrimColors.danger,
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -206,11 +264,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _showSpotPickerDialog({required bool isSos}) async {
     const spots = [
-      'Main Stage · Front Left',
-      'FOH Sound Booth',
-      'Medical & Security Tent',
-      'Food & Water Zone',
-      'Main Exit Gate',
+      'Main Stage',
+      'Sound Booth',
+      'Medical Tent',
+      'Food Zone',
+      'Exit Gate',
     ];
     String selected = spots.first;
     final noteCtrl = TextEditingController();
@@ -227,13 +285,12 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           title: Text(
-            isSos ? 'Send SOS emergency beacon' : 'Send meetup spot pin',
+            isSos ? 'SOS alert' : 'Meetup spot',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ...spots.map((s) {
                   final active = s == selected;
@@ -251,7 +308,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           color: active
                               ? DrimColors.surfaceRaised
                               : DrimColors.canvas,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: active
                                 ? (isSos
@@ -263,7 +320,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Text(
                           s,
                           style: const TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14,
                             color: DrimColors.inkPrimary,
                           ),
                         ),
@@ -271,14 +328,12 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   );
                 }),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 TextField(
                   controller: noteCtrl,
                   maxLength: 100,
-                  decoration: InputDecoration(
-                    hintText: isSos
-                        ? 'Need help / low battery note'
-                        : 'Optional landmark note',
+                  decoration: const InputDecoration(
+                    hintText: 'Note (optional)',
                     counterText: '',
                   ),
                 ),
@@ -296,7 +351,7 @@ class _ChatScreenState extends State<ChatScreen> {
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
               child: Text(
-                isSos ? 'Broadcast SOS' : 'Send pin',
+                'Send',
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   color: isSos ? DrimColors.danger : DrimColors.inkPrimary,
@@ -361,17 +416,39 @@ class _ChatScreenState extends State<ChatScreen> {
           _scrollToBottom();
         }
 
+        final isOnline =
+            nearby != null || (widget.isGroup && anyMeshNodes > 0);
+        final String subtitle = widget.isGroup
+            ? (anyMeshNodes > 0 ? 'Active nearby' : 'Offline')
+            : (nearby != null
+                ? 'Nearby'
+                : (anyMeshNodes > 0 && widget.controller.multiHopEnabled
+                    ? 'Mesh range'
+                    : 'Offline'));
+
+        // Identify last outgoing message id for subtle delivery caption below bubble
+        String? lastOutgoingId;
+        for (var i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].isOutgoing) {
+            lastOutgoingId = messages[i].msgId;
+            break;
+          }
+        }
+
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
+            bottom: const PreferredSize(
+              preferredSize: Size.fromHeight(1),
+              child: Divider(height: 1, color: DrimColors.hairline),
+            ),
             title: Row(
               children: [
                 DrimAvatar(
                   label: livePeer?.nickname ?? widget.displayName,
                   avatarBytes: livePeer?.avatarBytes,
-                  size: 36,
-                  highlighted: nearby != null ||
-                      (widget.isGroup && anyMeshNodes > 0),
+                  size: 34,
+                  highlighted: isOnline,
                   finish: finish,
                   isGroup: widget.isGroup,
                 ),
@@ -380,62 +457,37 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Text(
+                        livePeer?.nickname ?? widget.displayName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                       Row(
                         children: [
-                          Flexible(
-                            child: Text(
-                              livePeer?.nickname ?? widget.displayName,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: -0.2,
+                          if (isOnline) ...[
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: DrimColors.signalLive,
                               ),
                             ),
+                            const SizedBox(width: 5),
+                          ],
+                          Text(
+                            subtitle,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: DrimColors.inkMuted,
+                            ),
                           ),
-                          const SizedBox(width: 6),
-                          Text(widget.shortTag, style: DrimType.meta),
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      if (widget.isGroup)
-                        Text(
-                          anyMeshNodes > 0
-                              ? 'Group mesh · $anyMeshNodes BLE node${anyMeshNodes == 1 ? "" : "s"} nearby'
-                              : 'Offline group · Auto-sends in range',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: DrimColors.inkSecondary,
-                            fontFeatures: DrimType.tabular,
-                          ),
-                        )
-                      else
-                        Row(
-                          children: [
-                            DrimSignalMeter(
-                              rssi: nearby?.rssi,
-                              activeColor: finish.accent,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                nearby != null
-                                    ? 'Direct · ${nearby.rssi} dBm'
-                                    : (anyMeshNodes > 0 &&
-                                            widget.controller.multiHopEnabled
-                                        ? 'Multi-hop via $anyMeshNodes nearby'
-                                        : 'Queues until in range'),
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: DrimColors.inkSecondary,
-                                  fontFeatures: DrimType.tabular,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
                     ],
                   ),
                 ),
@@ -444,11 +496,11 @@ class _ChatScreenState extends State<ChatScreen> {
             actions: [
               if (widget.isGroup)
                 IconButton(
-                  tooltip: 'Invite friends via Group QR Pass',
-                  icon: Icon(
+                  tooltip: 'Group QR',
+                  icon: const Icon(
                     Icons.qr_code_2_rounded,
                     size: 21,
-                    color: finish.accent,
+                    color: DrimColors.inkPrimary,
                   ),
                   onPressed: () {
                     Navigator.of(context).push<void>(
@@ -463,13 +515,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                 ),
               IconButton(
-                tooltip: 'Encryption details',
+                tooltip: 'Details',
                 icon: const Icon(
-                  Icons.shield_outlined,
-                  size: 20,
+                  Icons.info_outline_rounded,
+                  size: 21,
                   color: DrimColors.inkSecondary,
                 ),
-                onPressed: () => _showSecuritySheet(context, finish),
+                onPressed: () => _showDetailsSheet(context, finish),
               ),
               const SizedBox(width: 4),
             ],
@@ -479,158 +531,210 @@ class _ChatScreenState extends State<ChatScreen> {
               constraints: const BoxConstraints(maxWidth: 680),
               child: Column(
                 children: [
-                  Container(
-                    width: double.infinity,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: gutter,
-                      vertical: 7,
-                    ),
-                    decoration: const BoxDecoration(
-                      color: DrimColors.surface,
-                      border: Border.symmetric(
-                        horizontal: BorderSide(color: DrimColors.hairline),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.lock_outline_rounded,
-                          size: 13,
-                          color: DrimColors.inkMuted,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            widget.isGroup
-                                ? '256-bit Group ChaCha20 · Max ${widget.controller.defaultTtl} hops · ${widget.keyFingerprint}'
-                                : 'X25519 · Max ${widget.controller.defaultTtl} hops · ${widget.keyFingerprint}',
-                            overflow: TextOverflow.ellipsis,
-                            style: DrimType.meta,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Live high-speed BLE image burst progress bar
                   if (txProgress != null)
                     LinearProgressIndicator(
                       value: txProgress,
-                      minHeight: 2.5,
-                      backgroundColor: DrimColors.surface,
+                      minHeight: 2,
+                      backgroundColor: Colors.transparent,
                       color: finish.accent,
                     ),
 
+                  // Swipe-left-and-hold message stream (Instagram DM gesture)
                   Expanded(
                     child: messages.isEmpty
-                        ? _buildEmptyChat(gutter, finish)
-                        : ListView.builder(
-                            controller: _scrollCtrl,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: gutter,
-                              vertical: 16,
+                        ? _buildEmptyChat(gutter)
+                        : GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onHorizontalDragStart: _onHorizontalDragStart,
+                            onHorizontalDragUpdate: _onHorizontalDragUpdate,
+                            onHorizontalDragEnd: _onHorizontalDragEnd,
+                            onHorizontalDragCancel: () =>
+                                _onHorizontalDragEnd(),
+                            child: ListView.builder(
+                              controller: _scrollCtrl,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: gutter,
+                                vertical: 14,
+                              ),
+                              itemCount: messages.length,
+                              itemBuilder: (context, index) {
+                                final msg = messages[index];
+                                final prev =
+                                    index > 0 ? messages[index - 1] : null;
+                                final next = index + 1 < messages.length
+                                    ? messages[index + 1]
+                                    : null;
+
+                                final separator = _computeTimeSeparator(
+                                  previous: prev?.createdAt,
+                                  current: msg.createdAt,
+                                );
+
+                                final groupedWithNext = next != null &&
+                                    next.isOutgoing == msg.isOutgoing &&
+                                    next.senderUserId == msg.senderUserId &&
+                                    next.createdAt
+                                            .difference(msg.createdAt)
+                                            .inMinutes <
+                                        3;
+
+                                final showAuthor = widget.isGroup &&
+                                    !msg.isOutgoing &&
+                                    (prev == null ||
+                                        prev.senderUserId != msg.senderUserId ||
+                                        separator != null);
+
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (separator != null)
+                                      _TimeSeparatorHeader(info: separator),
+                                    _SwipeRevealMessageRow(
+                                      message: msg,
+                                      finish: finish,
+                                      revealOffset: _revealOffset,
+                                      maxRevealWidth: _maxRevealWidth,
+                                      tightBottom: groupedWithNext,
+                                      showGroupAuthor: showAuthor,
+                                      isLatestOutgoing:
+                                          msg.msgId == lastOutgoingId,
+                                      onTapImage: msg.imageBytes != null
+                                          ? () => _openFullScreenImage(
+                                                context,
+                                                msg.imageBytes!,
+                                                msg.body,
+                                              )
+                                          : null,
+                                      onRetry: (msg.status ==
+                                                  ChatMessageStatus.failed ||
+                                              msg.status ==
+                                                  ChatMessageStatus.queued)
+                                          ? () =>
+                                              widget.controller.retryMessage(msg)
+                                          : null,
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
-                            itemCount: messages.length,
-                            itemBuilder: (context, index) {
-                              final msg = messages[index];
-                              return _MessageBubble(
-                                message: msg,
-                                finish: finish,
-                                onTapImage: msg.imageBytes != null
-                                    ? () => _openFullScreenImage(
-                                          context,
-                                          msg.imageBytes!,
-                                          msg.body,
-                                        )
-                                    : null,
-                                onRetry: (msg.status ==
-                                            ChatMessageStatus.failed ||
-                                        msg.status == ChatMessageStatus.queued)
-                                    ? () => widget.controller.retryMessage(msg)
-                                    : null,
-                              );
-                            },
                           ),
                   ),
 
-                  // Composer with Attachment (+) Button
-                  Container(
-                    padding: EdgeInsets.fromLTRB(gutter, 10, gutter, 12),
-                    decoration: const BoxDecoration(
-                      color: DrimColors.surface,
-                      border: Border(
-                        top: BorderSide(color: DrimColors.hairline),
-                      ),
-                    ),
-                    child: SafeArea(
-                      top: false,
+                  // Minimal clean pill composer
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 10),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           DrimTouchable(
                             haptic: true,
-                            semanticLabel: 'Attach photo, stage pin, or SOS',
+                            semanticLabel: 'Add attachment',
                             onTap: () => _openAttachmentTray(finish),
                             child: Container(
-                              width: 46,
-                              height: 46,
+                              width: 40,
+                              height: 40,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: DrimColors.canvas,
-                                borderRadius: BorderRadius.circular(
-                                  DrimTokens.radiusControl,
-                                ),
+                                color: DrimColors.surface,
+                                shape: BoxShape.circle,
                                 border: Border.all(color: DrimColors.hairline),
                               ),
                               child: const Icon(
                                 Icons.add_rounded,
-                                size: 22,
+                                size: 21,
                                 color: DrimColors.inkPrimary,
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: TextField(
-                              controller: _inputCtrl,
-                              minLines: 1,
-                              maxLines: 4,
-                              maxLength: 400,
-                              textInputAction: TextInputAction.send,
-                              onSubmitted: (_) => _sendText(),
-                              style: const TextStyle(
-                                fontSize: 15,
-                                color: DrimColors.inkPrimary,
-                              ),
-                              decoration: InputDecoration(
-                                hintText: widget.isGroup
-                                    ? 'Broadcast to group'
-                                    : 'Message offline',
-                                counterText: '',
-                                fillColor: DrimColors.canvas,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          DrimTouchable(
-                            haptic: true,
-                            semanticLabel: 'Send encrypted message',
-                            onTap: _sendText,
                             child: Container(
-                              width: 46,
-                              height: 46,
-                              alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: DrimColors.inkPrimary,
-                                borderRadius: BorderRadius.circular(
-                                  DrimTokens.radiusControl,
-                                ),
+                                color: DrimColors.surface,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(color: DrimColors.hairline),
                               ),
-                              child: const Icon(
-                                Icons.arrow_upward_rounded,
-                                size: 21,
-                                color: DrimColors.inkOnLight,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _inputCtrl,
+                                      minLines: 1,
+                                      maxLines: 4,
+                                      maxLength: 400,
+                                      onChanged: (_) => setState(() {}),
+                                      textInputAction: TextInputAction.send,
+                                      onSubmitted: (_) => _sendText(),
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        color: DrimColors.inkPrimary,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        hintText: 'Message...',
+                                        counterText: '',
+                                        filled: false,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.fromLTRB(
+                                          16,
+                                          11,
+                                          8,
+                                          11,
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                      ),
+                                    ),
+                                  ),
+                                  if (_inputCtrl.text.trim().isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        right: 5,
+                                        bottom: 4,
+                                      ),
+                                      child: GestureDetector(
+                                        onTap: _sendText,
+                                        child: Container(
+                                          width: 32,
+                                          height: 32,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: finish.accent,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.arrow_upward_rounded,
+                                            size: 18,
+                                            color: DrimColors.inkOnLight,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        right: 8,
+                                        bottom: 6,
+                                      ),
+                                      child: GestureDetector(
+                                        onTap: () => _pickAndSendPhoto(
+                                          ImageSource.gallery,
+                                        ),
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(4),
+                                          child: Icon(
+                                            Icons.photo_outlined,
+                                            size: 20,
+                                            color: DrimColors.inkSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
@@ -647,39 +751,18 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _buildEmptyChat(double gutter, DrimFinish finish) {
+  Widget _buildEmptyChat(double gutter) {
     return Center(
       child: Padding(
-        padding: EdgeInsets.all(gutter + 16),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 330),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.isGroup
-                    ? 'Invite your squad with the QR icon above'
-                    : 'Offline encrypted mesh channel ready',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w600,
-                  color: DrimColors.inkPrimary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                widget.isGroup
-                    ? 'Anyone who scans this group pass can exchange messages, photos, and stage meetup pins up to 6 BLE hops away.'
-                    : 'Send text, photos, or stage pins anytime. If out of range, messages wait in your outbox and auto-send on contact.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  height: 1.45,
-                  color: DrimColors.inkSecondary,
-                ),
-              ),
-            ],
+        padding: EdgeInsets.all(gutter + 24),
+        child: Text(
+          widget.isGroup
+              ? 'Tap the QR icon above to invite friends'
+              : 'No messages yet',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 14,
+            color: DrimColors.inkMuted,
           ),
         ),
       ),
@@ -693,11 +776,11 @@ class _ChatScreenState extends State<ChatScreen> {
   ) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (ctx) => Scaffold(
+        builder: (_) => Scaffold(
           backgroundColor: DrimColors.canvas,
           appBar: AppBar(
             title: Text(
-              caption.isNotEmpty ? caption : 'Encrypted photo',
+              caption.isNotEmpty ? caption : 'Photo',
               style: const TextStyle(fontSize: 16),
             ),
           ),
@@ -713,7 +796,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  void _showSecuritySheet(BuildContext context, DrimFinish finish) {
+  void _showDetailsSheet(BuildContext context, DrimFinish finish) {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surface,
@@ -724,46 +807,22 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       builder: (_) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.verified_user_outlined,
-                    size: 20,
-                    color: finish.accent,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    widget.isGroup
-                        ? 'Encrypted group mesh room'
-                        : 'Verified offline session',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: DrimColors.inkPrimary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               Text(
-                'Channel: ${widget.displayName} (${widget.shortTag})\n'
-                'ID: ${widget.conversationId}\n'
-                'Key fingerprint: ${widget.keyFingerprint}',
+                widget.displayName,
                 style: const TextStyle(
-                  fontSize: 13,
-                  height: 1.6,
-                  color: DrimColors.inkSecondary,
-                  fontFeatures: DrimType.tabular,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: DrimColors.inkPrimary,
                 ),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                'Intermediate DrimLink phones relay encrypted packets across the crowd without possessing your keys and can never view your text or photos.',
+              const SizedBox(height: 6),
+              Text(
+                'End-to-end encrypted · Key ${widget.keyFingerprint}',
                 style: DrimType.meta,
               ),
             ],
@@ -772,69 +831,279 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
   }
+
+  /// Determines whether a date divider (different calendar day) or time gap label (>=15 min)
+  /// should appear above [current].
+  _SeparatorInfo? _computeTimeSeparator({
+    required DateTime? previous,
+    required DateTime current,
+  }) {
+    final now = DateTime.now();
+    if (previous == null) {
+      final sameDayAsNow = _isSameDay(current, now);
+      return _SeparatorInfo(
+        label: sameDayAsNow
+            ? 'Today ${_fmtClock(current)}'
+            : _fmtDateAndTime(current, now),
+        isNewDay: !sameDayAsNow,
+      );
+    }
+
+    if (!_isSameDay(previous, current)) {
+      return _SeparatorInfo(
+        label: _isSameDay(current, now)
+            ? 'Today ${_fmtClock(current)}'
+            : _fmtDateAndTime(current, now),
+        isNewDay: true,
+      );
+    }
+
+    if (current.difference(previous).inMinutes >= 15) {
+      return _SeparatorInfo(
+        label: _fmtClock(current),
+        isNewDay: false,
+      );
+    }
+
+    return null;
+  }
+
+  static bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  static String _fmtClock(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  static String _fmtDateAndTime(DateTime dt, DateTime now) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final yesterday = now.subtract(const Duration(days: 1));
+    if (_isSameDay(dt, yesterday)) {
+      return 'Yesterday ${_fmtClock(dt)}';
+    }
+    final mon = months[dt.month - 1];
+    if (dt.year == now.year) {
+      return '${dt.day} $mon, ${_fmtClock(dt)}';
+    }
+    return '${dt.day} $mon ${dt.year}, ${_fmtClock(dt)}';
+  }
 }
 
-class _TrayOption extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final Color accent;
-  final VoidCallback onTap;
+class _SeparatorInfo {
+  final String label;
+  final bool isNewDay;
 
-  const _TrayOption({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.accent,
-    required this.onTap,
-  });
+  const _SeparatorInfo({required this.label, required this.isNewDay});
+}
+
+class _TimeSeparatorHeader extends StatelessWidget {
+  final _SeparatorInfo info;
+
+  const _TimeSeparatorHeader({required this.info});
 
   @override
   Widget build(BuildContext context) {
-    return DrimTouchable(
-      haptic: true,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: DrimColors.canvas,
-          borderRadius: BorderRadius.circular(DrimTokens.radiusControl),
-          border: Border.all(color: DrimColors.hairline),
-        ),
+    if (info.isNewDay) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
         child: Row(
           children: [
-            Icon(icon, size: 21, color: accent),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w500,
-                      color: DrimColors.inkPrimary,
-                    ),
-                  ),
-                  Text(subtitle, style: DrimType.meta),
-                ],
+            const Expanded(
+              child: Divider(height: 1, color: DrimColors.hairline),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                info.label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: DrimColors.inkMuted,
+                  fontFeatures: DrimType.tabular,
+                ),
               ),
             ),
+            const Expanded(
+              child: Divider(height: 1, color: DrimColors.hairline),
+            ),
           ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 10),
+      child: Center(
+        child: Text(
+          info.label,
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            color: DrimColors.inkMuted,
+            fontFeatures: DrimType.tabular,
+          ),
         ),
       ),
     );
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class _SwipeRevealMessageRow extends StatelessWidget {
+  final ChatMessage message;
+  final DrimFinish finish;
+  final double revealOffset;
+  final double maxRevealWidth;
+  final bool tightBottom;
+  final bool showGroupAuthor;
+  final bool isLatestOutgoing;
+  final VoidCallback? onTapImage;
+  final VoidCallback? onRetry;
+
+  const _SwipeRevealMessageRow({
+    required this.message,
+    required this.finish,
+    required this.revealOffset,
+    required this.maxRevealWidth,
+    required this.tightBottom,
+    required this.showGroupAuthor,
+    required this.isLatestOutgoing,
+    this.onTapImage,
+    this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isMe = message.isOutgoing;
+    final hh = message.createdAt.hour.toString().padLeft(2, '0');
+    final mm = message.createdAt.minute.toString().padLeft(2, '0');
+    final timeOpacity = (revealOffset / 42.0).clamp(0.0, 1.0);
+
+    // Outgoing bubbles slide left by full revealOffset; incoming bubbles shift gently
+    final bubbleShift = isMe ? -revealOffset : -(revealOffset * 0.35);
+
+    final statusNote = _subtleDeliveryCaption();
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: tightBottom ? 3 : 10),
+      child: Column(
+        crossAxisAlignment:
+            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          if (showGroupAuthor && message.senderName != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 12, bottom: 3),
+              child: Text(
+                message.senderName!,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: DrimColors.inkMuted,
+                ),
+              ),
+            ),
+          Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.centerRight,
+            children: [
+              // Timestamp revealed on the right margin while swiping left (IG DM style)
+              if (revealOffset > 1)
+                Positioned(
+                  right: 0,
+                  child: Opacity(
+                    opacity: timeOpacity,
+                    child: Transform.translate(
+                      offset: Offset(maxRevealWidth - revealOffset, 0),
+                      child: SizedBox(
+                        width: maxRevealWidth - 8,
+                        child: Text(
+                          '$hh:$mm',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: DrimColors.inkMuted,
+                            fontFeatures: DrimType.tabular,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // Clean timestamp-free bubble
+              Align(
+                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                child: Transform.translate(
+                  offset: Offset(bubbleShift, 0),
+                  child: _CleanBubbleBody(
+                    message: message,
+                    finish: finish,
+                    onTapImage: onTapImage,
+                    onRetry: onRetry,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (statusNote != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 3, right: 4),
+              child: GestureDetector(
+                onTap: onRetry,
+                child: Text(
+                  statusNote,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: message.status == ChatMessageStatus.failed
+                        ? DrimColors.danger
+                        : DrimColors.inkMuted,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String? _subtleDeliveryCaption() {
+    if (!message.isOutgoing) return null;
+    if (message.status == ChatMessageStatus.sending) return 'Sending…';
+    if (message.status == ChatMessageStatus.queued) {
+      return 'Waiting for range';
+    }
+    if (message.status == ChatMessageStatus.failed) return 'Tap to retry';
+    if (isLatestOutgoing && message.status == ChatMessageStatus.delivered) {
+      return message.hopCount > 1
+          ? 'Delivered · ${message.hopCount} hops'
+          : 'Delivered';
+    }
+    return null;
+  }
+}
+
+class _CleanBubbleBody extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
   final VoidCallback? onTapImage;
   final VoidCallback? onRetry;
 
-  const _MessageBubble({
+  const _CleanBubbleBody({
     required this.message,
     required this.finish,
     this.onTapImage,
@@ -846,77 +1115,73 @@ class _MessageBubble extends StatelessWidget {
     final isMe = message.isOutgoing;
     final isSos = message.kind == RichMessageKind.sos;
     final isPin = message.kind == RichMessageKind.pin;
-    final failed = message.status == ChatMessageStatus.failed;
-    final hh = message.createdAt.hour.toString().padLeft(2, '0');
-    final mm = message.createdAt.minute.toString().padLeft(2, '0');
+    final hasImage =
+        message.imageBytes != null && message.imageBytes!.isNotEmpty;
 
-    final Color fill;
-    final Color border;
-    if (isSos) {
-      fill = const Color(0xFF2B1616);
-      border = DrimColors.danger;
-    } else if (!isMe) {
-      fill = DrimColors.surface;
-      border = DrimColors.hairline;
-    } else if (failed) {
-      fill = const Color(0xFF281716);
-      border = DrimColors.danger;
-    } else {
-      fill = finish.bubbleFill;
-      border = finish.bubbleBorder;
+    // Pure photo without text renders edge-to-edge like Instagram DM
+    if (hasImage && message.body.isEmpty && !isSos && !isPin) {
+      return GestureDetector(
+        onTap: onTapImage,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * 0.66,
+              maxHeight: 240,
+            ),
+            child: Image.memory(
+              message.imageBytes!,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+      );
     }
 
-    Widget bubble = Container(
-      margin: const EdgeInsets.only(bottom: 8),
+    final Color fill;
+    final Color? borderColor;
+    if (isSos) {
+      fill = const Color(0xFF2B1616);
+      borderColor = DrimColors.danger;
+    } else if (!isMe) {
+      fill = DrimColors.surfaceRaised;
+      borderColor = null;
+    } else {
+      fill = finish.bubbleFill;
+      borderColor = finish.bubbleBorder;
+    }
+
+    Widget content = Container(
       constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width * 0.78,
+        maxWidth: MediaQuery.sizeOf(context).width * 0.74,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: fill,
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(DrimTokens.radiusCard),
-          topRight: const Radius.circular(DrimTokens.radiusCard),
-          bottomLeft: Radius.circular(isMe ? DrimTokens.radiusCard : 4),
-          bottomRight: Radius.circular(isMe ? 4 : DrimTokens.radiusCard),
-        ),
-        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(18),
+        border: borderColor != null ? Border.all(color: borderColor) : null,
       ),
       child: Column(
-        crossAxisAlignment:
-            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Sender name header inside Group rooms
-          if (message.isGroup && !isMe && message.senderName != null) ...[
-            Text(
-              message.senderName!,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: finish.accent,
-              ),
-            ),
-            const SizedBox(height: 4),
-          ],
-
-          // Stage Meetup Pin or SOS Emergency Header
           if (isSos || isPin) ...[
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   isSos ? Icons.warning_amber_rounded : Icons.place_outlined,
-                  size: 16,
+                  size: 15,
                   color: isSos ? DrimColors.danger : finish.accent,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Flexible(
                   child: Text(
                     isSos
                         ? 'SOS · ${message.spotLabel ?? "Emergency"}'
-                        : (message.spotLabel ?? 'Meetup spot'),
+                        : (message.spotLabel ?? 'Meetup'),
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                       color: isSos ? DrimColors.danger : DrimColors.inkPrimary,
                     ),
@@ -924,20 +1189,15 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ],
             ),
-            if (message.body.isNotEmpty) const SizedBox(height: 4),
+            if (message.body.isNotEmpty) const SizedBox(height: 3),
           ],
-
-          // Compressed Offline Photo Attachment
-          if (message.imageBytes != null && message.imageBytes!.isNotEmpty) ...[
+          if (hasImage) ...[
             GestureDetector(
               onTap: onTapImage,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxHeight: 230,
-                    minWidth: 150,
-                  ),
+                  constraints: const BoxConstraints(maxHeight: 220),
                   child: Image.memory(
                     message.imageBytes!,
                     fit: BoxFit.cover,
@@ -946,141 +1206,68 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ),
             ),
-            if (message.body.isNotEmpty) const SizedBox(height: 7),
+            if (message.body.isNotEmpty) const SizedBox(height: 8),
           ],
-
           if (message.body.isNotEmpty)
             Text(
               message.body,
               style: const TextStyle(
                 fontSize: 15,
-                height: 1.4,
+                height: 1.38,
                 color: DrimColors.inkPrimary,
               ),
             ),
-
-          const SizedBox(height: 5),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('$hh:$mm', style: DrimType.meta),
-              if (!isMe && message.hopCount > 1) ...[
-                const SizedBox(width: 6),
-                Text(
-                  '· ${message.hopCount} hops',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: finish.accent,
-                    fontFeatures: DrimType.tabular,
-                  ),
-                ),
-              ],
-              if (isMe) ...[
-                const SizedBox(width: 6),
-                _buildVectorStatus(),
-              ],
-            ],
-          ),
         ],
       ),
     );
 
     if (onRetry != null) {
-      bubble = DrimTouchable(
-        haptic: true,
-        semanticLabel: 'Tap to send immediately',
-        onTap: onRetry,
-        child: bubble,
-      );
+      return GestureDetector(onTap: onRetry, child: content);
     }
-
-    return Align(
-      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: bubble,
-    );
+    return content;
   }
+}
 
-  Widget _buildVectorStatus() {
-    final hopSuffix = message.hopCount > 1 ? ' · ${message.hopCount}h' : '';
-    switch (message.status) {
-      case ChatMessageStatus.sending:
-        return const Row(
-          mainAxisSize: MainAxisSize.min,
+class _TrayOption extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _TrayOption({
+    required this.icon,
+    required this.title,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return DrimTouchable(
+      haptic: true,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: DrimColors.canvas,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: DrimColors.hairline),
+        ),
+        child: Row(
           children: [
-            Icon(Icons.schedule_rounded, size: 13, color: DrimColors.inkMuted),
-            SizedBox(width: 3),
-            Text('Sending', style: DrimType.meta),
-          ],
-        );
-      case ChatMessageStatus.queued:
-        return const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.wifi_tethering_rounded,
-              size: 13,
-              color: DrimColors.warning,
-            ),
-            SizedBox(width: 3),
+            Icon(icon, size: 20, color: accent),
+            const SizedBox(width: 14),
             Text(
-              'Queued · Auto-sends',
-              style: TextStyle(
-                fontSize: 11.5,
+              title,
+              style: const TextStyle(
+                fontSize: 15,
                 fontWeight: FontWeight.w500,
-                color: DrimColors.warning,
+                color: DrimColors.inkPrimary,
               ),
             ),
           ],
-        );
-      case ChatMessageStatus.sent:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.check_rounded,
-              size: 14,
-              color: DrimColors.inkSecondary,
-            ),
-            const SizedBox(width: 2),
-            Text(
-              message.isGroup ? 'Broadcast' : 'BLE',
-              style: DrimType.meta,
-            ),
-          ],
-        );
-      case ChatMessageStatus.delivered:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.done_all_rounded, size: 14, color: finish.accent),
-            const SizedBox(width: 3),
-            Text(
-              'Verified$hopSuffix',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: finish.accent,
-                fontFeatures: DrimType.tabular,
-              ),
-            ),
-          ],
-        );
-      case ChatMessageStatus.failed:
-        return const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.refresh_rounded, size: 13, color: DrimColors.warning),
-            SizedBox(width: 3),
-            Text(
-              'Tap to retry',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: DrimColors.warning,
-              ),
-            ),
-          ],
-        );
-    }
+        ),
+      ),
+    );
   }
 }

@@ -1,9 +1,20 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
 
 import 'ui_storage/controller/drim_controller.dart';
+import 'ui_storage/screens/chat_screen.dart';
 import 'ui_storage/screens/home_screen.dart';
 import 'ui_storage/screens/onboarding_screen.dart';
+import 'ui_storage/screens/qr_pair_screen.dart';
+import 'ui_storage/storage/models.dart';
 import 'ui_storage/theme/drim_theme.dart';
+
+/// Compile-time flag (false in all production .ipa builds; true only in CI iOS Simulator screenshot step).
+const bool _kScreenshotTourMode =
+    bool.fromEnvironment('DRIM_SCREENSHOT_TOUR', defaultValue: false);
 
 class DrimLinkApp extends StatefulWidget {
   const DrimLinkApp({super.key});
@@ -14,16 +25,54 @@ class DrimLinkApp extends StatefulWidget {
 
 class _DrimLinkAppState extends State<DrimLinkApp> {
   late final DrimController _controller;
+  Timer? _tourTimer;
+  String _tourStep = 'real_ios_1_onboarding';
+  String _lastAckedStep = '';
+  PeerContact? _tourPeer;
+  bool _tourReady = false;
 
   @override
   void initState() {
     super.initState();
     _controller = DrimController();
-    _controller.bootstrap();
+    _initApp();
+  }
+
+  Future<void> _initApp() async {
+    await _controller.bootstrap();
+    if (_kScreenshotTourMode) {
+      _tourPeer = await _controller.seedScreenshotTourData();
+      if (mounted) {
+        setState(() => _tourReady = true);
+      }
+      _startTourCommandWatcher();
+    }
+  }
+
+  Future<void> _startTourCommandWatcher() async {
+    final docsDir = await getDatabasesPath();
+    final cmdFile = File(p.join(docsDir, 'drim_tour_cmd.txt'));
+    final ackFile = File(p.join(docsDir, 'drim_tour_ack.txt'));
+
+    _tourTimer = Timer.periodic(const Duration(milliseconds: 200), (_) async {
+      if (!await cmdFile.exists()) return;
+      final cmd = (await cmdFile.readAsString()).trim();
+      if (cmd.isEmpty || cmd == _lastAckedStep) return;
+
+      _lastAckedStep = cmd;
+      if (mounted) {
+        setState(() => _tourStep = cmd);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        await ackFile.writeAsString('ready:$cmd', flush: true);
+      });
+    });
   }
 
   @override
   void dispose() {
+    _tourTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -38,10 +87,40 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
           title: 'DrimLink',
           debugShowCheckedModeBanner: false,
           theme: DrimTheme.build(finish),
-          home: _buildRoot(finish),
+          home: _kScreenshotTourMode ? _buildTourRoot(finish) : _buildRoot(finish),
         );
       },
     );
+  }
+
+  Widget _buildTourRoot(DrimFinish finish) {
+    if (!_tourReady || _tourPeer == null) {
+      return const Scaffold(body: SizedBox.expand());
+    }
+    switch (_tourStep) {
+      case 'real_ios_1_onboarding':
+        return OnboardingScreen(controller: _controller);
+      case 'real_ios_2_home':
+        return HomeScreen(controller: _controller);
+      case 'real_ios_3_chat_clean':
+        return ChatScreen(
+          key: const ValueKey('tour_chat_clean'),
+          controller: _controller,
+          peer: _tourPeer,
+          initialRevealOffset: 0.0,
+        );
+      case 'real_ios_4_chat_swipe_time':
+        return ChatScreen(
+          key: const ValueKey('tour_chat_swipe'),
+          controller: _controller,
+          peer: _tourPeer,
+          initialRevealOffset: 56.0,
+        );
+      case 'real_ios_5_qr_pass':
+        return QrPairScreen(controller: _controller, initialTab: 0);
+      default:
+        return HomeScreen(controller: _controller);
+    }
   }
 
   Widget _buildRoot(DrimFinish finish) {

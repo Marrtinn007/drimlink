@@ -123,6 +123,150 @@ class DrimController extends ChangeNotifier {
     return null;
   }
 
+  /// Populates realistic conversations (multi-day + 25-min time gap) ONLY when
+  /// launched inside CI iOS Simulator with `--dart-define=DRIM_SCREENSHOT_TOUR=true`.
+  Future<PeerContact> seedScreenshotTourData() async {
+    if (_identity == null) {
+      _identity = await _crypto.createIdentity(nickname: 'Martin');
+    }
+    final fakePeerKey = Uint8List.fromList(
+      List<int>.generate(32, (i) => (i * 11 + 7) & 0xFF),
+    );
+    const peerId = '8f2c1a9044b1e7c2';
+    await _db.upsertPeer(
+      userId: peerId,
+      nickname: 'Mint',
+      publicKeyBytes: fakePeerKey,
+    );
+
+    const peer2Id = '41d9b02377a5c811';
+    await _db.upsertPeer(
+      userId: peer2Id,
+      nickname: 'Ken',
+      publicKeyBytes: Uint8List.fromList(
+        List<int>.generate(32, (i) => (i * 19 + 3) & 0xFF),
+      ),
+    );
+
+    final groupCreds =
+        _crypto.generateGroupCredentials(groupName: 'Main Stage Squad');
+    await _db.upsertGroup(
+      groupId: groupCreds.groupId,
+      name: groupCreds.groupName,
+      secretKeyBytes: groupCreds.secretKeyBytes,
+    );
+
+    final now = DateTime.now();
+    final todayBase = DateTime(now.year, now.month, now.day, 21, 5);
+    final yesterdayBase = todayBase
+        .subtract(const Duration(days: 1))
+        .copyWith(hour: 19, minute: 40);
+
+    final sampleMessages = <ChatMessage>[
+      ChatMessage(
+        msgId: 'aa00000000000001',
+        conversationId: peerId,
+        isOutgoing: false,
+        body: 'พรุ่งนี้ไปเจอกันงานคอนเสิร์ตนะ ถ้าเน็ตล่มทักในนี้เลย',
+        createdAt: yesterdayBase,
+        status: ChatMessageStatus.delivered,
+      ),
+      ChatMessage(
+        msgId: 'aa00000000000002',
+        conversationId: peerId,
+        isOutgoing: true,
+        body: 'ได้เลย เปิด Bluetooth ไว้ก็คุยได้ตลอด',
+        createdAt: yesterdayBase.add(const Duration(minutes: 1)),
+        status: ChatMessageStatus.delivered,
+      ),
+      ChatMessage(
+        msgId: 'aa00000000000003',
+        conversationId: peerId,
+        isOutgoing: false,
+        body: 'ถึงหน้าเวทีฝั่งซ้ายแล้ว คนแน่นมากแต่สัญญาณชัดเลย',
+        createdAt: todayBase,
+        status: ChatMessageStatus.delivered,
+      ),
+      ChatMessage(
+        msgId: 'aa00000000000004',
+        conversationId: peerId,
+        isOutgoing: false,
+        body: 'อยู่แถวหน้าบูธซาวด์นะ',
+        createdAt: todayBase.add(const Duration(minutes: 1)),
+        status: ChatMessageStatus.delivered,
+      ),
+      // 27-minute gap -> triggers clean centered time separator (21:32)
+      ChatMessage(
+        msgId: 'aa00000000000005',
+        conversationId: peerId,
+        isOutgoing: true,
+        kind: RichMessageKind.pin,
+        spotLabel: 'Sound Booth',
+        body: 'กำลังเดินเข้าไปหา อีก 2 นาทีถึง',
+        hopCount: 2,
+        createdAt: todayBase.add(const Duration(minutes: 27)),
+        status: ChatMessageStatus.delivered,
+      ),
+    ];
+
+    for (final m in sampleMessages) {
+      await _db.insertMessage(m);
+    }
+
+    await _db.insertMessage(
+      ChatMessage(
+        msgId: 'bb00000000000001',
+        conversationId: peer2Id,
+        isOutgoing: false,
+        body: 'เสร็จเพลงนี้แวะไปซื้อน้ำกัน',
+        createdAt: todayBase.subtract(const Duration(minutes: 18)),
+        status: ChatMessageStatus.delivered,
+      ),
+    );
+    await _db.incrementUnread(peer2Id, isGroup: false);
+
+    await _db.insertMessage(
+      ChatMessage(
+        msgId: 'cc00000000000001',
+        conversationId: groupCreds.groupId,
+        isGroup: true,
+        isOutgoing: false,
+        senderUserId: peerId,
+        senderName: 'Mint',
+        body: 'ใครมาถึงแล้วรวมตัวหน้าบูธซาวด์นะ',
+        createdAt: todayBase.add(const Duration(minutes: 20)),
+        status: ChatMessageStatus.delivered,
+      ),
+    );
+
+    _nearbyPeers = [
+      NearbyBlePeer(
+        peripheralId: 'sim-mint-ble',
+        userId: peerId,
+        advName: 'DL-$peerId',
+        rssi: -54,
+        lastSeenAt: DateTime.now(),
+      ),
+      NearbyBlePeer(
+        peripheralId: 'sim-ken-ble',
+        userId: peer2Id,
+        advName: 'DL-$peer2Id',
+        rssi: -68,
+        lastSeenAt: DateTime.now(),
+      ),
+    ];
+    _bleState = const DrimBleStateEvent(
+      centralState: 'poweredOn',
+      peripheralState: 'poweredOn',
+      isScanning: true,
+      isAdvertising: true,
+    );
+
+    await _reloadConversation(peerId, isGroup: false);
+    final mint = await _db.getPeerById(peerId);
+    return mint!;
+  }
+
   Future<void> bootstrap() async {
     try {
       await _db.initialize();

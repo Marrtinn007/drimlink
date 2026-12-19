@@ -32,27 +32,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 144,
-        maxHeight: 144,
-        imageQuality: 58,
+        maxWidth: 160,
+        maxHeight: 160,
+        imageQuality: 60,
         requestFullMetadata: false,
       );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
-      if (mounted) {
-        setState(() => _avatarBytes = bytes);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = 'Could not load photo: $e');
-      }
-    }
+      if (mounted) setState(() => _avatarBytes = bytes);
+    } catch (_) {}
   }
 
   Future<void> _submit() async {
     final name = _nameCtrl.text.trim();
     if (name.length < 2) {
-      setState(() => _error = 'Enter at least 2 characters for your handle');
+      setState(() => _error = 'Enter at least 2 characters');
       return;
     }
     setState(() {
@@ -69,7 +63,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       if (mounted) {
         setState(() {
           _creating = false;
-          _error = 'Could not create device keypair: $e';
+          _error = 'Could not create profile';
         });
       }
     }
@@ -84,78 +78,49 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(
-              horizontal: gutter + 8,
-              vertical: DrimTokens.s24,
-            ),
+            padding: EdgeInsets.symmetric(horizontal: gutter + 12, vertical: 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
+              constraints: const BoxConstraints(maxWidth: 360),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      DrimBrandMark(size: 38, accent: finish.accent),
-                      const SizedBox(width: 12),
-                      const Text(
-                        'DrimLink',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.3,
-                          color: DrimColors.inkPrimary,
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: DrimColors.surface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: DrimColors.hairline),
-                        ),
-                        child: const Text(
-                          'Multi-hop BLE',
-                          style: DrimType.monoFigure,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: DrimTokens.s24),
+                  DrimBrandMark(size: 56, accent: finish.accent),
+                  const SizedBox(height: 16),
                   const Text(
-                    'Talk to nearby friends when the network drops',
-                    style: DrimType.display,
-                  ),
-                  const SizedBox(height: DrimTokens.s12),
-                  const Text(
-                    'Send messages, photos, group broadcasts, and stage pins phone-to-phone over Bluetooth mesh with X25519 end-to-end encryption.',
+                    'DrimLink',
                     style: TextStyle(
-                      fontSize: 15,
-                      height: 1.5,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.5,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Offline chat when there is no signal',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14.5,
                       color: DrimColors.inkSecondary,
                     ),
                   ),
-                  const SizedBox(height: DrimTokens.s24),
+                  const SizedBox(height: 36),
 
-                  // Avatar + Handle Row
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      DrimTouchable(
-                        haptic: true,
-                        semanticLabel: 'Choose profile picture',
-                        onTap: _pickAvatar,
-                        child: Stack(
+                  // Clean circular avatar picker
+                  DrimTouchable(
+                    haptic: true,
+                    semanticLabel: 'Choose profile photo',
+                    onTap: _pickAvatar,
+                    child: Column(
+                      children: [
+                        Stack(
                           children: [
                             DrimAvatar(
                               label: _nameCtrl.text.isNotEmpty
                                   ? _nameCtrl.text
                                   : 'D',
                               avatarBytes: _avatarBytes,
-                              size: 64,
+                              size: 76,
                               highlighted: _avatarBytes != null,
                               finish: finish,
                             ),
@@ -163,62 +128,43 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               right: 0,
                               bottom: 0,
                               child: Container(
-                                width: 22,
-                                height: 22,
+                                width: 24,
+                                height: 24,
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   color: DrimColors.inkPrimary,
-                                  borderRadius: BorderRadius.circular(6),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: DrimColors.canvas,
+                                    width: 2,
+                                  ),
                                 ),
                                 child: const Icon(
-                                  Icons.camera_alt_outlined,
-                                  size: 13,
+                                  Icons.add_rounded,
+                                  size: 15,
                                   color: DrimColors.inkOnLight,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Profile photo (optional)',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w500,
-                                color: DrimColors.inkPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _avatarBytes != null
-                                  ? 'Compressed for fast offline BLE sync'
-                                  : 'Tap avatar to pick from gallery',
-                              style: DrimType.meta,
-                            ),
-                          ],
+                        const SizedBox(height: 8),
+                        Text(
+                          _avatarBytes != null ? 'Change photo' : 'Add photo',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: DrimColors.inkMuted,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: DrimTokens.s20),
-
-                  const Text(
-                    'Display handle',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      color: DrimColors.inkPrimary,
+                      ],
                     ),
                   ),
-                  const SizedBox(height: DrimTokens.s8),
+                  const SizedBox(height: 24),
+
                   TextField(
                     controller: _nameCtrl,
                     maxLength: 24,
+                    textAlign: TextAlign.center,
                     onChanged: (_) => setState(() {}),
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _creating ? null : _submit(),
@@ -228,42 +174,36 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       color: DrimColors.inkPrimary,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'StageLeft, Mint, Leo',
+                      hintText: 'Your name',
                       counterText: '',
                       errorText: _error,
                     ),
                   ),
-                  const SizedBox(height: DrimTokens.s8),
-                  const Text(
-                    'Generates an X25519 keypair stored locally on this device',
-                    style: DrimType.meta,
-                  ),
-                  const SizedBox(height: DrimTokens.s20),
+                  const SizedBox(height: 16),
 
                   DrimTouchable(
                     haptic: true,
                     onTap: _creating ? null : _submit,
-                    semanticLabel: 'Create offline pass',
+                    semanticLabel: 'Continue',
                     child: Container(
                       width: double.infinity,
-                      height: 52,
+                      height: 48,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: DrimColors.inkPrimary,
-                        borderRadius:
-                            BorderRadius.circular(DrimTokens.radiusControl),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: _creating
                           ? const SizedBox(
-                              width: 20,
-                              height: 20,
+                              width: 18,
+                              height: 18,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
                                 color: DrimColors.inkOnLight,
                               ),
                             )
                           : const Text(
-                              'Create offline pass',
+                              'Continue',
                               style: TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w600,
