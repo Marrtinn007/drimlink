@@ -351,5 +351,35 @@ void main() {
       expect(decoded!.initialTtl, 2);
       expect(decoded.ttl, 1);
     });
+
+    test('RichPayloadEnvelope round-trips reply metadata while keeping plain text compact', () {
+      const plain = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'hello plain',
+      );
+      expect(plain.encodeToPlaintext(), 'hello plain');
+      final decodedPlain =
+          RichPayloadEnvelope.decodeFromPlaintext(plain.encodeToPlaintext());
+      expect(decodedPlain.replyToMsgId, isNull);
+      expect(decodedPlain.replyToPreview, isNull);
+      expect(decodedPlain.replyToSenderName, isNull);
+
+      const reply = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'On my way!',
+        senderName: 'Martin',
+        replyToMsgId: '0123456789abcdef',
+        replyToPreview: 'Meet at Sound Booth',
+        replyToSenderName: 'Mint',
+      );
+      final wire = reply.encodeToPlaintext();
+      final decodedReply = RichPayloadEnvelope.decodeFromPlaintext(wire);
+      expect(decodedReply.kind, RichMessageKind.text);
+      expect(decodedReply.text, 'On my way!');
+      expect(decodedReply.senderName, 'Martin');
+      expect(decodedReply.replyToMsgId, '0123456789abcdef');
+      expect(decodedReply.replyToPreview, 'Meet at Sound Booth');
+      expect(decodedReply.replyToSenderName, 'Mint');
+    });
   });
 }

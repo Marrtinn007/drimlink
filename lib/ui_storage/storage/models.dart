@@ -121,6 +121,9 @@ class ChatMessage {
   final String? spotLabel;
   final String? senderUserId;
   final String? senderName;
+  final String? replyToMsgId;
+  final String? replyToPreview;
+  final String? replyToSenderName;
   final int hopCount;
   final DateTime createdAt;
   final ChatMessageStatus status;
@@ -136,6 +139,9 @@ class ChatMessage {
     this.spotLabel,
     this.senderUserId,
     this.senderName,
+    this.replyToMsgId,
+    this.replyToPreview,
+    this.replyToSenderName,
     this.hopCount = 1,
     required this.createdAt,
     required this.status,

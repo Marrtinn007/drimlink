@@ -346,6 +346,13 @@ class BleTransportService {
         if (uid != null && uid == _localUserId) return;
 
         final prev = _nearbyByPeripheral[event.peripheralId];
+        // Prevent duplicate radar/list rows when iOS rotates a peer's peripheral UUID.
+        if (uid != null && uid.isNotEmpty) {
+          _nearbyByPeripheral.removeWhere(
+            (key, p) =>
+                key != event.peripheralId && p.userId?.toLowerCase() == uid,
+          );
+        }
         _nearbyByPeripheral[event.peripheralId] = NearbyBlePeer(
           peripheralId: event.peripheralId,
           userId: uid ?? prev?.userId,
@@ -416,11 +423,25 @@ class BleTransportService {
 
   List<NearbyBlePeer> _sortedActivePeers() {
     final now = DateTime.now();
-    final list = _nearbyByPeripheral.values
-        .where(
-          (p) => now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout,
-        )
-        .toList()
+    final active = _nearbyByPeripheral.values.where(
+      (p) => now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout,
+    );
+    final byUserId = <String, NearbyBlePeer>{};
+    final unidentified = <NearbyBlePeer>[];
+    for (final p in active) {
+      final uid = p.userId?.toLowerCase();
+      if (uid == null || uid.isEmpty) {
+        unidentified.add(p);
+      } else {
+        final existing = byUserId[uid];
+        if (existing == null ||
+            p.lastSeenAt.isAfter(existing.lastSeenAt) ||
+            (p.lastSeenAt == existing.lastSeenAt && p.rssi > existing.rssi)) {
+          byUserId[uid] = p;
+        }
+      }
+    }
+    final list = <NearbyBlePeer>[...byUserId.values, ...unidentified]
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     return list;
   }

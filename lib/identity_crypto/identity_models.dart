@@ -232,6 +232,9 @@ class RichPayloadEnvelope {
   final Uint8List? imageBytes;
   final String? spotLabel;
   final Uint8List? avatarBytes;
+  final String? replyToMsgId;
+  final String? replyToPreview;
+  final String? replyToSenderName;
 
   const RichPayloadEnvelope({
     required this.kind,
@@ -240,6 +243,9 @@ class RichPayloadEnvelope {
     this.imageBytes,
     this.spotLabel,
     this.avatarBytes,
+    this.replyToMsgId,
+    this.replyToPreview,
+    this.replyToSenderName,
   });
 
   String encodeToPlaintext() {
@@ -248,7 +254,10 @@ class RichPayloadEnvelope {
         senderName == null &&
         imageBytes == null &&
         spotLabel == null &&
-        avatarBytes == null) {
+        avatarBytes == null &&
+        replyToMsgId == null &&
+        replyToPreview == null &&
+        replyToSenderName == null) {
       return text;
     }
     final map = <String, dynamic>{
@@ -259,6 +268,11 @@ class RichPayloadEnvelope {
       if (spotLabel != null && spotLabel!.isNotEmpty) 's': spotLabel,
       if (imageBytes != null) 'img': base64Encode(imageBytes!),
       if (avatarBytes != null) 'av': base64Encode(avatarBytes!),
+      if (replyToMsgId != null && replyToMsgId!.isNotEmpty) 'rid': replyToMsgId,
+      if (replyToPreview != null && replyToPreview!.isNotEmpty)
+        'rtx': replyToPreview,
+      if (replyToSenderName != null && replyToSenderName!.isNotEmpty)
+        'rsn': replyToSenderName,
     };
     return jsonEncode(map);
   }
@@ -280,6 +294,9 @@ class RichPayloadEnvelope {
                 imgB64 != null ? Uint8List.fromList(base64Decode(imgB64)) : null,
             avatarBytes:
                 avB64 != null ? Uint8List.fromList(base64Decode(avB64)) : null,
+            replyToMsgId: map['rid'] as String?,
+            replyToPreview: map['rtx'] as String?,
+            replyToSenderName: map['rsn'] as String?,
           );
         }
       } catch (_) {

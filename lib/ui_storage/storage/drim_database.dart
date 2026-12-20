@@ -5,11 +5,11 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v5: paired friends + avatars, E2EE groups + members,
-/// rich media messages, outbox queue, Data Mule custody buffer, and read receipts.
+/// Local SQLite storage v6: paired friends + avatars, E2EE groups + members,
+/// rich media messages, outbox queue, Data Mule custody buffer, read receipts, and replies.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 5;
+  static const _dbVersion = 6;
 
   Database? _db;
 
@@ -50,6 +50,9 @@ class DrimDatabase {
             spot_label TEXT,
             sender_id TEXT,
             sender_name TEXT,
+            reply_to_msg_id TEXT,
+            reply_to_preview TEXT,
+            reply_to_sender_name TEXT,
             hop_count INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,
             status TEXT NOT NULL
@@ -106,6 +109,20 @@ class DrimDatabase {
         }
         if (oldVersion < 5) {
           await _createMessageReadsTable(db);
+        }
+        if (oldVersion < 6) {
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN reply_to_msg_id TEXT',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN reply_to_preview TEXT',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN reply_to_sender_name TEXT',
+          );
         }
       },
     );
@@ -556,6 +573,9 @@ class DrimDatabase {
         'spot_label': msg.spotLabel,
         'sender_id': msg.senderUserId,
         'sender_name': msg.senderName,
+        'reply_to_msg_id': msg.replyToMsgId,
+        'reply_to_preview': msg.replyToPreview,
+        'reply_to_sender_name': msg.replyToSenderName,
         'hop_count': msg.hopCount,
         'created_at': msg.createdAt.millisecondsSinceEpoch,
         'status': msg.status.name,
@@ -618,6 +638,9 @@ class DrimDatabase {
       spotLabel: r['spot_label'] as String?,
       senderUserId: r['sender_id'] as String?,
       senderName: r['sender_name'] as String?,
+      replyToMsgId: r['reply_to_msg_id'] as String?,
+      replyToPreview: r['reply_to_preview'] as String?,
+      replyToSenderName: r['reply_to_sender_name'] as String?,
       hopCount: (r['hop_count'] as int?) ?? 1,
       createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
       status: ChatMessageStatus.fromDb(r['status'] as String),

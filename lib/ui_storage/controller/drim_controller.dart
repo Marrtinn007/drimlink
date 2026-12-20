@@ -935,6 +935,9 @@ class DrimController extends ChangeNotifier {
     String text = '',
     Uint8List? imageBytes,
     String? spotLabel,
+    String? replyToMsgId,
+    String? replyToPreview,
+    String? replyToSenderName,
   }) async {
     final me = _identity;
     if (me == null) return;
@@ -950,6 +953,9 @@ class DrimController extends ChangeNotifier {
       spotLabel: spotLabel,
       senderUserId: me.userId,
       senderName: me.nickname,
+      replyToMsgId: replyToMsgId,
+      replyToPreview: replyToPreview,
+      replyToSenderName: replyToSenderName,
       createdAt: DateTime.now(),
       status: ChatMessageStatus.sending,
     );
@@ -965,6 +971,9 @@ class DrimController extends ChangeNotifier {
     String text = '',
     Uint8List? imageBytes,
     String? spotLabel,
+    String? replyToMsgId,
+    String? replyToPreview,
+    String? replyToSenderName,
   }) async {
     final me = _identity;
     if (me == null) return;
@@ -980,6 +989,9 @@ class DrimController extends ChangeNotifier {
       spotLabel: spotLabel,
       senderUserId: me.userId,
       senderName: me.nickname,
+      replyToMsgId: replyToMsgId,
+      replyToPreview: replyToPreview,
+      replyToSenderName: replyToSenderName,
       createdAt: DateTime.now(),
       status: ChatMessageStatus.sending,
     );
@@ -1073,6 +1085,9 @@ class DrimController extends ChangeNotifier {
       senderName: me.nickname,
       imageBytes: message.imageBytes,
       spotLabel: message.spotLabel,
+      replyToMsgId: message.replyToMsgId,
+      replyToPreview: message.replyToPreview,
+      replyToSenderName: message.replyToSenderName,
     );
 
     try {
@@ -1122,6 +1137,9 @@ class DrimController extends ChangeNotifier {
       senderName: me.nickname,
       imageBytes: message.imageBytes,
       spotLabel: message.spotLabel,
+      replyToMsgId: message.replyToMsgId,
+      replyToPreview: message.replyToPreview,
+      replyToSenderName: message.replyToSenderName,
     );
 
     try {
@@ -1317,6 +1335,9 @@ class DrimController extends ChangeNotifier {
       spotLabel: env.spotLabel,
       senderUserId: senderId,
       senderName: resolvedName,
+      replyToMsgId: env.replyToMsgId,
+      replyToPreview: env.replyToPreview,
+      replyToSenderName: env.replyToSenderName,
       hopCount: incoming.hopCount,
       createdAt: incoming.receivedAt,
       status: ChatMessageStatus.delivered,

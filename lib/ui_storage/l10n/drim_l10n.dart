@@ -164,6 +164,16 @@ class DrimL10n {
   String get spotEmergencyFallback => t('Emergency', 'แจ้งฉุกเฉิน');
   String get spotMeetupFallback => t('Meetup', 'จุดนัดพบ');
   String get copyMessage => t('Copy message', 'คัดลอกข้อความ');
+  String get replyAction => t('Reply', 'ตอบกลับ');
+  String replyingTo(String name) =>
+      isThai ? 'ตอบกลับ $name' : 'Replying to $name';
+  String get replyingToSelf => t('Replying to yourself', 'ตอบกลับตัวเอง');
+  String get youReplied => t('You replied', 'คุณตอบกลับ');
+  String youRepliedTo(String name) =>
+      isThai ? 'คุณตอบกลับ $name' : 'You replied to $name';
+  String get repliedToYou => t('Replied to you', 'ตอบกลับคุณ');
+  String repliedTo(String sender, String target) =>
+      isThai ? '$sender ตอบกลับ $target' : '$sender replied to $target';
   String get cancelSendingNow => t('Cancel sending', 'ยกเลิกการส่งทันที');
   String get unsendMessage => t('Unsend message', 'ยกเลิกข้อความ');
   String get unsendSub => t(
