@@ -325,8 +325,8 @@ class BleTransportService {
       maxWriteLength: maxWriteLength,
     );
 
-    // Dynamic timeout scaled to payload size (base 8s + ~45ms per chunk for large images)
-    final timeoutMs = max(8000, 4000 + chunks.length * 60);
+    // Dynamic timeout scaled to payload size (base 20s + ~100ms per chunk for sharp 1600px photos)
+    final timeoutMs = max(20000, 8000 + chunks.length * 100);
     await _nativeBle
         .writeChunksBatch(
           peripheralId: peripheralId,

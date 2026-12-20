@@ -260,8 +260,8 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
     for (final id in _selectedIds) {
       final jpeg = await widget.platform.getPhotoCompressed(
         id: id,
-        maxDimension: 420,
-        quality: 48,
+        maxDimension: 1600,
+        quality: 82,
       );
       if (jpeg != null && jpeg.isNotEmpty) {
         results.add(jpeg);

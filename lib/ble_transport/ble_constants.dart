@@ -27,6 +27,6 @@ class BleConstants {
   /// How long a discovered BLE peer remains marked "Nearby" without new advertisements.
   static const Duration peerStaleTimeout = Duration(seconds: 8);
 
-  /// Activity-refreshed reassembly window (supports multi-second image transfers).
-  static const Duration reassemblyTimeout = Duration(seconds: 35);
+  /// Activity-refreshed reassembly window (supports sharp 1600px HD photo transfers over BLE).
+  static const Duration reassemblyTimeout = Duration(seconds: 90);
 }

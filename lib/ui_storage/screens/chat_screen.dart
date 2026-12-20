@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -422,9 +423,9 @@ class _ChatScreenState extends State<ChatScreen>
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 420,
-        maxHeight: 420,
-        imageQuality: 48,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 82,
         requestFullMetadata: false,
       );
       if (picked == null) return;
@@ -789,24 +790,37 @@ class _ChatScreenState extends State<ChatScreen>
                             color: finish.accent,
                           ),
 
-                        // Bottom-anchored message stream (keeps keyboard open when scrolling
-                        // history; dismisses via tap on empty space or IG-style drag down to keyboard)
+                        // Bottom-anchored message stream:
+                        // - Left edge (x <= 36px) yields 100% to native iOS swipe-back
+                        // - Inner swipe right on a bubble triggers IG-style Reply
+                        // - Inner swipe left reveals timestamps on the right margin
                         Expanded(
-                          child: GestureDetector(
+                          child: RawGestureDetector(
                             behavior: HitTestBehavior.translucent,
-                            onTap: _dismissKeyboardAndMenu,
-                            onHorizontalDragStart:
-                                messages.isEmpty ? null : _onHorizontalDragStart,
-                            onHorizontalDragUpdate:
-                                messages.isEmpty ? null : _onHorizontalDragUpdate,
-                            onHorizontalDragEnd:
-                                messages.isEmpty ? null : _onHorizontalDragEnd,
-                            onHorizontalDragCancel: messages.isEmpty
-                                ? null
-                                : () => _onHorizontalDragEnd(),
-                            child: messages.isEmpty
-                                ? _buildEmptyChat(gutter)
-                                : ListView.builder(
+                            gestures: <Type, GestureRecognizerFactory>{
+                              if (messages.isNotEmpty)
+                                _EdgeSafeHorizontalDragRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                        _EdgeSafeHorizontalDragRecognizer>(
+                                  () => _EdgeSafeHorizontalDragRecognizer(
+                                    leftEdgeExclusion: 36.0,
+                                  ),
+                                  (instance) {
+                                    instance
+                                      ..onStart = _onHorizontalDragStart
+                                      ..onUpdate = _onHorizontalDragUpdate
+                                      ..onEnd = _onHorizontalDragEnd
+                                      ..onCancel =
+                                          () => _onHorizontalDragEnd();
+                                  },
+                                ),
+                            },
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: _dismissKeyboardAndMenu,
+                              child: messages.isEmpty
+                                  ? _buildEmptyChat(gutter)
+                                  : ListView.builder(
                                     controller: _scrollCtrl,
                                     reverse: true,
                                     keyboardDismissBehavior:
@@ -864,104 +878,108 @@ class _ChatScreenState extends State<ChatScreen>
                                                 msg.senderUserId ||
                                             separator != null);
 
-                                    return Column(
-                                      key: ValueKey<String>(msg.msgId),
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (separator != null)
-                                          _TimeSeparatorHeader(info: separator),
-                                        if (msg.kind == RichMessageKind.system)
-                                          _SystemEventPill(text: msg.body)
-                                        else
-                                          _SwipeableMessageItem(
-                                            canReply: msg.status !=
-                                                ChatMessageStatus.recalled,
-                                            reduceMotion: widget
-                                                .controller.reduceMotion,
-                                            onSwipeReply: () =>
-                                                _startReply(msg),
-                                            onTimestampDragStart:
-                                                _onHorizontalDragStart,
-                                            onTimestampDragUpdate:
-                                                _onHorizontalDragUpdate,
-                                            onTimestampDragEnd:
-                                                _onHorizontalDragEnd,
-                                            child: _SwipeRevealMessageRow(
-                                              message: msg,
-                                              finish: finish,
-                                              l10n: l10n,
-                                              myNickname: widget
-                                                  .controller.identity?.nickname,
-                                              peerFallbackName:
-                                                  widget.displayName,
-                                              highlighted: _highlightedMsgId ==
-                                                  msg.msgId.toLowerCase(),
-                                              imageProvider:
-                                                  _imageProviderFor(msg),
-                                              revealOffset: _revealOffset,
-                                              maxRevealWidth: _maxRevealWidth,
-                                              groupedWithPrev: groupedWithPrev,
-                                              tightBottom: groupedWithNext,
-                                              showGroupAuthor: showAuthor,
-                                              isLatestOutgoing:
-                                                  msg.msgId == lastOutgoingId,
-                                              groupReadCount: widget.isGroup
-                                                  ? widget.controller
-                                                      .groupReadCountFor(
-                                                      widget.group!.groupId,
-                                                      msg.msgId,
-                                                    )
-                                                  : 0,
-                                              onTapReplyQuote: (targetId) =>
-                                                  _onTapReplyQuote(
-                                                targetId,
-                                                messages,
-                                              ),
-                                              onTapImage: (msg.status !=
-                                                          ChatMessageStatus
-                                                              .recalled &&
-                                                      msg.imageBytes != null &&
-                                                      msg.imageBytes!
-                                                          .isNotEmpty)
-                                                  ? () => _openIgPhotoViewer(
-                                                        context,
-                                                        imageMessages,
+                                      return Column(
+                                        key: ValueKey<String>(msg.msgId),
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (separator != null)
+                                            _TimeSeparatorHeader(info: separator),
+                                          if (msg.kind == RichMessageKind.system)
+                                            _SystemEventPill(text: msg.body)
+                                          else
+                                            _SwipeableMessageItem(
+                                              canReply: msg.status !=
+                                                  ChatMessageStatus.recalled,
+                                              reduceMotion: widget
+                                                  .controller.reduceMotion,
+                                              onSwipeReply: () =>
+                                                  _startReply(msg),
+                                              onTimestampDragStart:
+                                                  _onHorizontalDragStart,
+                                              onTimestampDragUpdate:
+                                                  _onHorizontalDragUpdate,
+                                              onTimestampDragEnd:
+                                                  _onHorizontalDragEnd,
+                                              child: _SwipeRevealMessageRow(
+                                                message: msg,
+                                                finish: finish,
+                                                l10n: l10n,
+                                                myNickname: widget.controller
+                                                    .identity?.nickname,
+                                                peerFallbackName:
+                                                    widget.displayName,
+                                                highlighted:
+                                                    _highlightedMsgId ==
+                                                        msg.msgId.toLowerCase(),
+                                                imageProvider:
+                                                    _imageProviderFor(msg),
+                                                revealOffset: _revealOffset,
+                                                maxRevealWidth: _maxRevealWidth,
+                                                groupedWithPrev:
+                                                    groupedWithPrev,
+                                                tightBottom: groupedWithNext,
+                                                showGroupAuthor: showAuthor,
+                                                isLatestOutgoing:
+                                                    msg.msgId == lastOutgoingId,
+                                                groupReadCount: widget.isGroup
+                                                    ? widget.controller
+                                                        .groupReadCountFor(
+                                                        widget.group!.groupId,
                                                         msg.msgId,
                                                       )
-                                                  : null,
-                                              onLongPress: () =>
-                                                  _showMessageActions(
-                                                      context, msg),
-                                              onCancelPending: (msg
-                                                          .isOutgoing &&
-                                                      (msg.status ==
-                                                              ChatMessageStatus
-                                                                  .sending ||
-                                                          msg.status ==
-                                                              ChatMessageStatus
-                                                                  .queued))
-                                                  ? () => widget.controller
-                                                      .cancelOrUnsendMessage(
-                                                          msg)
-                                                  : null,
-                                              onRetry: (msg.status ==
-                                                          ChatMessageStatus
-                                                              .failed ||
-                                                      msg.status ==
-                                                          ChatMessageStatus
-                                                              .queued)
-                                                  ? () => widget.controller
-                                                      .retryMessage(msg)
-                                                  : null,
+                                                    : 0,
+                                                onTapReplyQuote: (targetId) =>
+                                                    _onTapReplyQuote(
+                                                  targetId,
+                                                  messages,
+                                                ),
+                                                onTapImage: (msg.status !=
+                                                            ChatMessageStatus
+                                                                .recalled &&
+                                                        msg.imageBytes !=
+                                                            null &&
+                                                        msg.imageBytes!
+                                                            .isNotEmpty)
+                                                    ? () => _openIgPhotoViewer(
+                                                          context,
+                                                          imageMessages,
+                                                          msg.msgId,
+                                                        )
+                                                    : null,
+                                                onLongPress: () =>
+                                                    _showMessageActions(
+                                                        context, msg),
+                                                onCancelPending: (msg
+                                                            .isOutgoing &&
+                                                        (msg.status ==
+                                                                ChatMessageStatus
+                                                                    .sending ||
+                                                            msg.status ==
+                                                                ChatMessageStatus
+                                                                    .queued))
+                                                    ? () => widget.controller
+                                                        .cancelOrUnsendMessage(
+                                                            msg)
+                                                    : null,
+                                                onRetry: (msg.status ==
+                                                            ChatMessageStatus
+                                                                .failed ||
+                                                        msg.status ==
+                                                            ChatMessageStatus
+                                                                .queued)
+                                                    ? () => widget.controller
+                                                        .retryMessage(msg)
+                                                    : null,
+                                              ),
                                             ),
-                                          ),
-                                      ],
-                                    );
-                                  },
-                                ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                            ),
+                          ),
                         ),
-                      ),
 
                       // Minimal clean pill composer with interactive tuck feedback
                       AnimatedContainer(
@@ -1941,6 +1959,24 @@ class _SystemEventPill extends StatelessWidget {
 
 enum _MsgDragMode { undecided, reply, timestamp }
 
+/// Horizontal drag recognizer that ignores pointers starting inside the iOS
+/// left-edge back-swipe zone (`dx <= leftEdgeExclusion`), allowing native
+/// `CupertinoPageRoute` interactive pop gestures to win 100% of the time.
+class _EdgeSafeHorizontalDragRecognizer
+    extends HorizontalDragGestureRecognizer {
+  final double leftEdgeExclusion;
+
+  _EdgeSafeHorizontalDragRecognizer({this.leftEdgeExclusion = 36.0});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (event.position.dx <= leftEdgeExclusion) {
+      return;
+    }
+    super.addAllowedPointer(event);
+  }
+}
+
 /// Wraps each message row so swiping RIGHT triggers IG-style Reply (with elastic icon feedback)
 /// while swiping LEFT forwards cleanly to the parent's timestamp-reveal gesture.
 class _SwipeableMessageItem extends StatefulWidget {
@@ -2066,12 +2102,22 @@ class _SwipeableMessageItemState extends State<_SwipeableMessageItem>
   @override
   Widget build(BuildContext context) {
     final progress = (_replyOffset / _replyTrigger).clamp(0.0, 1.0);
-    return GestureDetector(
+    return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: _onDragStart,
-      onHorizontalDragUpdate: _onDragUpdate,
-      onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: () => _onDragEnd(),
+      gestures: <Type, GestureRecognizerFactory>{
+        _EdgeSafeHorizontalDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+                _EdgeSafeHorizontalDragRecognizer>(
+          () => _EdgeSafeHorizontalDragRecognizer(leftEdgeExclusion: 36.0),
+          (instance) {
+            instance
+              ..onStart = _onDragStart
+              ..onUpdate = _onDragUpdate
+              ..onEnd = _onDragEnd
+              ..onCancel = () => _onDragEnd();
+          },
+        ),
+      },
       child: Stack(
         alignment: Alignment.centerLeft,
         children: [

@@ -69,10 +69,38 @@ class IgPhotoViewer extends StatefulWidget {
 
 class _IgPhotoViewerState extends State<IgPhotoViewer> {
   late final PageController _pageCtrl;
+  final Map<int, TransformationController> _zoomCtrls = {};
+  Offset? _doubleTapLocalPos;
   late int _currentIndex;
   bool _chromeVisible = true;
   double _dragY = 0.0;
   bool _saving = false;
+
+  TransformationController _zoomCtrlFor(int index) =>
+      _zoomCtrls.putIfAbsent(index, TransformationController.new);
+
+  bool get _isCurrentZoomed {
+    final ctrl = _zoomCtrls[_currentIndex];
+    if (ctrl == null) return false;
+    return ctrl.value.getMaxScaleOnAxis() > 1.05;
+  }
+
+  void _handleDoubleTap(int index) {
+    final ctrl = _zoomCtrlFor(index);
+    final currentScale = ctrl.value.getMaxScaleOnAxis();
+    if (currentScale > 1.05) {
+      ctrl.value = Matrix4.identity();
+    } else {
+      final pos = _doubleTapLocalPos ?? Offset.zero;
+      const targetScale = 2.6;
+      final dx = -pos.dx * (targetScale - 1.0);
+      final dy = -pos.dy * (targetScale - 1.0);
+      ctrl.value = Matrix4.identity()
+        ..translate(dx, dy)
+        ..scale(targetScale);
+    }
+    setState(() {});
+  }
 
   @override
   void initState() {
@@ -83,17 +111,23 @@ class _IgPhotoViewerState extends State<IgPhotoViewer> {
 
   @override
   void dispose() {
+    for (final ctrl in _zoomCtrls.values) {
+      ctrl.dispose();
+    }
+    _zoomCtrls.clear();
     _pageCtrl.dispose();
     super.dispose();
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details) {
+    if (_isCurrentZoomed) return;
     setState(() {
       _dragY += details.delta.dy;
     });
   }
 
   void _onVerticalDragEnd(DragEndDetails details) {
+    if (_isCurrentZoomed) return;
     if (_dragY.abs() > 110 ||
         (details.primaryVelocity != null &&
             details.primaryVelocity!.abs() > 650)) {
@@ -141,20 +175,36 @@ class _IgPhotoViewerState extends State<IgPhotoViewer> {
                 scale: scale,
                 child: PageView.builder(
                   controller: _pageCtrl,
+                  physics: _isCurrentZoomed
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
                   itemCount: widget.items.length,
-                  onPageChanged: (i) => setState(() => _currentIndex = i),
+                  onPageChanged: (i) {
+                    setState(() => _currentIndex = i);
+                  },
                   itemBuilder: (context, idx) {
                     final p = widget.items[idx];
-                    return Center(
-                      child: InteractiveViewer(
-                        minScale: 1.0,
-                        maxScale: 4.0,
-                        child: Hero(
-                          tag: p.heroTag,
-                          child: Image.memory(
-                            p.bytes,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
+                    final zoomCtrl = _zoomCtrlFor(idx);
+                    return GestureDetector(
+                      onDoubleTapDown: (d) =>
+                          _doubleTapLocalPos = d.localPosition,
+                      onDoubleTap: () => _handleDoubleTap(idx),
+                      child: Center(
+                        child: InteractiveViewer(
+                          transformationController: zoomCtrl,
+                          minScale: 1.0,
+                          maxScale: 6.0,
+                          onInteractionEnd: (_) {
+                            if (mounted) setState(() {});
+                          },
+                          child: Hero(
+                            tag: p.heroTag,
+                            child: Image.memory(
+                              p.bytes,
+                              fit: BoxFit.contain,
+                              filterQuality: FilterQuality.high,
+                              gaplessPlayback: true,
+                            ),
                           ),
                         ),
                       ),
