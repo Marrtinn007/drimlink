@@ -864,6 +864,13 @@ class DrimLinkBlePlugin :
                     job.completion("Disconnected during BLE transfer")
                 }
                 finishPrepare(addr, null, "Disconnected before GATT setup finished")
+                emitEvent(
+                    mapOf(
+                        "type" to "peerLost",
+                        "peripheralId" to addr,
+                        "userId" to peerUserIds[addr]
+                    )
+                )
                 closeGattClient(addr)
             }
         }

@@ -379,8 +379,8 @@ class _HomeScreenState extends State<HomeScreen> {
         (g) => _InboxEntry.group(
           group: g,
           sortAt: g.lastMessageAt ?? g.createdAt,
-          isOnline: controller.onlineMemberCount(g.groupId) > 0 ||
-              nearbyAll.isNotEmpty,
+          isOnline: controller.otherOnlineMemberCount(g.groupId) > 0 ||
+              (controller.multiHopEnabled && nearbyAll.isNotEmpty),
         ),
       ),
       ...contacts.map(

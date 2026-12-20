@@ -185,6 +185,19 @@ class DrimController extends ChangeNotifier {
     return members.where((m) => isMemberOnline(m.userId)).length;
   }
 
+  /// Counts reachable group members excluding the current user (used for green online dot).
+  int otherOnlineMemberCount(String groupId) {
+    final myId = _identity?.userId.toLowerCase();
+    final members = membersForGroup(groupId);
+    return members
+        .where(
+          (m) =>
+              (myId == null || m.userId.toLowerCase() != myId) &&
+              _ble.isUserNearby(m.userId),
+        )
+        .length;
+  }
+
   NearbyBlePeer? nearbyStatusFor(String peerUserId) {
     return _ble.findNearbyPeer(peerUserId);
   }
@@ -599,7 +612,7 @@ class DrimController extends ChangeNotifier {
       notifyListeners();
     });
     _outboxTimer ??= Timer.periodic(
-      const Duration(seconds: 8),
+      const Duration(seconds: 5),
       (_) {
         if (!_bleReceiveEnabled) return;
         unawaited(_ble.syncConnectedPeers());

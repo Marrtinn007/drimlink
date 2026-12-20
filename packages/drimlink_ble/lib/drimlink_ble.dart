@@ -37,6 +37,16 @@ class DrimBlePeerDiscoveredEvent extends DrimBleEvent {
   });
 }
 
+class DrimBlePeerLostEvent extends DrimBleEvent {
+  final String peripheralId;
+  final String? userId;
+
+  const DrimBlePeerLostEvent({
+    required this.peripheralId,
+    this.userId,
+  });
+}
+
 class DrimBleChunkReceivedEvent extends DrimBleEvent {
   final String peripheralId;
   final Uint8List bytes;
@@ -135,6 +145,11 @@ class DrimLinkBle {
           userId: raw['userId'] as String?,
           advName: (raw['advName'] as String?) ?? '',
           rssi: (raw['rssi'] as num?)?.toInt() ?? -90,
+        );
+      case 'peerLost':
+        return DrimBlePeerLostEvent(
+          peripheralId: (raw['peripheralId'] as String?) ?? '',
+          userId: raw['userId'] as String?,
         );
       case 'chunkReceived':
         final bytes = raw['bytes'];

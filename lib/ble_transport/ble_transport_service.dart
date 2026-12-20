@@ -111,7 +111,7 @@ class BleTransportService {
     _localUserId = localUserId.toLowerCase();
     _eventSub ??= _nativeBle.events.listen(_handleNativeEvent);
     _pruneTimer ??= Timer.periodic(
-      const Duration(seconds: 4),
+      const Duration(seconds: 2),
       (_) => _pruneStalePeers(),
     );
 
@@ -357,12 +357,32 @@ class BleTransportService {
         );
         _emitNearbyList();
 
+      case DrimBlePeerLostEvent():
+        final removedDirect = _nearbyByPeripheral.remove(event.peripheralId);
+        var removedAny = removedDirect != null;
+        final lostUid = event.userId?.toLowerCase();
+        if (lostUid != null && lostUid.isNotEmpty) {
+          final before = _nearbyByPeripheral.length;
+          _nearbyByPeripheral.removeWhere(
+            (_, p) => p.userId?.toLowerCase() == lostUid,
+          );
+          if (_nearbyByPeripheral.length != before) removedAny = true;
+        }
+        if (removedAny) {
+          _emitNearbyList();
+        }
+
       case DrimBleChunkReceivedEvent():
-        // Keep active connected peers alive even when iOS pauses advertisements
+        // Keep active connected peers alive immediately even when iOS pauses advertisements
+        final now = DateTime.now();
         final prevPeer = _nearbyByPeripheral[event.peripheralId];
         if (prevPeer != null) {
+          final staleGap = now.difference(prevPeer.lastSeenAt);
           _nearbyByPeripheral[event.peripheralId] =
-              prevPeer.copyWith(lastSeenAt: DateTime.now());
+              prevPeer.copyWith(lastSeenAt: now);
+          if (staleGap > const Duration(seconds: 1)) {
+            _emitNearbyList();
+          }
         }
         final assembled = _reassembler.ingestChunk(
           sourceId: event.peripheralId,

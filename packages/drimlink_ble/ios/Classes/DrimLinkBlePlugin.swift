@@ -160,7 +160,7 @@ public class DrimLinkBlePlugin: NSObject,
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
       self.heartbeatTimer?.invalidate()
-      self.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: true) { [weak self] _ in
+      self.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
         self?.syncConnectedPeersInternal()
       }
     }
@@ -773,6 +773,15 @@ public class DrimLinkBlePlugin: NSObject,
     for req in requests {
       if req.characteristic.uuid == ingressCharUUID, let payload = req.value, !payload.isEmpty {
         let centralId = req.central.identifier.uuidString
+        if let knownUid = discoveredPeerUserIds[centralId] {
+          emitEvent([
+            "type": "peerDiscovered",
+            "peripheralId": centralId,
+            "userId": knownUid,
+            "advName": "",
+            "rssi": -55
+          ])
+        }
         emitEvent([
           "type": "chunkReceived",
           "peripheralId": centralId,
@@ -849,7 +858,7 @@ public class DrimLinkBlePlugin: NSObject,
     let lastEmit = lastDiscoveryEmitAt[pId] ?? 0
     let knownUserId = discoveredPeerUserIds[pId]
 
-    if now - lastEmit >= 1.2 || (knownUserId == nil) {
+    if now - lastEmit >= 0.6 || (knownUserId == nil) {
       lastDiscoveryEmitAt[pId] = now
       emitEvent([
         "type": "peerDiscovered",
@@ -983,6 +992,12 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
+    let knownUid = discoveredPeerUserIds[pId]
+    emitEvent([
+      "type": "peerLost",
+      "peripheralId": pId,
+      "userId": knownUid as Any
+    ])
     finishPrepare(
       peripheralId: pId,
       result: .failure(error ?? makeError("Failed to connect to peripheral"))
@@ -993,6 +1008,12 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
+    let knownUid = discoveredPeerUserIds[pId]
+    emitEvent([
+      "type": "peerLost",
+      "peripheralId": pId,
+      "userId": knownUid as Any
+    ])
     if let writeCb = pendingWrites.removeValue(forKey: pId) {
       writeCb(error ?? makeError("Disconnected during BLE write"))
     }

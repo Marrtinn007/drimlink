@@ -544,8 +544,12 @@ class _ChatScreenState extends State<ChatScreen>
         }
 
         final l10n = DrimL10n.of(context);
-        final isOnline =
-            nearby != null || (widget.isGroup && anyMeshNodes > 0);
+        final isOnline = nearby != null ||
+            (widget.isGroup &&
+                (widget.controller
+                            .otherOnlineMemberCount(widget.group!.groupId) >
+                        0 ||
+                    (widget.controller.multiHopEnabled && anyMeshNodes > 0)));
         final onlineMembers = widget.isGroup
             ? widget.controller.onlineMemberCount(widget.group!.groupId)
             : 0;
