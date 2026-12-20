@@ -61,6 +61,15 @@ class _ChatScreenState extends State<ChatScreen>
   late final AnimationController _retractCtrl;
   StreamSubscription<String>? _disbandSub;
   bool _attachmentMenuOpen = false;
+  bool _showScrollToBottom = false;
+  int _unreadWhileScrolledUp = 0;
+  double _keyboardDragOffset = 0.0;
+  bool _isDraggingKeyboard = false;
+  double? _pointerDownY;
+  int? _activePointerId;
+  bool _crossedDismissHaptic = false;
+  double _lastPointerY = 0.0;
+  double _lastPointerDy = 0.0;
   double _dragAccum = 0.0;
   double _revealOffset = 0.0;
   double _retractStartOffset = 0.0;
@@ -71,6 +80,7 @@ class _ChatScreenState extends State<ChatScreen>
     super.initState();
     _revealOffset = widget.initialRevealOffset.clamp(0.0, _maxRevealWidth);
     _inputFocusNode.addListener(_onInputFocusChanged);
+    _scrollCtrl.addListener(_onScrollChanged);
     _retractCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -128,8 +138,103 @@ class _ChatScreenState extends State<ChatScreen>
     setState(() => _attachmentMenuOpen = !_attachmentMenuOpen);
   }
 
+  void _onScrollChanged() {
+    if (!_scrollCtrl.hasClients) return;
+    final offset = _scrollCtrl.offset;
+    final shouldShow = offset > 260.0;
+    final shouldResetUnread = offset <= 80.0 && _unreadWhileScrolledUp > 0;
+    if (shouldShow != _showScrollToBottom || shouldResetUnread) {
+      setState(() {
+        _showScrollToBottom = shouldShow;
+        if (shouldResetUnread) _unreadWhileScrolledUp = 0;
+      });
+    }
+  }
+
+  void _onPointerDownForKeyboard(PointerDownEvent event) {
+    _activePointerId = event.pointer;
+    _pointerDownY = event.position.dy;
+    _lastPointerY = event.position.dy;
+    _lastPointerDy = 0.0;
+    _crossedDismissHaptic = false;
+  }
+
+  void _onPointerMoveForKeyboard(PointerMoveEvent event, BuildContext context) {
+    if (event.pointer != _activePointerId) return;
+    final kbHeight = MediaQuery.viewInsetsOf(context).bottom;
+    if (kbHeight <= 40.0) return;
+
+    final screenH = MediaQuery.sizeOf(context).height;
+    final composerTopY = screenH - kbHeight - 58.0;
+    final dy = event.position.dy - _lastPointerY;
+    _lastPointerY = event.position.dy;
+    _lastPointerDy = dy;
+
+    final startY = _pointerDownY ?? event.position.dy;
+    final draggedDownIntoComposer =
+        startY < composerTopY && event.position.dy >= composerTopY - 8.0 && dy > 0;
+    final draggedDownInsideComposer =
+        startY >= composerTopY && (event.position.dy - startY) > 18.0;
+
+    if (!_isDraggingKeyboard &&
+        (draggedDownIntoComposer || draggedDownInsideComposer)) {
+      _isDraggingKeyboard = true;
+    }
+
+    if (_isDraggingKeyboard) {
+      final rawOffset = (event.position.dy - composerTopY).clamp(0.0, 110.0);
+      if (rawOffset >= 58.0 && !_crossedDismissHaptic) {
+        _crossedDismissHaptic = true;
+        HapticFeedback.selectionClick();
+      } else if (rawOffset < 44.0 && _crossedDismissHaptic) {
+        _crossedDismissHaptic = false;
+      }
+      if ((rawOffset - _keyboardDragOffset).abs() > 0.5) {
+        setState(() => _keyboardDragOffset = rawOffset);
+      }
+    }
+  }
+
+  void _onPointerEndForKeyboard(int pointer) {
+    if (pointer != _activePointerId) return;
+    if (_isDraggingKeyboard) {
+      final shouldDismiss = _keyboardDragOffset >= 58.0 ||
+          (_keyboardDragOffset >= 24.0 && _lastPointerDy > 9.0);
+      if (shouldDismiss) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+    }
+    final hadOffset = _keyboardDragOffset != 0.0 || _isDraggingKeyboard;
+    _isDraggingKeyboard = false;
+    _activePointerId = null;
+    _pointerDownY = null;
+    _crossedDismissHaptic = false;
+    if (hadOffset) {
+      setState(() => _keyboardDragOffset = 0.0);
+    }
+  }
+
+  void _jumpToLatestMessages() {
+    HapticFeedback.selectionClick();
+    if (_unreadWhileScrolledUp != 0) {
+      setState(() => _unreadWhileScrolledUp = 0);
+    }
+    if (!_scrollCtrl.hasClients) return;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion) {
+      _scrollCtrl.jumpTo(0.0);
+    } else {
+      _scrollCtrl.animateTo(
+        0.0,
+        duration: const Duration(milliseconds: 280),
+        curve: DrimTokens.curveOut,
+      );
+    }
+  }
+
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScrollChanged);
     _inputFocusNode.removeListener(_onInputFocusChanged);
     _inputFocusNode.dispose();
     _disbandSub?.cancel();
@@ -412,8 +517,20 @@ class _ChatScreenState extends State<ChatScreen>
         final gutter = DrimTokens.pageGutter(context);
 
         if (messages.length != _lastMsgCount) {
+          final isNewerIncoming = messages.length > _lastMsgCount &&
+              messages.isNotEmpty &&
+              !messages.last.isOutgoing;
+          final hadMessages = _lastMsgCount > 0;
           _lastMsgCount = messages.length;
-          _scrollToBottom();
+          if (hadMessages && _showScrollToBottom && isNewerIncoming) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                setState(() => _unreadWhileScrolledUp++);
+              }
+            });
+          } else {
+            _scrollToBottom();
+          }
         }
 
         final isOnline =
@@ -546,44 +663,49 @@ class _ChatScreenState extends State<ChatScreen>
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
-              child: Stack(
-                children: [
-                  Column(
-                    children: [
-                      if (txProgress != null)
-                        LinearProgressIndicator(
-                          value: txProgress,
-                          minHeight: 2,
-                          backgroundColor: Colors.transparent,
-                          color: finish.accent,
-                        ),
+              child: Listener(
+                onPointerDown: _onPointerDownForKeyboard,
+                onPointerMove: (e) => _onPointerMoveForKeyboard(e, context),
+                onPointerUp: (e) => _onPointerEndForKeyboard(e.pointer),
+                onPointerCancel: (e) => _onPointerEndForKeyboard(e.pointer),
+                child: Stack(
+                  children: [
+                    Column(
+                      children: [
+                        if (txProgress != null)
+                          LinearProgressIndicator(
+                            value: txProgress,
+                            minHeight: 2,
+                            backgroundColor: Colors.transparent,
+                            color: finish.accent,
+                          ),
 
-                      // Bottom-anchored message stream (opens straight to newest message,
-                      // dismisses keyboard on tap or scroll drag, swipe-left reveals times)
-                      Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: _dismissKeyboardAndMenu,
-                          onHorizontalDragStart:
-                              messages.isEmpty ? null : _onHorizontalDragStart,
-                          onHorizontalDragUpdate:
-                              messages.isEmpty ? null : _onHorizontalDragUpdate,
-                          onHorizontalDragEnd:
-                              messages.isEmpty ? null : _onHorizontalDragEnd,
-                          onHorizontalDragCancel: messages.isEmpty
-                              ? null
-                              : () => _onHorizontalDragEnd(),
-                          child: messages.isEmpty
-                              ? _buildEmptyChat(gutter)
-                              : ListView.builder(
-                                  controller: _scrollCtrl,
-                                  reverse: true,
-                                  keyboardDismissBehavior:
-                                      ScrollViewKeyboardDismissBehavior.onDrag,
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: gutter,
-                                    vertical: 14,
-                                  ),
+                        // Bottom-anchored message stream (keeps keyboard open when scrolling
+                        // history; dismisses via tap on empty space or IG-style drag down to keyboard)
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTap: _dismissKeyboardAndMenu,
+                            onHorizontalDragStart:
+                                messages.isEmpty ? null : _onHorizontalDragStart,
+                            onHorizontalDragUpdate:
+                                messages.isEmpty ? null : _onHorizontalDragUpdate,
+                            onHorizontalDragEnd:
+                                messages.isEmpty ? null : _onHorizontalDragEnd,
+                            onHorizontalDragCancel: messages.isEmpty
+                                ? null
+                                : () => _onHorizontalDragEnd(),
+                            child: messages.isEmpty
+                                ? _buildEmptyChat(gutter)
+                                : ListView.builder(
+                                    controller: _scrollCtrl,
+                                    reverse: true,
+                                    keyboardDismissBehavior:
+                                        ScrollViewKeyboardDismissBehavior.manual,
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: gutter,
+                                      vertical: 14,
+                                    ),
                                   itemCount: messages.length,
                                   itemBuilder: (context, index) {
                                     final msgIndex = messages.length - 1 - index;
@@ -681,12 +803,45 @@ class _ChatScreenState extends State<ChatScreen>
                         ),
                       ),
 
-                      // Minimal clean pill composer
-                      SafeArea(
-                        top: false,
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 10),
-                          child: Row(
+                      // Minimal clean pill composer with interactive tuck feedback
+                      AnimatedContainer(
+                        duration: _isDraggingKeyboard
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        curve: DrimTokens.curveOut,
+                        transform: Matrix4.translationValues(
+                          0,
+                          _keyboardDragOffset * 0.55,
+                          0,
+                        ),
+                        child: Opacity(
+                          opacity: (1.0 - (_keyboardDragOffset / 180.0))
+                              .clamp(0.65, 1.0),
+                          child: SafeArea(
+                            top: false,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_keyboardDragOffset > 6)
+                                  Container(
+                                    width: 34,
+                                    height: 3.5,
+                                    margin: const EdgeInsets.only(top: 4),
+                                    decoration: BoxDecoration(
+                                      color: _keyboardDragOffset >= 58
+                                          ? finish.accent
+                                          : DrimColors.hairline,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    gutter,
+                                    6,
+                                    gutter,
+                                    10,
+                                  ),
+                                  child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               DrimTouchable(
@@ -793,8 +948,92 @@ class _ChatScreenState extends State<ChatScreen>
                             ],
                           ),
                         ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ],
+                  ),
+
+                  // Floating Scroll-to-Bottom button when reading older chat history
+                  Positioned(
+                    right: gutter,
+                    bottom: 64 + MediaQuery.paddingOf(context).bottom,
+                    child: IgnorePointer(
+                      ignoring: !_showScrollToBottom,
+                      child: AnimatedOpacity(
+                        opacity: _showScrollToBottom ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 160),
+                        curve: DrimTokens.curveOut,
+                        child: AnimatedScale(
+                          scale: _showScrollToBottom ? 1.0 : 0.85,
+                          duration: const Duration(milliseconds: 160),
+                          curve: DrimTokens.curveOut,
+                          child: GestureDetector(
+                            onTap: _jumpToLatestMessages,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: DrimColors.surfaceRaised,
+                                    shape: BoxShape.circle,
+                                    border:
+                                        Border.all(color: DrimColors.hairline),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withAlpha(110),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 23,
+                                    color: DrimColors.inkPrimary,
+                                  ),
+                                ),
+                                if (_unreadWhileScrolledUp > 0)
+                                  Positioned(
+                                    top: -4,
+                                    right: -4,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 18,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: finish.accent,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        _unreadWhileScrolledUp > 9
+                                            ? '9+'
+                                            : '$_unreadWhileScrolledUp',
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: DrimColors.inkOnLight,
+                                          fontFeatures: DrimType.tabular,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
 
                   // Outside-tap barrier to dismiss floating attachment menu
@@ -899,6 +1138,7 @@ class _ChatScreenState extends State<ChatScreen>
                     ),
                   ),
                 ],
+                ),
               ),
             ),
           ),
