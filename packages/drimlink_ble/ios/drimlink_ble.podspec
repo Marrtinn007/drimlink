@@ -11,7 +11,7 @@ Native CoreBluetooth Central and Peripheral GATT Server transport for DrimLink o
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*'
   s.dependency 'Flutter'
-  s.platform         = :ios, '15.5'
+  s.platform         = :ios, '14.0'
   s.frameworks       = 'CoreBluetooth', 'UserNotifications', 'Photos', 'UIKit', 'CoreImage'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }
   s.swift_version    = '5.0'

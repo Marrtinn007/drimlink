@@ -337,7 +337,7 @@ jobs:
           txt = re.sub(r'android:label="[^"]*"', 'android:label="DrimLink"', txt, count=1)
           manifest.write_text(txt, encoding="utf-8")
 
-          # 4. Patch build.gradle or build.gradle.kts to enforce minSdk=24, compileSdk=34, targetSdk=34, Java 17
+          # 4. Patch build.gradle or build.gradle.kts to enforce minSdk=24, compileSdk=36 (required by androidx.core 1.18+ & mobile_scanner), Java 17
           for candidate in [
               pathlib.Path("android/app/build.gradle.kts"),
               pathlib.Path("android/app/build.gradle"),
@@ -347,15 +347,15 @@ jobs:
               g = candidate.read_text(encoding="utf-8")
               if candidate.suffix == ".kts":
                   g = re.sub(r"minSdk\s*=\s*[a-zA-Z0-9_.]+", "minSdk = 24", g)
-                  g = re.sub(r"compileSdk\s*=\s*[a-zA-Z0-9_.]+", "compileSdk = 34", g)
-                  g = re.sub(r"targetSdk\s*=\s*[a-zA-Z0-9_.]+", "targetSdk = 34", g)
+                  g = re.sub(r"compileSdk\s*=\s*[a-zA-Z0-9_.]+", "compileSdk = 36", g)
+                  g = re.sub(r"targetSdk\s*=\s*[a-zA-Z0-9_.]+", "targetSdk = 36", g)
               else:
                   g = re.sub(r"minSdkVersion\s+[a-zA-Z0-9_.]+", "minSdkVersion 24", g)
                   g = re.sub(r"minSdk\s+[a-zA-Z0-9_.]+", "minSdk 24", g)
-                  g = re.sub(r"compileSdkVersion\s+[a-zA-Z0-9_.]+", "compileSdkVersion 34", g)
-                  g = re.sub(r"compileSdk\s+[a-zA-Z0-9_.]+", "compileSdk 34", g)
-                  g = re.sub(r"targetSdkVersion\s+[a-zA-Z0-9_.]+", "targetSdkVersion 34", g)
-                  g = re.sub(r"targetSdk\s+[a-zA-Z0-9_.]+", "targetSdk 34", g)
+                  g = re.sub(r"compileSdkVersion\s+[a-zA-Z0-9_.]+", "compileSdkVersion 36", g)
+                  g = re.sub(r"compileSdk\s+[a-zA-Z0-9_.]+", "compileSdk 36", g)
+                  g = re.sub(r"targetSdkVersion\s+[a-zA-Z0-9_.]+", "targetSdkVersion 36", g)
+                  g = re.sub(r"targetSdk\s+[a-zA-Z0-9_.]+", "targetSdk 36", g)
               g = g.replace("VERSION_1_8", "VERSION_17")
               g = g.replace("VERSION_11", "VERSION_17")
               g = re.sub(r'jvmTarget\s*=\s*["\']?(1\.8|11)["\']?', 'jvmTarget = "17"', g)
