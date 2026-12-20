@@ -84,7 +84,24 @@ class DrimPreparedConnection {
   });
 }
 
-/// Dart interface to DrimLink's native CoreBluetooth Dual-Role engine.
+/// Metadata for a photo asset returned by the native gallery bridge (`PHPhotoLibrary` / `MediaStore`).
+class DrimPhotoAsset {
+  final String id;
+  final int width;
+  final int height;
+  final int createdAtMs;
+
+  const DrimPhotoAsset({
+    required this.id,
+    required this.width,
+    required this.height,
+    required this.createdAtMs,
+  });
+}
+
+/// Dart interface to DrimLink's native Dual-Role BLE engine (iOS CoreBluetooth + Android BLE),
+/// Local Notifications (`UNUserNotificationCenter` / `NotificationCompat`),
+/// and custom Photo Library / Share / QR Image bridge.
 class DrimLinkBle {
   static const MethodChannel _methods =
       MethodChannel('com.drimlink.ble/methods');
@@ -164,6 +181,12 @@ class DrimLinkBle {
     await _methods.invokeMethod<bool>('refreshScan');
   }
 
+  Future<void> syncConnectedPeers() async {
+    try {
+      await _methods.invokeMethod<bool>('syncConnectedPeers');
+    } catch (_) {}
+  }
+
   Future<DrimPreparedConnection> connectAndPrepare({
     required String peripheralId,
   }) async {
@@ -204,5 +227,166 @@ class DrimLinkBle {
       'peripheralId': peripheralId,
       'chunks': chunks,
     });
+  }
+
+  // MARK: - Local Notifications & Lifecycle
+
+  Future<bool> requestNotificationPermission() async {
+    try {
+      return (await _methods.invokeMethod<bool>('requestNotificationPermission')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> showLocalNotification({
+    required String id,
+    required String title,
+    required String body,
+    String? conversationId,
+    bool isGroup = false,
+    bool isSos = false,
+  }) async {
+    try {
+      await _methods.invokeMethod<bool>('showLocalNotification', {
+        'id': id,
+        'title': title,
+        'body': body,
+        'conversationId': conversationId,
+        'isGroup': isGroup,
+        'isSos': isSos,
+      });
+    } catch (_) {}
+  }
+
+  Future<bool> isAppInForeground() async {
+    try {
+      return (await _methods.invokeMethod<bool>('isAppInForeground')) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // MARK: - Custom Photo Library, Compression, Save/Share & QR Decode
+
+  Future<String> requestPhotoPermission() async {
+    try {
+      return (await _methods.invokeMethod<String>('requestPhotoPermission')) ?? 'denied';
+    } catch (_) {
+      return 'denied';
+    }
+  }
+
+  Future<List<DrimPhotoAsset>> listPhotos({
+    int offset = 0,
+    int limit = 60,
+  }) async {
+    final raw = await _methods.invokeListMethod<dynamic>('listPhotos', {
+      'offset': offset,
+      'limit': limit,
+    });
+    if (raw == null) return const [];
+    final out = <DrimPhotoAsset>[];
+    for (final item in raw) {
+      if (item is Map) {
+        final id = item['id'] as String?;
+        if (id == null || id.isEmpty) continue;
+        out.add(
+          DrimPhotoAsset(
+            id: id,
+            width: (item['width'] as num?)?.toInt() ?? 0,
+            height: (item['height'] as num?)?.toInt() ?? 0,
+            createdAtMs: (item['createdAtMs'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  Future<Uint8List?> getPhotoThumbnail({
+    required String id,
+    int width = 220,
+    int height = 220,
+  }) async {
+    try {
+      return await _methods.invokeMethod<Uint8List>('getPhotoThumbnail', {
+        'id': id,
+        'width': width,
+        'height': height,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> getPhotoCompressed({
+    required String id,
+    int maxDimension = 420,
+    int quality = 48,
+  }) async {
+    try {
+      return await _methods.invokeMethod<Uint8List>('getPhotoCompressed', {
+        'id': id,
+        'maxDimension': maxDimension,
+        'quality': quality,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> compressImageBytes({
+    required Uint8List bytes,
+    int maxDimension = 180,
+    int quality = 68,
+  }) async {
+    try {
+      return await _methods.invokeMethod<Uint8List>('compressImageBytes', {
+        'bytes': bytes,
+        'maxDimension': maxDimension,
+        'quality': quality,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> saveImageToGallery({required Uint8List bytes}) async {
+    try {
+      return (await _methods.invokeMethod<bool>('saveImageToGallery', {
+            'bytes': bytes,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> shareImage({
+    required Uint8List bytes,
+    required String fileName,
+    String? text,
+  }) async {
+    try {
+      return (await _methods.invokeMethod<bool>('shareImage', {
+            'bytes': bytes,
+            'fileName': fileName,
+            if (text != null) 'text': text,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> scanQrFromImageBytes({required Uint8List bytes}) async {
+    try {
+      return await _methods.invokeMethod<String>('scanQrFromImageBytes', {
+        'bytes': bytes,
+      });
+    } catch (_) {
+      return null;
+    }
   }
 }

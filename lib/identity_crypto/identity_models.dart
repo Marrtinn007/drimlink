@@ -118,7 +118,8 @@ class PeerQrInvite {
   }
 }
 
-/// Offline E2EE Group Pass containing an 8-byte Group ID and 256-bit Symmetric Key.
+/// Offline E2EE Group Pass containing an 8-byte Group ID, 256-bit Symmetric Key,
+/// and optional creator user ID for group disband permissions.
 class GroupQrInvite {
   /// 16-char lowercase hex (8 bytes — maps cleanly into MeshPacket's 8-byte recipient slot).
   final String groupId;
@@ -127,25 +128,32 @@ class GroupQrInvite {
   /// 32-byte (256-bit) symmetric group master key.
   final Uint8List secretKeyBytes;
 
+  /// Optional 16-char hex userId of the group creator (disband owner).
+  final String? creatorId;
+
   const GroupQrInvite({
     required this.groupId,
     required this.groupName,
     required this.secretKeyBytes,
+    this.creatorId,
   });
 
   Uint8List get groupIdBytes => ByteCodec.fromHex(groupId);
   String get shortTag => '#G-${groupId.substring(0, 4).toUpperCase()}';
 
   String toQrInviteUri() {
+    final params = <String, String>{
+      'v': '1',
+      'gid': groupId,
+      'name': groupName,
+      'gk': ByteCodec.toBase64UrlNoPad(secretKeyBytes),
+      if (creatorId != null && creatorId!.isNotEmpty)
+        'cid': creatorId!.toLowerCase(),
+    };
     return Uri(
       scheme: 'drimlink',
       host: 'group',
-      queryParameters: {
-        'v': '1',
-        'gid': groupId,
-        'name': groupName,
-        'gk': ByteCodec.toBase64UrlNoPad(secretKeyBytes),
-      },
+      queryParameters: params,
     ).toString();
   }
 
@@ -158,6 +166,7 @@ class GroupQrInvite {
       final gid = (uri.queryParameters['gid'] ?? '').trim().toLowerCase();
       final name = (uri.queryParameters['name'] ?? '').trim();
       final gkRaw = (uri.queryParameters['gk'] ?? '').trim();
+      final cidRaw = (uri.queryParameters['cid'] ?? '').trim().toLowerCase();
 
       if (gid.length != 16 || name.isEmpty || gkRaw.isEmpty) {
         return null;
@@ -168,11 +177,21 @@ class GroupQrInvite {
       final gkBytes = ByteCodec.fromBase64Url(gkRaw);
       if (gkBytes.length != 32) return null;
 
+      String? validCreatorId;
+      if (cidRaw.length == 16) {
+        try {
+          if (ByteCodec.fromHex(cidRaw).length == 8) {
+            validCreatorId = cidRaw;
+          }
+        } catch (_) {}
+      }
+
       final safeName = name.length > 36 ? name.substring(0, 36) : name;
       return GroupQrInvite(
         groupId: gid,
         groupName: safeName,
         secretKeyBytes: gkBytes,
+        creatorId: validCreatorId,
       );
     } catch (_) {
       return null;
@@ -186,7 +205,12 @@ enum RichMessageKind {
   image,
   pin,
   sos,
-  profile;
+  profile,
+  unsend,
+  groupJoin,
+  groupHello,
+  groupDisband,
+  system;
 
   static RichMessageKind fromWire(String? raw) {
     for (final k in RichMessageKind.values) {

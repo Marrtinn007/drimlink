@@ -85,7 +85,10 @@ class CryptoService {
   }
 
   /// Generates a fresh 8-byte Group ID and 256-bit Symmetric Group Key for an offline room.
-  GroupQrInvite generateGroupCredentials({required String groupName}) {
+  GroupQrInvite generateGroupCredentials({
+    required String groupName,
+    String? creatorId,
+  }) {
     final clean = groupName.trim();
     if (clean.isEmpty) {
       throw ArgumentError('Group name cannot be empty');
@@ -102,6 +105,7 @@ class CryptoService {
       groupId: ByteCodec.toHex(gid),
       groupName: clean,
       secretKeyBytes: gkey,
+      creatorId: creatorId ?? _localIdentity?.userId,
     );
   }
 

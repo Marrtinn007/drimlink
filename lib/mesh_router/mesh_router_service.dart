@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../ble_transport/ble_transport_service.dart';
 import '../identity_crypto/crypto_service.dart';
 import '../identity_crypto/identity_models.dart';
+import 'data_mule_service.dart';
 import 'dedup_cache.dart';
 import 'mesh_packet.dart';
 
@@ -55,6 +56,7 @@ class MeshRouterService {
   final PeerPublicKeyLookup _peerKeyLookup;
   final GroupSecretKeyLookup _groupKeyLookup;
   final SeenMessageCache _seenCache;
+  final DataMuleService? _dataMule;
 
   bool enableMultiHopRelay;
   int defaultTtl;
@@ -77,6 +79,7 @@ class MeshRouterService {
     required PeerPublicKeyLookup peerKeyLookup,
     GroupSecretKeyLookup? groupKeyLookup,
     SeenMessageCache? seenCache,
+    DataMuleService? dataMule,
     this.enableMultiHopRelay = true,
     this.defaultTtl = 6,
     this.enableCollisionJitter = true,
@@ -84,18 +87,45 @@ class MeshRouterService {
         _transport = transport,
         _peerKeyLookup = peerKeyLookup,
         _groupKeyLookup = groupKeyLookup ?? ((_) async => null),
-        _seenCache = seenCache ?? SeenMessageCache(maxEntries: 2048);
+        _seenCache = seenCache ?? SeenMessageCache(maxEntries: 2048),
+        _dataMule = dataMule;
 
   Stream<IncomingDecryptedMessage> get incomingMessages =>
       _messageController.stream;
   Stream<DeliveryReceiptEvent> get deliveryReceipts => _ackController.stream;
 
-  /// Emits `+1` every time this device acts as a zero-knowledge bridge for another concertgoer.
+  /// Emits `+1` every time this device acts as a zero-knowledge bridge or Data Mule for another user.
   Stream<int> get onPacketRelayed => _relayRewardController.stream;
 
   void startListening() {
     _packetSub ??=
         _transport.incomingPacketsStream.listen(_onRawPacketReceived);
+  }
+
+  /// Triggers Phase 3.1 Data Mule Spray-and-Wait / Direct Delivery when nearby peers change.
+  Future<void> onNearbyPeersChanged(List<NearbyBlePeer> peers) async {
+    final mule = _dataMule;
+    final me = _crypto.currentIdentity;
+    if (mule == null || me == null || !enableMultiHopRelay) return;
+
+    final nearbyIds = peers
+        .map((p) => p.userId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toList();
+    if (nearbyIds.isEmpty) return;
+
+    final earned = await mule.flushForNearbyPeers(
+      nearbyUserIds: nearbyIds,
+      myUserId: me.userId,
+      sendDirect: (targetUserId, bytes) => _transport.sendDirectPacket(
+        targetUserId: targetUserId,
+        packetBytes: bytes,
+      ),
+    );
+    if (earned > 0 && !_relayRewardController.isClosed) {
+      _relayRewardController.add(earned);
+    }
   }
 
   /// Encrypts and routes a 1-to-1 RichPayloadEnvelope (text, image, pin, SOS, or avatar sync).
@@ -248,10 +278,12 @@ class MeshRouterService {
       return;
     }
 
-    // 2. Group Broadcast Packet: decrypt if we belong to group, AND forward to mesh neighbors!
+    // 2. Group Broadcast Packet: decrypt if we belong to group, forward live AND store in Data Mule!
     if (packet.packetType == MeshPacketType.groupChat) {
       await _tryDecryptGroupPacket(packet);
       if (enableMultiHopRelay && packet.ttl > 1) {
+        final decremented = packet.decrementTtl();
+        unawaited(_dataMule?.acceptCustody(decremented));
         unawaited(_relayToMeshNeighbors(packet, myUserId: me.userId));
       }
       return;
@@ -263,8 +295,12 @@ class MeshRouterService {
       return;
     }
 
-    // 4. Addressed to someone else -> Zero-Knowledge Multi-Hop Relay Bridge!
+    // 4. Addressed to someone else -> Zero-Knowledge Multi-Hop Relay + Data Mule Custody!
     if (enableMultiHopRelay && packet.ttl > 1) {
+      final recipientDirect = _transport.isUserNearby(packet.recipientIdHex);
+      if (!recipientDirect) {
+        unawaited(_dataMule?.acceptCustody(packet.decrementTtl()));
+      }
       await _relayToMeshNeighbors(packet, myUserId: me.userId);
     }
   }
@@ -377,7 +413,9 @@ class MeshRouterService {
             receivedAt: DateTime.now(),
           ),
         );
-        if (env.kind != RichMessageKind.profile) {
+        if (env.kind != RichMessageKind.profile &&
+            env.kind != RichMessageKind.groupHello &&
+            env.kind != RichMessageKind.unsend) {
           unawaited(
             _sendDeliveryAck(
               toUserId: packet.senderIdHex,

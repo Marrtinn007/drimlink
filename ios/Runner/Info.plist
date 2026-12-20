@@ -34,6 +34,13 @@
 	<string>DrimLink uses the camera to scan friend and group QR passes and capture photos to send offline.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>DrimLink saves photos and QR passes to your Photo Library when you tap Save.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

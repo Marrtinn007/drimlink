@@ -95,22 +95,19 @@ class DrimBrandMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = (size * 0.24).clamp(6.0, 14.0);
     return ExcludeSemantics(
-      child: Container(
-        width: size,
-        height: size,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: DrimColors.canvas,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: DrimColors.hairline),
-        ),
-        child: Image.asset(
-          'assets/icon/app_icon.png',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
           width: size,
           height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => CustomPaint(
-            painter: _DrimBrandMarkPainter(accent: accent),
+          child: Image.asset(
+            'assets/icon/app_icon.png',
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => CustomPaint(
+              painter: _DrimBrandMarkPainter(accent: accent),
+            ),
           ),
         ),
       ),
@@ -186,7 +183,30 @@ class DrimAvatar extends StatelessWidget {
     final initial = label.trim().isNotEmpty
         ? label.trim().characters.first.toUpperCase()
         : '?';
+    final hasPhoto = avatarBytes != null && avatarBytes!.isNotEmpty;
 
+    if (hasPhoto) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Image.memory(
+            avatarBytes!,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => _buildFallbackBox(radius, initial),
+          ),
+        ),
+      );
+    }
+
+    return _buildFallbackBox(radius, initial);
+  }
+
+  Widget _buildFallbackBox(double radius, String initial) {
     return Container(
       width: size,
       height: size,
@@ -199,16 +219,7 @@ class DrimAvatar extends StatelessWidget {
           color: highlighted ? finish.bubbleBorder : DrimColors.hairline,
         ),
       ),
-      child: avatarBytes != null && avatarBytes!.isNotEmpty
-          ? Image.memory(
-              avatarBytes!,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => _buildFallback(initial),
-            )
-          : _buildFallback(initial),
+      child: _buildFallback(initial),
     );
   }
 

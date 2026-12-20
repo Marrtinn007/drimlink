@@ -37,6 +37,7 @@ class GroupRoom {
   final String groupId;
   final String name;
   final Uint8List secretKeyBytes;
+  final String? creatorId;
   final DateTime createdAt;
   final int unreadCount;
   final String? lastMessagePreview;
@@ -46,6 +47,7 @@ class GroupRoom {
     required this.groupId,
     required this.name,
     required this.secretKeyBytes,
+    this.creatorId,
     required this.createdAt,
     this.unreadCount = 0,
     this.lastMessagePreview,
@@ -59,6 +61,7 @@ class GroupRoom {
       groupId: groupId,
       groupName: name,
       secretKeyBytes: secretKeyBytes,
+      creatorId: creatorId,
     );
   }
 
@@ -68,12 +71,32 @@ class GroupRoom {
   }
 }
 
+/// Known member inside an Offline E2EE Group Room.
+class GroupMember {
+  final String groupId;
+  final String userId;
+  final String nickname;
+  final Uint8List? avatarBytes;
+  final DateTime joinedAt;
+  final DateTime lastSeenAt;
+
+  const GroupMember({
+    required this.groupId,
+    required this.userId,
+    required this.nickname,
+    this.avatarBytes,
+    required this.joinedAt,
+    required this.lastSeenAt,
+  });
+}
+
 enum ChatMessageStatus {
   sending,
   queued,
   sent,
   delivered,
-  failed;
+  failed,
+  recalled;
 
   static ChatMessageStatus fromDb(String raw) {
     for (final s in ChatMessageStatus.values) {
@@ -83,7 +106,7 @@ enum ChatMessageStatus {
   }
 }
 
-/// Offline chat message (text, compressed photo, stage meetup pin, or SOS beacon).
+/// Offline chat message (text, compressed photo, stage meetup pin, SOS beacon, or system event).
 class ChatMessage {
   final String msgId;
 
@@ -118,15 +141,28 @@ class ChatMessage {
   });
 
   String get previewLabel {
+    if (status == ChatMessageStatus.recalled) {
+      return 'ยกเลิกข้อความแล้ว';
+    }
     switch (kind) {
       case RichMessageKind.image:
-        return body.isNotEmpty ? '[Photo] $body' : '[Encrypted photo]';
+        return body.isNotEmpty ? '[รูปภาพ] $body' : '[รูปภาพ]';
       case RichMessageKind.pin:
-        return '[Meetup] ${spotLabel ?? "Stage pin"}${body.isNotEmpty ? " · $body" : ""}';
+        return '[หมุดนัดพบ] ${spotLabel ?? "จุดนัดพบ"}${body.isNotEmpty ? " · $body" : ""}';
       case RichMessageKind.sos:
-        return '[SOS] ${spotLabel ?? "Emergency alert"}${body.isNotEmpty ? " · $body" : ""}';
+        return '[SOS] ${spotLabel ?? "แจ้งฉุกเฉิน"}${body.isNotEmpty ? " · $body" : ""}';
       case RichMessageKind.profile:
-        return 'Updated profile';
+        return 'อัปเดตโปรไฟล์';
+      case RichMessageKind.unsend:
+        return 'ยกเลิกข้อความแล้ว';
+      case RichMessageKind.groupJoin:
+        return body.isNotEmpty ? body : 'เข้าร่วมกลุ่ม';
+      case RichMessageKind.groupHello:
+        return '';
+      case RichMessageKind.groupDisband:
+        return 'หัวกลุ่มยุบกลุ่มแล้ว';
+      case RichMessageKind.system:
+        return body;
       case RichMessageKind.text:
         return body;
     }

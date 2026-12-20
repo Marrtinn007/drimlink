@@ -5,10 +5,11 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v3: paired friends + avatars, E2EE groups, rich media messages, and outbox queue.
+/// Local SQLite storage v4: paired friends + avatars, E2EE groups + members,
+/// rich media messages, outbox queue, and Data Mule custody buffer.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 4;
 
   Database? _db;
 
@@ -33,6 +34,8 @@ class DrimDatabase {
         ''');
 
         await _createGroupsTable(db);
+        await _createGroupMembersTable(db);
+        await _createCustodyTable(db);
 
         await db.execute('''
           CREATE TABLE messages (
@@ -95,6 +98,11 @@ class DrimDatabase {
             'ALTER TABLE messages ADD COLUMN hop_count INTEGER NOT NULL DEFAULT 1',
           );
         }
+        if (oldVersion < 4) {
+          await _tryAlter(db, 'ALTER TABLE groups ADD COLUMN creator_id TEXT');
+          await _createGroupMembersTable(db);
+          await _createCustodyTable(db);
+        }
       },
     );
   }
@@ -122,9 +130,45 @@ class DrimDatabase {
         group_id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         secret_key BLOB NOT NULL,
+        creator_id TEXT,
         created_at INTEGER NOT NULL,
         unread_count INTEGER NOT NULL DEFAULT 0
       )
+    ''');
+  }
+
+  Future<void> _createGroupMembersTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        nickname TEXT NOT NULL,
+        avatar_bytes BLOB,
+        joined_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, user_id)
+      )
+    ''');
+  }
+
+  Future<void> _createCustodyTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS custody_packets (
+        msg_id TEXT PRIMARY KEY,
+        packet_type INTEGER NOT NULL,
+        sender_id TEXT NOT NULL,
+        recipient_id TEXT NOT NULL,
+        raw_bytes BLOB NOT NULL,
+        byte_size INTEGER NOT NULL,
+        remaining_copies INTEGER NOT NULL DEFAULT 3,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_forwarded_at INTEGER
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_custody_expires
+      ON custody_packets (expires_at ASC)
     ''');
   }
 
@@ -250,13 +294,15 @@ class DrimDatabase {
         p.unread_count,
         (
           SELECT CASE
-            WHEN m.msg_kind = 'image' THEN CASE WHEN m.body != '' THEN '[Photo] ' || m.body ELSE '[Encrypted photo]' END
-            WHEN m.msg_kind = 'pin' THEN '[Meetup] ' || COALESCE(m.spot_label, 'Stage pin')
-            WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'Emergency')
+            WHEN m.status = 'recalled' THEN 'ยกเลิกข้อความแล้ว'
+            WHEN m.msg_kind = 'image' THEN CASE WHEN m.body != '' THEN '[รูปภาพ] ' || m.body ELSE '[รูปภาพ]' END
+            WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
+            WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
             ELSE m.body
           END
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -264,6 +310,7 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
@@ -296,12 +343,13 @@ class DrimDatabase {
     required String groupId,
     required String name,
     required Uint8List secretKeyBytes,
+    String? creatorId,
   }) async {
     final db = _requireDb;
     final cleanId = groupId.toLowerCase();
     final existing = await db.query(
       'groups',
-      columns: ['created_at', 'unread_count'],
+      columns: ['created_at', 'unread_count', 'creator_id'],
       where: 'group_id = ?',
       whereArgs: [cleanId],
       limit: 1,
@@ -313,6 +361,9 @@ class DrimDatabase {
     final unread = existing.isNotEmpty
         ? (existing.first['unread_count'] as int)
         : 0;
+    final preservedCreator = (creatorId != null && creatorId.isNotEmpty)
+        ? creatorId.toLowerCase()
+        : (existing.isNotEmpty ? existing.first['creator_id'] as String? : null);
 
     await db.insert(
       'groups',
@@ -320,6 +371,7 @@ class DrimDatabase {
         'group_id': cleanId,
         'name': name.trim(),
         'secret_key': secretKeyBytes,
+        'creator_id': preservedCreator,
         'created_at': createdAt,
         'unread_count': unread,
       },
@@ -354,17 +406,23 @@ class DrimDatabase {
         g.group_id,
         g.name,
         g.secret_key,
+        g.creator_id,
         g.created_at,
         g.unread_count,
         (
-          SELECT COALESCE(m.sender_name || ': ', '') || CASE
-            WHEN m.msg_kind = 'image' THEN '[Photo]'
-            WHEN m.msg_kind = 'pin' THEN '[Meetup] ' || COALESCE(m.spot_label, 'Pin')
-            WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'Alert')
-            ELSE m.body
+          SELECT CASE
+            WHEN m.msg_kind = 'system' THEN m.body
+            WHEN m.status = 'recalled' THEN COALESCE(m.sender_name || ': ', '') || 'ยกเลิกข้อความแล้ว'
+            ELSE COALESCE(m.sender_name || ': ', '') || CASE
+              WHEN m.msg_kind = 'image' THEN '[รูปภาพ]'
+              WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
+              WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
+              ELSE m.body
+            END
           END
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -372,6 +430,7 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
@@ -386,12 +445,77 @@ class DrimDatabase {
         groupId: r['group_id'] as String,
         name: r['name'] as String,
         secretKeyBytes: keyBytes,
+        creatorId: r['creator_id'] as String?,
         createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
         unreadCount: (r['unread_count'] as int?) ?? 0,
         lastMessagePreview: r['last_body'] as String?,
         lastMessageAt: lastTimeMs != null
             ? DateTime.fromMillisecondsSinceEpoch(lastTimeMs)
             : null,
+      );
+    }).toList();
+  }
+
+  Future<void> upsertGroupMember({
+    required String groupId,
+    required String userId,
+    required String nickname,
+    Uint8List? avatarBytes,
+    DateTime? seenAt,
+  }) async {
+    final db = _requireDb;
+    final gId = groupId.toLowerCase();
+    final uId = userId.toLowerCase();
+    final nowMs = (seenAt ?? DateTime.now()).millisecondsSinceEpoch;
+    final existing = await db.query(
+      'group_members',
+      columns: ['joined_at', 'avatar_bytes', 'nickname'],
+      where: 'group_id = ? AND user_id = ?',
+      whereArgs: [gId, uId],
+      limit: 1,
+    );
+
+    final joinedAt = existing.isNotEmpty
+        ? (existing.first['joined_at'] as int)
+        : nowMs;
+    final resolvedName = nickname.trim().isNotEmpty
+        ? nickname.trim()
+        : (existing.isNotEmpty
+            ? (existing.first['nickname'] as String)
+            : '#${uId.substring(0, 6).toUpperCase()}');
+    final preservedAvatar = avatarBytes ??
+        (existing.isNotEmpty ? _asBytes(existing.first['avatar_bytes']) : null);
+
+    await db.insert(
+      'group_members',
+      {
+        'group_id': gId,
+        'user_id': uId,
+        'nickname': resolvedName,
+        'avatar_bytes': preservedAvatar,
+        'joined_at': joinedAt,
+        'last_seen_at': nowMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<GroupMember>> getGroupMembers(String groupId) async {
+    final rows = await _requireDb.query(
+      'group_members',
+      where: 'group_id = ?',
+      whereArgs: [groupId.toLowerCase()],
+      orderBy: 'joined_at ASC',
+    );
+    return rows.map((r) {
+      return GroupMember(
+        groupId: r['group_id'] as String,
+        userId: r['user_id'] as String,
+        nickname: r['nickname'] as String,
+        avatarBytes: _asBytes(r['avatar_bytes']),
+        joinedAt: DateTime.fromMillisecondsSinceEpoch(r['joined_at'] as int),
+        lastSeenAt:
+            DateTime.fromMillisecondsSinceEpoch(r['last_seen_at'] as int),
       );
     }).toList();
   }
@@ -512,6 +636,38 @@ class DrimDatabase {
     }
   }
 
+  Future<ChatMessage?> getMessageById(String msgId) async {
+    final rows = await _requireDb.query(
+      'messages',
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _rowToMessage(rows.first);
+  }
+
+  Future<void> deleteMessage(String msgId) async {
+    await _requireDb.delete(
+      'messages',
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+    );
+  }
+
+  Future<void> markMessageRecalled(String msgId) async {
+    await _requireDb.update(
+      'messages',
+      {
+        'status': ChatMessageStatus.recalled.name,
+        'body': '',
+        'image_bytes': null,
+      },
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+    );
+  }
+
   Future<void> deletePeerAndHistory(String peerUserId) async {
     final id = peerUserId.toLowerCase();
     await _requireDb.transaction((txn) async {
@@ -532,8 +688,94 @@ class DrimDatabase {
         where: 'peer_user_id = ? AND is_group = 1',
         whereArgs: [id],
       );
+      await txn.delete('group_members', where: 'group_id = ?', whereArgs: [id]);
       await txn.delete('groups', where: 'group_id = ?', whereArgs: [id]);
     });
+  }
+
+  // MARK: - Data Mule Custody Buffer CRUD
+
+  Future<void> upsertCustodyPacket({
+    required String msgId,
+    required int packetType,
+    required String senderId,
+    required String recipientId,
+    required Uint8List rawBytes,
+    required int remainingCopies,
+    required int createdAtMs,
+    required int expiresAtMs,
+    int? lastForwardedAtMs,
+  }) async {
+    await _requireDb.insert(
+      'custody_packets',
+      {
+        'msg_id': msgId.toLowerCase(),
+        'packet_type': packetType,
+        'sender_id': senderId.toLowerCase(),
+        'recipient_id': recipientId.toLowerCase(),
+        'raw_bytes': rawBytes,
+        'byte_size': rawBytes.length,
+        'remaining_copies': remainingCopies,
+        'created_at': createdAtMs,
+        'expires_at': expiresAtMs,
+        'last_forwarded_at': lastForwardedAtMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, Object?>>> getAllCustodyPackets() async {
+    return _requireDb.query(
+      'custody_packets',
+      orderBy: 'created_at ASC',
+    );
+  }
+
+  Future<void> deleteCustodyPacket(String msgId) async {
+    await _requireDb.delete(
+      'custody_packets',
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+    );
+  }
+
+  Future<void> updateCustodyPacketCopies(
+    String msgId,
+    int remainingCopies,
+    int lastForwardedAtMs,
+  ) async {
+    await _requireDb.update(
+      'custody_packets',
+      {
+        'remaining_copies': remainingCopies,
+        'last_forwarded_at': lastForwardedAtMs,
+      },
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+    );
+  }
+
+  Future<int> pruneExpiredCustodyPackets(int nowMs) async {
+    return _requireDb.delete(
+      'custody_packets',
+      where: 'expires_at <= ?',
+      whereArgs: [nowMs],
+    );
+  }
+
+  Future<void> clearAllCustodyPackets() async {
+    await _requireDb.delete('custody_packets');
+  }
+
+  Future<({int count, int totalBytes})> getCustodyStats() async {
+    final rows = await _requireDb.rawQuery(
+      'SELECT COUNT(*) AS cnt, COALESCE(SUM(byte_size), 0) AS bytes FROM custody_packets',
+    );
+    if (rows.isEmpty) return (count: 0, totalBytes: 0);
+    return (
+      count: (rows.first['cnt'] as int?) ?? 0,
+      totalBytes: (rows.first['bytes'] as int?) ?? 0,
+    );
   }
 
   Uint8List? _asBytes(Object? raw) {

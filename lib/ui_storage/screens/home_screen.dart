@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../controller/drim_controller.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/avatar_crop_screen.dart';
+import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
 import 'chat_screen.dart';
 import 'crowd_sim_screen.dart';
@@ -213,18 +214,22 @@ class HomeScreen extends StatelessWidget {
                             height: 7,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: ble.isReady
-                                  ? DrimColors.signalLive
-                                  : DrimColors.warning,
+                              color: !controller.bleReceiveEnabled
+                                  ? DrimColors.inkMuted
+                                  : (ble.isReady
+                                      ? DrimColors.signalLive
+                                      : DrimColors.warning),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            ble.isReady
-                                ? (nearbyAll.isEmpty
-                                    ? 'Scanning nearby'
-                                    : '${nearbyAll.length} nearby')
-                                : 'Bluetooth off',
+                            !controller.bleReceiveEnabled
+                                ? 'ปิดรับข้อความ'
+                                : (ble.isReady
+                                    ? (nearbyAll.isEmpty
+                                        ? 'Scanning nearby'
+                                        : '${nearbyAll.length} nearby')
+                                    : 'Bluetooth off'),
                             style: const TextStyle(
                               fontSize: 13,
                               color: DrimColors.inkMuted,
@@ -397,9 +402,28 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  void _showProfileSheet(BuildContext context) {
-    final picker = ImagePicker();
+  Future<void> _changeProfilePhoto(BuildContext sheetCtx, DrimFinish active) async {
+    final raw = await CustomPhotoPickerSheet.pickSingle(
+      sheetCtx,
+      platform: controller.nativePlatform,
+      finish: active,
+      title: 'เลือกรูปโปรไฟล์',
+      maxDimension: 1200,
+      quality: 90,
+    );
+    if (raw == null || !sheetCtx.mounted) return;
+    final cropped = await AvatarCropScreen.open(
+      sheetCtx,
+      sourceBytes: raw,
+      finish: active,
+      platform: controller.nativePlatform,
+    );
+    if (cropped != null && cropped.isNotEmpty) {
+      await controller.updateProfileAvatar(cropped);
+    }
+  }
 
+  void _showProfileSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surface,
@@ -436,24 +460,11 @@ class HomeScreen extends StatelessWidget {
                   Row(
                     children: [
                       GestureDetector(
-                        onTap: () async {
-                          final picked = await picker.pickImage(
-                            source: ImageSource.gallery,
-                            maxWidth: 160,
-                            maxHeight: 160,
-                            imageQuality: 60,
-                            requestFullMetadata: false,
-                          );
-                          if (picked != null) {
-                            await controller.updateProfileAvatar(
-                              await picked.readAsBytes(),
-                            );
-                          }
-                        },
+                        onTap: () => _changeProfilePhoto(ctx, active),
                         child: DrimAvatar(
                           label: me.nickname,
                           avatarBytes: controller.localAvatarBytes,
-                          size: 54,
+                          size: 58,
                           highlighted: true,
                           finish: active,
                         ),
@@ -464,10 +475,27 @@ class HomeScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(me.nickname, style: DrimType.title),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'Tap photo to change',
-                              style: DrimType.meta,
+                            const SizedBox(height: 6),
+                            OutlinedButton.icon(
+                              onPressed: () => _changeProfilePhoto(ctx, active),
+                              icon: const Icon(Icons.photo_camera_outlined, size: 15),
+                              label: const Text(
+                                'เปลี่ยนรูปโปรไฟล์',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                foregroundColor: DrimColors.inkPrimary,
+                                side: const BorderSide(color: DrimColors.hairline),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -543,7 +571,7 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
 
-                  // Multi-Hop switch
+                  // Toggle 1: Offline Mesh Receive (BLE & Background Notifications)
                   Row(
                     children: [
                       Expanded(
@@ -551,7 +579,7 @@ class HomeScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'Mesh relay bridge',
+                              'รับข้อความออฟไลน์',
                               style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w500,
@@ -559,7 +587,40 @@ class HomeScreen extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              '${controller.relayedCount} packets bridged',
+                              controller.bleReceiveEnabled
+                                  ? 'ทำงานเบื้องหลังและแจ้งเตือนบนหน้าจอล็อก'
+                                  : 'ปิดบลูทูธและการแจ้งเตือนชั่วคราว',
+                              style: DrimType.meta,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch.adaptive(
+                        value: controller.bleReceiveEnabled,
+                        activeColor: active.accent,
+                        onChanged: controller.setBleReceiveEnabled,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Toggle 2: Data Mule & Multi-Hop Relay Bridge
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'ช่วยฝาก-ส่งต่อข้อความ',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w500,
+                                color: DrimColors.inkPrimary,
+                              ),
+                            ),
+                            Text(
+                              'ช่วยฝาก ${controller.custodyCount} · ส่งต่อ ${controller.relayedCount}',
                               style: DrimType.meta,
                             ),
                           ],
@@ -568,11 +629,13 @@ class HomeScreen extends StatelessWidget {
                       Switch.adaptive(
                         value: controller.multiHopEnabled,
                         activeColor: active.accent,
-                        onChanged: controller.setMultiHopEnabled,
+                        onChanged: controller.bleReceiveEnabled
+                            ? controller.setMultiHopEnabled
+                            : null,
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
 
                   // Crowd Simulator Lab Link
                   DrimTouchable(

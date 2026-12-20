@@ -124,9 +124,17 @@ class BleTransportService {
     _isRunning = true;
   }
 
+  DrimLinkBle get nativePlatform => _nativeBle;
+
   Future<void> refreshDiscovery() async {
     if (!_isRunning) return;
     await _nativeBle.refreshScan();
+    await _nativeBle.syncConnectedPeers();
+  }
+
+  Future<void> syncConnectedPeers() async {
+    if (!_isRunning) return;
+    await _nativeBle.syncConnectedPeers();
   }
 
   Future<void> stop() async {
@@ -178,22 +186,33 @@ class BleTransportService {
     required Uint8List packetBytes,
     required Set<String> excludeUserIds,
   }) async {
-    final peers = _sortedActivePeers();
-    var deliveredCount = 0;
-    for (final peer in peers) {
-      if (peer.userId != null &&
-          excludeUserIds.contains(peer.userId!.toLowerCase())) {
-        continue;
+    Future<int> attemptPass() async {
+      final peers = _sortedActivePeers();
+      var deliveredCount = 0;
+      for (final peer in peers) {
+        if (peer.userId != null &&
+            excludeUserIds.contains(peer.userId!.toLowerCase())) {
+          continue;
+        }
+        try {
+          await _writePacketToPeripheral(
+            peripheralId: peer.peripheralId,
+            packetBytes: packetBytes,
+          );
+          deliveredCount++;
+        } catch (e) {
+          debugPrint('BLE broadcast skip ${peer.peripheralId}: $e');
+        }
       }
-      try {
-        await _writePacketToPeripheral(
-          peripheralId: peer.peripheralId,
-          packetBytes: packetBytes,
-        );
-        deliveredCount++;
-      } catch (e) {
-        debugPrint('BLE broadcast skip ${peer.peripheralId}: $e');
-      }
+      return deliveredCount;
+    }
+
+    var deliveredCount = await attemptPass();
+    if (deliveredCount == 0 && _isRunning) {
+      // Fix for friend-joins-group "Waiting for range": force-sync live GATT connections & retry once
+      await _nativeBle.syncConnectedPeers();
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      deliveredCount = await attemptPass();
     }
     return deliveredCount;
   }
@@ -339,6 +358,12 @@ class BleTransportService {
         _emitNearbyList();
 
       case DrimBleChunkReceivedEvent():
+        // Keep active connected peers alive even when iOS pauses advertisements
+        final prevPeer = _nearbyByPeripheral[event.peripheralId];
+        if (prevPeer != null) {
+          _nearbyByPeripheral[event.peripheralId] =
+              prevPeer.copyWith(lastSeenAt: DateTime.now());
+        }
         final assembled = _reassembler.ingestChunk(
           sourceId: event.peripheralId,
           frame: event.bytes,

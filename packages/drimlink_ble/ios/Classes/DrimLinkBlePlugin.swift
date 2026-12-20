@@ -1,6 +1,9 @@
 import Flutter
 import UIKit
 import CoreBluetooth
+import UserNotifications
+import Photos
+import CoreImage
 
 /// Active high-speed batch transfer job using CoreBluetooth hardware flow control
 /// (.withoutResponse burst window + periodic .withResponse GATT barrier ACK).
@@ -24,8 +27,18 @@ public class DrimLinkBlePlugin: NSObject,
   FlutterStreamHandler,
   CBCentralManagerDelegate,
   CBPeripheralManagerDelegate,
-  CBPeripheralDelegate
+  CBPeripheralDelegate,
+  UNUserNotificationCenterDelegate
 {
+  private static let kCentralRestoreId = "com.drimlink.ble.central"
+  private static let kPeripheralRestoreId = "com.drimlink.ble.peripheral"
+  private static let kDefaultsUserId = "drimlink_ble_user_id"
+  private static let kDefaultsServiceUuid = "drimlink_ble_service_uuid"
+  private static let kDefaultsIngressUuid = "drimlink_ble_ingress_uuid"
+  private static let kDefaultsIdentityUuid = "drimlink_ble_identity_uuid"
+  private static let kDefaultsShouldRun = "drimlink_ble_should_run"
+  private static let kManufacturerCompanyId: [UInt8] = [0x1A, 0xD7] // 0xD71A little-endian
+
   private var eventSink: FlutterEventSink?
 
   // CoreBluetooth managers
@@ -49,12 +62,16 @@ public class DrimLinkBlePlugin: NSObject,
   private var discoveredIngressChars: [String: CBCharacteristic] = [:]
   private var discoveredPeerUserIds: [String: String] = [:]
   private var lastDiscoveryEmitAt: [String: TimeInterval] = [:]
+  private var centralConnectedIds: Set<String> = []
 
   // Pending async callbacks keyed by peripheral UUID string
   private var pendingPrepares: [String: [(Result<[String: Any], Error>) -> Void]] = [:]
   private var pendingPrepareTimers: [String: DispatchWorkItem] = [:]
   private var pendingWrites: [String: (Error?) -> Void] = [:]
   private var activeBatchJobs: [String: BatchWriteJob] = [:]
+
+  // Heartbeat timer keeps connected peers alive & recovers advertising in background
+  private var heartbeatTimer: Timer?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let methodChannel = FlutterMethodChannel(
@@ -68,6 +85,40 @@ public class DrimLinkBlePlugin: NSObject,
     let instance = DrimLinkBlePlugin()
     registrar.addMethodCallDelegate(instance, channel: methodChannel)
     eventChannel.setStreamHandler(instance)
+    UNUserNotificationCenter.current().delegate = instance
+  }
+
+  public override init() {
+    super.init()
+    restorePersistedConfig()
+  }
+
+  // MARK: - Persistence for CoreBluetooth State Restoration
+
+  private func persistConfig() {
+    let defaults = UserDefaults.standard
+    defaults.set(localUserId, forKey: Self.kDefaultsUserId)
+    defaults.set(serviceUUID?.uuidString, forKey: Self.kDefaultsServiceUuid)
+    defaults.set(ingressCharUUID?.uuidString, forKey: Self.kDefaultsIngressUuid)
+    defaults.set(identityCharUUID?.uuidString, forKey: Self.kDefaultsIdentityUuid)
+    defaults.set(shouldRunDualRole, forKey: Self.kDefaultsShouldRun)
+  }
+
+  private func restorePersistedConfig() {
+    let defaults = UserDefaults.standard
+    if let uid = defaults.string(forKey: Self.kDefaultsUserId), !uid.isEmpty {
+      localUserId = uid.lowercased()
+    }
+    if let s = defaults.string(forKey: Self.kDefaultsServiceUuid), !s.isEmpty {
+      serviceUUID = CBUUID(string: s)
+    }
+    if let i = defaults.string(forKey: Self.kDefaultsIngressUuid), !i.isEmpty {
+      ingressCharUUID = CBUUID(string: i)
+    }
+    if let id = defaults.string(forKey: Self.kDefaultsIdentityUuid), !id.isEmpty {
+      identityCharUUID = CBUUID(string: id)
+    }
+    shouldRunDualRole = defaults.bool(forKey: Self.kDefaultsShouldRun)
   }
 
   // MARK: - FlutterStreamHandler
@@ -103,6 +154,54 @@ public class DrimLinkBlePlugin: NSObject,
     ])
   }
 
+  // MARK: - Heartbeat Timer
+
+  private func startHeartbeat() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.heartbeatTimer?.invalidate()
+      self.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: true) { [weak self] _ in
+        self?.syncConnectedPeersInternal()
+      }
+    }
+  }
+
+  private func stopHeartbeat() {
+    DispatchQueue.main.async { [weak self] in
+      self?.heartbeatTimer?.invalidate()
+      self?.heartbeatTimer = nil
+    }
+  }
+
+  private func syncConnectedPeersInternal() {
+    guard shouldRunDualRole else { return }
+    if let cm = centralManager, cm.state == .poweredOn, let sUUID = serviceUUID {
+      let connected = cm.retrieveConnectedPeripherals(withServices: [sUUID])
+      for p in connected {
+        let pId = p.identifier.uuidString
+        peripherals[pId] = p
+        p.delegate = self
+        let knownUid = discoveredPeerUserIds[pId]
+        emitEvent([
+          "type": "peerDiscovered",
+          "peripheralId": pId,
+          "userId": knownUid as Any,
+          "advName": p.name ?? "",
+          "rssi": -55
+        ])
+        if knownUid == nil && pendingPrepares[pId] == nil {
+          connectAndPreparePeripheral(peripheralId: pId) { _ in }
+        }
+      }
+      if !cm.isScanning {
+        startScanningIfReady()
+      }
+    }
+    if let pm = peripheralManager, pm.state == .poweredOn, !pm.isAdvertising {
+      setupGattAndAdvertiseIfReady()
+    }
+  }
+
   // MARK: - MethodChannel
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -117,29 +216,41 @@ public class DrimLinkBlePlugin: NSObject,
         result(FlutterError(code: "INVALID_ARGS", message: "Missing startDualRole parameters", details: nil))
         return
       }
-      self.localUserId = userId
+      self.localUserId = userId.lowercased()
       self.serviceUUID = CBUUID(string: serviceStr)
       self.ingressCharUUID = CBUUID(string: ingressStr)
       self.identityCharUUID = CBUUID(string: identityStr)
       self.shouldRunDualRole = true
+      persistConfig()
 
       if centralManager == nil {
-        centralManager = CBCentralManager(delegate: self, queue: nil)
+        centralManager = CBCentralManager(
+          delegate: self,
+          queue: nil,
+          options: [CBCentralManagerOptionRestoreIdentifierKey: Self.kCentralRestoreId]
+        )
       } else if centralManager?.state == .poweredOn {
         startScanningIfReady()
       }
 
       if peripheralManager == nil {
-        peripheralManager = CBPeripheralManager(delegate: self, queue: nil)
+        peripheralManager = CBPeripheralManager(
+          delegate: self,
+          queue: nil,
+          options: [CBPeripheralManagerOptionRestoreIdentifierKey: Self.kPeripheralRestoreId]
+        )
       } else if peripheralManager?.state == .poweredOn {
         setupGattAndAdvertiseIfReady()
       }
 
+      startHeartbeat()
       emitAdapterState()
       result(true)
 
     case "stopDualRole":
       shouldRunDualRole = false
+      persistConfig()
+      stopHeartbeat()
       centralManager?.stopScan()
       peripheralManager?.stopAdvertising()
       for (_, p) in peripherals where p.state == .connected || p.state == .connecting {
@@ -158,7 +269,12 @@ public class DrimLinkBlePlugin: NSObject,
       if shouldRunDualRole, peripheralManager?.state == .poweredOn, !(peripheralManager?.isAdvertising ?? false) {
         setupGattAndAdvertiseIfReady()
       }
+      syncConnectedPeersInternal()
       emitAdapterState()
+      result(true)
+
+    case "syncConnectedPeers":
+      syncConnectedPeersInternal()
       result(true)
 
     case "connectAndPrepare":
@@ -218,16 +334,340 @@ public class DrimLinkBlePlugin: NSObject,
         }
       }
 
+    // MARK: - Local Notifications
+
+    case "requestNotificationPermission":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+        DispatchQueue.main.async {
+          result(granted)
+        }
+      }
+
+    case "showLocalNotification":
+      guard let args = call.arguments as? [String: Any],
+            let id = args["id"] as? String,
+            let title = args["title"] as? String,
+            let body = args["body"] as? String
+      else {
+        result(false)
+        return
+      }
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = body
+      content.sound = .default
+      content.userInfo = [
+        "conversationId": (args["conversationId"] as? String) ?? "",
+        "isGroup": (args["isGroup"] as? Bool) ?? false,
+        "isSos": (args["isSos"] as? Bool) ?? false
+      ]
+      let req = UNNotificationRequest(identifier: "dl-\(id)", content: content, trigger: nil)
+      UNUserNotificationCenter.current().add(req) { error in
+        DispatchQueue.main.async {
+          result(error == nil)
+        }
+      }
+
+    case "isAppInForeground":
+      let active = UIApplication.shared.applicationState == .active
+      result(active)
+
+    // MARK: - Custom Photo Library Picker & Media Utilities
+
+    case "requestPhotoPermission":
+      PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+        DispatchQueue.main.async {
+          switch status {
+          case .authorized:
+            result("authorized")
+          case .limited:
+            result("limited")
+          case .restricted:
+            result("restricted")
+          case .denied, .notDetermined:
+            fallthrough
+          @unknown default:
+            result("denied")
+          }
+        }
+      }
+
+    case "listPhotos":
+      let args = (call.arguments as? [String: Any]) ?? [:]
+      let offset = max(0, (args["offset"] as? Int) ?? 0)
+      let limit = max(1, min(120, (args["limit"] as? Int) ?? 60))
+      DispatchQueue.global(qos: .userInitiated).async {
+        let fetchOptions = PHFetchOptions()
+        fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let assets = PHAsset.fetchAssets(with: .image, options: fetchOptions)
+        var list: [[String: Any]] = []
+        let total = assets.count
+        if offset < total {
+          let end = min(offset + limit, total)
+          for idx in offset..<end {
+            let asset = assets.object(at: idx)
+            let tsMs = Int((asset.creationDate?.timeIntervalSince1970 ?? 0) * 1000)
+            list.append([
+              "id": asset.localIdentifier,
+              "width": asset.pixelWidth,
+              "height": asset.pixelHeight,
+              "createdAtMs": tsMs
+            ])
+          }
+        }
+        DispatchQueue.main.async {
+          result(list)
+        }
+      }
+
+    case "getPhotoThumbnail":
+      guard let args = call.arguments as? [String: Any],
+            let id = args["id"] as? String
+      else {
+        result(nil)
+        return
+      }
+      let width = max(64, (args["width"] as? Int) ?? 220)
+      let height = max(64, (args["height"] as? Int) ?? 220)
+      fetchPhotoData(id: id, targetSize: CGSize(width: width, height: height), maxDimension: max(width, height), quality: 0.72, result: result)
+
+    case "getPhotoCompressed":
+      guard let args = call.arguments as? [String: Any],
+            let id = args["id"] as? String
+      else {
+        result(nil)
+        return
+      }
+      let maxDim = max(120, (args["maxDimension"] as? Int) ?? 420)
+      let qualityInt = max(15, min(95, (args["quality"] as? Int) ?? 48))
+      let quality = CGFloat(qualityInt) / 100.0
+      fetchPhotoData(id: id, targetSize: CGSize(width: maxDim, height: maxDim), maxDimension: maxDim, quality: quality, result: result)
+
+    case "compressImageBytes":
+      guard let args = call.arguments as? [String: Any],
+            let typed = args["bytes"] as? FlutterStandardTypedData
+      else {
+        result(nil)
+        return
+      }
+      let maxDim = max(64, (args["maxDimension"] as? Int) ?? 180)
+      let qualityInt = max(15, min(95, (args["quality"] as? Int) ?? 68))
+      let quality = CGFloat(qualityInt) / 100.0
+      DispatchQueue.global(qos: .userInitiated).async {
+        guard let image = UIImage(data: typed.data),
+              let jpeg = self.resizeAndEncodeJpeg(image: image, maxDimension: CGFloat(maxDim), quality: quality)
+        else {
+          DispatchQueue.main.async { result(nil) }
+          return
+        }
+        DispatchQueue.main.async {
+          result(FlutterStandardTypedData(bytes: jpeg))
+        }
+      }
+
+    case "saveImageToGallery":
+      guard let args = call.arguments as? [String: Any],
+            let typed = args["bytes"] as? FlutterStandardTypedData,
+            let image = UIImage(data: typed.data)
+      else {
+        result(false)
+        return
+      }
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          DispatchQueue.main.async { result(false) }
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }) { success, _ in
+          DispatchQueue.main.async {
+            result(success)
+          }
+        }
+      }
+
+    case "shareImage":
+      guard let args = call.arguments as? [String: Any],
+            let typed = args["bytes"] as? FlutterStandardTypedData
+      else {
+        result(false)
+        return
+      }
+      let fileName = (args["fileName"] as? String) ?? "drimlink_qr.png"
+      let text = args["text"] as? String
+      let tempURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(fileName)
+      do {
+        try typed.data.write(to: tempURL, options: .atomic)
+      } catch {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async {
+        guard let topVC = self.findTopViewController() else {
+          result(false)
+          return
+        }
+        var items: [Any] = [tempURL]
+        if let text = text, !text.isEmpty {
+          items.append(text)
+        }
+        let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = activity.popoverPresentationController {
+          pop.sourceView = topVC.view
+          pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+          pop.permittedArrowDirections = []
+        }
+        topVC.present(activity, animated: true) {
+          result(true)
+        }
+      }
+
+    case "scanQrFromImageBytes":
+      guard let args = call.arguments as? [String: Any],
+            let typed = args["bytes"] as? FlutterStandardTypedData
+      else {
+        result(nil)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        var found: String?
+        if let ciImage = CIImage(data: typed.data),
+           let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        {
+          let features = detector.features(in: ciImage)
+          for f in features {
+            if let qr = f as? CIQRCodeFeature, let msg = qr.messageString, !msg.isEmpty {
+              found = msg
+              break
+            }
+          }
+        }
+        DispatchQueue.main.async {
+          result(found)
+        }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  // MARK: - Peripheral Role (Advertising + GATT Server)
+  // MARK: - UNUserNotificationCenterDelegate
+
+  public func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if UIApplication.shared.applicationState != .active {
+      completionHandler([.banner, .list, .sound])
+    } else {
+      completionHandler([])
+    }
+  }
+
+  // MARK: - Photo Library Helpers
+
+  private func fetchPhotoData(
+    id: String,
+    targetSize: CGSize,
+    maxDimension: Int,
+    quality: CGFloat,
+    result: @escaping FlutterResult
+  ) {
+    let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
+    guard let asset = fetched.firstObject else {
+      result(nil)
+      return
+    }
+    let options = PHImageRequestOptions()
+    options.deliveryMode = .highQualityFormat
+    options.resizeMode = .fast
+    options.isNetworkAccessAllowed = true
+    options.isSynchronous = false
+
+    var didFinish = false
+    let finishOnce: (FlutterStandardTypedData?) -> Void = { data in
+      if didFinish { return }
+      didFinish = true
+      DispatchQueue.main.async {
+        result(data)
+      }
+    }
+
+    PHImageManager.default().requestImage(
+      for: asset,
+      targetSize: targetSize,
+      contentMode: .aspectFill,
+      options: options
+    ) { [weak self] image, info in
+      let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+      if isDegraded { return }
+      guard let self = self, let img = image else {
+        finishOnce(nil)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        if let jpeg = self.resizeAndEncodeJpeg(image: img, maxDimension: CGFloat(maxDimension), quality: quality) {
+          finishOnce(FlutterStandardTypedData(bytes: jpeg))
+        } else {
+          finishOnce(nil)
+        }
+      }
+    }
+  }
+
+  private func resizeAndEncodeJpeg(image: UIImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {
+    let w = image.size.width
+    let h = image.size.height
+    guard w > 0 && h > 0 else { return nil }
+    let longest = max(w, h)
+    let scale = longest > maxDimension ? (maxDimension / longest) : 1.0
+    let targetSize = CGSize(width: max(1, round(w * scale)), height: max(1, round(h * scale)))
+
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1.0
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+    let drawn = renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: targetSize))
+    }
+    return drawn.jpegData(compressionQuality: quality)
+  }
+
+  private func findTopViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.first?.windows.first
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
+  }
+
+  // MARK: - Peripheral Role (Advertising + GATT Server + State Restoration)
+
+  public func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
+    restorePersistedConfig()
+    if let services = dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService] {
+      for s in services where s.uuid == serviceUUID {
+        gattServiceAdded = true
+        for c in s.characteristics ?? [] {
+          if let mc = c as? CBMutableCharacteristic {
+            if mc.uuid == ingressCharUUID { ingressCharacteristic = mc }
+            if mc.uuid == identityCharUUID { identityCharacteristic = mc }
+          }
+        }
+      }
+    }
+    emitAdapterState()
+  }
 
   public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
     if peripheral.state == .poweredOn && shouldRunDualRole {
       setupGattAndAdvertiseIfReady()
+      startHeartbeat()
     } else if peripheral.state != .poweredOn {
       gattServiceAdded = false
     }
@@ -326,9 +766,10 @@ public class DrimLinkBlePlugin: NSObject,
     guard let first = requests.first else { return }
     for req in requests {
       if req.characteristic.uuid == ingressCharUUID, let payload = req.value, !payload.isEmpty {
+        let centralId = req.central.identifier.uuidString
         emitEvent([
           "type": "chunkReceived",
-          "peripheralId": req.central.identifier.uuidString,
+          "peripheralId": centralId,
           "bytes": FlutterStandardTypedData(bytes: payload)
         ])
       }
@@ -336,11 +777,31 @@ public class DrimLinkBlePlugin: NSObject,
     peripheral.respond(to: first, withResult: .success)
   }
 
-  // MARK: - Central Role (Scanning + High-Throughput GATT Client)
+  // MARK: - Central Role (Scanning + High-Throughput GATT Client + State Restoration)
+
+  public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+    restorePersistedConfig()
+    if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] {
+      for p in restored {
+        let pId = p.identifier.uuidString
+        peripherals[pId] = p
+        p.delegate = self
+        if p.state == .connected {
+          centralConnectedIds.insert(pId)
+          if let sUUID = serviceUUID {
+            p.discoverServices([sUUID])
+          }
+        }
+      }
+    }
+    emitAdapterState()
+  }
 
   public func centralManagerDidUpdateState(_ central: CBCentralManager) {
     if central.state == .poweredOn && shouldRunDualRole {
       startScanningIfReady()
+      startHeartbeat()
+      syncConnectedPeersInternal()
     }
     emitAdapterState()
   }
@@ -372,6 +833,10 @@ public class DrimLinkBlePlugin: NSObject,
     let advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
     if let parsedUserId = parseUserId(fromAdvName: advName) {
       discoveredPeerUserIds[pId] = parsedUserId
+    } else if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
+              let parsedFromMfg = parseUserId(fromManufacturerData: mfgData)
+    {
+      discoveredPeerUserIds[pId] = parsedFromMfg
     }
 
     let now = Date().timeIntervalSince1970
@@ -397,6 +862,18 @@ public class DrimLinkBlePlugin: NSObject,
   private func parseUserId(fromAdvName name: String) -> String? {
     if (name.hasPrefix("DL-") || name.hasPrefix("DL:")) && name.count > 3 {
       return String(name.dropFirst(3)).lowercased()
+    }
+    return nil
+  }
+
+  private func parseUserId(fromManufacturerData data: Data) -> String? {
+    guard data.count > 5 else { return nil }
+    let bytes = [UInt8](data)
+    if bytes[0] == Self.kManufacturerCompanyId[0] && bytes[1] == Self.kManufacturerCompanyId[1] {
+      let payload = Data(bytes.dropFirst(2))
+      if let text = String(data: payload, encoding: .utf8) {
+        return parseUserId(fromAdvName: text)
+      }
     }
     return nil
   }
@@ -471,7 +948,6 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     let maxWithResp = peripheral.maximumWriteValueLength(for: .withResponse)
     let maxWithoutResp = peripheral.maximumWriteValueLength(for: .withoutResponse)
-    // Use the conservative minimum of both modes so hybrid burst + barrier writes always fit MTU
     let rawMin: Int
     if maxWithResp > 0 && maxWithoutResp > 0 {
       rawMin = min(maxWithResp, maxWithoutResp)
@@ -487,6 +963,8 @@ public class DrimLinkBlePlugin: NSObject,
   }
 
   public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+    let pId = peripheral.identifier.uuidString
+    centralConnectedIds.insert(pId)
     peripheral.delegate = self
     if let sUUID = serviceUUID {
       peripheral.discoverServices([sUUID])
@@ -497,6 +975,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
     let pId = peripheral.identifier.uuidString
+    centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
     finishPrepare(
       peripheralId: pId,
@@ -506,6 +985,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
     let pId = peripheral.identifier.uuidString
+    centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
     if let writeCb = pendingWrites.removeValue(forKey: pId) {
       writeCb(error ?? makeError("Disconnected during BLE write"))
@@ -668,7 +1148,6 @@ public class DrimLinkBlePlugin: NSObject,
         return
       } else if canWithoutResp {
         if !peripheral.canSendWriteWithoutResponse {
-          // Wait for CoreBluetooth hardware TX buffer callback peripheralIsReady(toSendWriteWithoutResponse:)
           return
         }
         job.nextIndex += 1

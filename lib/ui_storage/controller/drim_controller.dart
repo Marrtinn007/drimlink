@@ -7,11 +7,13 @@ import '../../ble_transport/ble_transport_service.dart';
 import '../../identity_crypto/crypto_service.dart';
 import '../../identity_crypto/identity_models.dart';
 import '../../identity_crypto/key_storage.dart';
+import '../../mesh_router/data_mule_service.dart';
 import '../../mesh_router/mesh_packet.dart';
 import '../../mesh_router/mesh_router_service.dart';
 import '../storage/drim_database.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
+import 'notification_policy.dart';
 
 /// Result returned when scanning either a 1-to-1 Friend Pass or a Group Room Pass.
 class QrScanOutcome {
@@ -22,18 +24,20 @@ class QrScanOutcome {
   const QrScanOutcome.group(this.group) : peer = null;
 }
 
-/// Application-wide state coordinator connecting UI, SQLite v3, Crypto, BLE Burst,
-/// Phase 2 Multi-Hop Mesh Router, E2EE Groups, Avatars, and Store-and-Forward Outbox.
+/// Application-wide state coordinator connecting UI, SQLite v4, Crypto, BLE Burst,
+/// Phase 3 Data Mule Custody Buffer, Background Local Notifications, E2EE Groups & Cancel/Unsend.
 class DrimController extends ChangeNotifier {
   static const _kPrefFinish = 'equipped_finish_v1';
   static const _kPrefAvatar = 'local_avatar_b64_v1';
   static const _kPrefMultiHop = 'mesh_multihop_enabled_v1';
+  static const _kPrefBleReceive = 'ble_receive_enabled_v1';
   static const _kPrefRelayed = 'mesh_relayed_count_v1';
   static const _kPrefSparks = 'drim_sparks_balance_v1';
 
   final DrimDatabase _db;
   final CryptoService _crypto;
   final BleTransportService _ble;
+  late final DataMuleService _dataMule;
   late final MeshRouterService _router;
 
   bool _isBootstrapping = true;
@@ -41,6 +45,7 @@ class DrimController extends ChangeNotifier {
   Uint8List? _localAvatarBytes;
   DrimFinish _activeFinish = DrimFinish.voltField;
 
+  bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
   int _relayedCount = 0;
   int _sparkBalance = 25;
@@ -49,6 +54,7 @@ class DrimController extends ChangeNotifier {
   List<PeerContact> _contacts = const [];
   List<GroupRoom> _groups = const [];
   List<NearbyBlePeer> _nearbyPeers = const [];
+  Set<String> _lastKnownNearbyIds = const {};
   DrimBleStateEvent _bleState = const DrimBleStateEvent(
     centralState: 'idle',
     peripheralState: 'idle',
@@ -58,6 +64,11 @@ class DrimController extends ChangeNotifier {
 
   String? _activeConversationKey;
   final Map<String, List<ChatMessage>> _messagesByConv = {};
+  final Map<String, List<GroupMember>> _membersByGroup = {};
+  final Set<String> _cancelledMsgIds = {};
+  final Map<String, DateTime> _lastGroupHelloAt = {};
+  final StreamController<String> _groupDisbandedController =
+      StreamController<String>.broadcast();
   bool _flushingOutbox = false;
 
   StreamSubscription<List<NearbyBlePeer>>? _nearbySub;
@@ -75,11 +86,16 @@ class DrimController extends ChangeNotifier {
   })  : _db = database ?? DrimDatabase(),
         _crypto = cryptoService ?? CryptoService(keyStorage: SecureKeyStorage()),
         _ble = bleTransport ?? BleTransportService() {
+    _dataMule = DataMuleService(
+      storage: SqfliteCustodyStorage(_db),
+      enabled: true,
+    );
     _router = MeshRouterService(
       crypto: _crypto,
       transport: _ble,
       peerKeyLookup: _db.getPeerPublicKey,
       groupKeyLookup: _db.getGroupSecretKey,
+      dataMule: _dataMule,
       enableMultiHopRelay: true,
       defaultTtl: 6,
     );
@@ -91,11 +107,15 @@ class DrimController extends ChangeNotifier {
   bool get isOnboarded => _identity != null;
   bool get usingHardwareKeychain => _crypto.usingHardwareKeychain;
   DrimFinish get activeFinish => _activeFinish;
+  bool get bleReceiveEnabled => _bleReceiveEnabled;
   bool get multiHopEnabled => _multiHopEnabled;
   int get defaultTtl => _router.defaultTtl;
   int get relayedCount => _relayedCount;
+  int get custodyCount => _dataMule.cachedCount;
   int get sparkBalance => _sparkBalance;
   double? get activeTransferProgress => _activeTransferProgress;
+  DrimLinkBle get nativePlatform => _ble.nativePlatform;
+  Stream<String> get groupDisbandedStream => _groupDisbandedController.stream;
 
   List<PeerContact> get contacts => _contacts;
   List<GroupRoom> get groups => _groups;
@@ -111,6 +131,23 @@ class DrimController extends ChangeNotifier {
   List<ChatMessage> messagesForGroup(String groupId) =>
       _messagesByConv[_convKey(groupId, isGroup: true)] ?? const [];
 
+  List<GroupMember> membersForGroup(String groupId) =>
+      _membersByGroup[groupId.toLowerCase()] ?? const [];
+
+  bool isMemberOnline(String userId) {
+    final me = _identity;
+    if (me != null && userId.toLowerCase() == me.userId.toLowerCase()) {
+      return true;
+    }
+    return _ble.isUserNearby(userId);
+  }
+
+  int onlineMemberCount(String groupId) {
+    final members = membersForGroup(groupId);
+    if (members.isEmpty) return _ble.hasAnyNearbyPeers ? 1 : 0;
+    return members.where((m) => isMemberOnline(m.userId)).length;
+  }
+
   NearbyBlePeer? nearbyStatusFor(String peerUserId) {
     return _ble.findNearbyPeer(peerUserId);
   }
@@ -125,7 +162,7 @@ class DrimController extends ChangeNotifier {
 
   /// Populates realistic conversations (multi-day + 25-min time gap) ONLY when
   /// launched inside CI iOS Simulator with `--dart-define=DRIM_SCREENSHOT_TOUR=true`.
-  Future<PeerContact> seedScreenshotTourData() async {
+  Future<({PeerContact peer, GroupRoom group})> seedScreenshotTourData() async {
     if (_identity == null) {
       _identity = await _crypto.createIdentity(nickname: 'Martin');
     }
@@ -148,12 +185,30 @@ class DrimController extends ChangeNotifier {
       ),
     );
 
-    final groupCreds =
-        _crypto.generateGroupCredentials(groupName: 'Main Stage Squad');
+    final groupCreds = _crypto.generateGroupCredentials(
+      groupName: 'Main Stage Squad',
+      creatorId: _identity!.userId,
+    );
     await _db.upsertGroup(
       groupId: groupCreds.groupId,
       name: groupCreds.groupName,
       secretKeyBytes: groupCreds.secretKeyBytes,
+      creatorId: groupCreds.creatorId,
+    );
+    await _db.upsertGroupMember(
+      groupId: groupCreds.groupId,
+      userId: _identity!.userId,
+      nickname: _identity!.nickname,
+    );
+    await _db.upsertGroupMember(
+      groupId: groupCreds.groupId,
+      userId: peerId,
+      nickname: 'Mint',
+    );
+    await _db.upsertGroupMember(
+      groupId: groupCreds.groupId,
+      userId: peer2Id,
+      nickname: 'Ken',
     );
 
     final now = DateTime.now();
@@ -195,7 +250,6 @@ class DrimController extends ChangeNotifier {
         createdAt: todayBase.add(const Duration(minutes: 1)),
         status: ChatMessageStatus.delivered,
       ),
-      // 27-minute gap -> triggers clean centered time separator (21:32)
       ChatMessage(
         msgId: 'aa00000000000005',
         conversationId: peerId,
@@ -227,6 +281,18 @@ class DrimController extends ChangeNotifier {
 
     await _db.insertMessage(
       ChatMessage(
+        msgId: 'cc00000000000000',
+        conversationId: groupCreds.groupId,
+        isGroup: true,
+        isOutgoing: false,
+        kind: RichMessageKind.system,
+        body: 'Mint เข้าร่วมกลุ่ม',
+        createdAt: todayBase.add(const Duration(minutes: 15)),
+        status: ChatMessageStatus.delivered,
+      ),
+    );
+    await _db.insertMessage(
+      ChatMessage(
         msgId: 'cc00000000000001',
         conversationId: groupCreds.groupId,
         isGroup: true,
@@ -235,6 +301,19 @@ class DrimController extends ChangeNotifier {
         senderName: 'Mint',
         body: 'ใครมาถึงแล้วรวมตัวหน้าบูธซาวด์นะ',
         createdAt: todayBase.add(const Duration(minutes: 20)),
+        status: ChatMessageStatus.delivered,
+      ),
+    );
+    await _db.insertMessage(
+      ChatMessage(
+        msgId: 'cc00000000000002',
+        conversationId: groupCreds.groupId,
+        isGroup: true,
+        isOutgoing: true,
+        senderUserId: _identity!.userId,
+        senderName: _identity!.nickname,
+        body: 'โอเค กำลังเดินไปครับ',
+        createdAt: todayBase.add(const Duration(minutes: 22)),
         status: ChatMessageStatus.delivered,
       ),
     );
@@ -263,8 +342,12 @@ class DrimController extends ChangeNotifier {
     );
 
     await _reloadConversation(peerId, isGroup: false);
+    await _reloadConversation(groupCreds.groupId, isGroup: true);
+    _membersByGroup[groupCreds.groupId.toLowerCase()] =
+        await _db.getGroupMembers(groupCreds.groupId);
     final mint = await _db.getPeerById(peerId);
-    return mint!;
+    final grp = await _db.getGroupById(groupCreds.groupId);
+    return (peer: mint!, group: grp!);
   }
 
   Future<void> bootstrap() async {
@@ -280,9 +363,14 @@ class DrimController extends ChangeNotifier {
         } catch (_) {}
       }
 
+      final bleRxRaw = await _db.getPref(_kPrefBleReceive);
+      _bleReceiveEnabled = bleRxRaw == null ? true : bleRxRaw == '1';
+
       final mhRaw = await _db.getPref(_kPrefMultiHop);
       _multiHopEnabled = mhRaw == null ? true : mhRaw == '1';
       _router.enableMultiHopRelay = _multiHopEnabled;
+      _dataMule.enabled = _multiHopEnabled;
+      await _dataMule.refreshCount();
 
       _relayedCount =
           int.tryParse((await _db.getPref(_kPrefRelayed)) ?? '') ?? 0;
@@ -292,9 +380,14 @@ class DrimController extends ChangeNotifier {
       _identity = await _crypto.initialize();
       _contacts = await _db.getPeersWithLatestMessage();
       _groups = await _db.getGroupsWithLatestMessage();
+      for (final g in _groups) {
+        _membersByGroup[g.groupId.toLowerCase()] =
+            await _db.getGroupMembers(g.groupId);
+      }
 
       if (_identity != null) {
         await _startMeshStack(_identity!);
+        unawaited(_ble.nativePlatform.requestNotificationPermission());
       }
     } finally {
       _isBootstrapping = false;
@@ -309,9 +402,28 @@ class DrimController extends ChangeNotifier {
     await _db.setPref(_kPrefFinish, finish.id);
   }
 
+  Future<void> setBleReceiveEnabled(bool value) async {
+    if (_bleReceiveEnabled == value) return;
+    _bleReceiveEnabled = value;
+    notifyListeners();
+    await _db.setPref(_kPrefBleReceive, value ? '1' : '0');
+
+    final me = _identity;
+    if (me == null) return;
+    if (value) {
+      await _ble.start(localUserId: me.userId);
+      unawaited(_flushQueuedOutbox());
+    } else {
+      _nearbyPeers = const [];
+      await _ble.stop();
+      notifyListeners();
+    }
+  }
+
   Future<void> setMultiHopEnabled(bool value) async {
     _multiHopEnabled = value;
     _router.enableMultiHopRelay = value;
+    _dataMule.enabled = value;
     notifyListeners();
     await _db.setPref(_kPrefMultiHop, value ? '1' : '0');
   }
@@ -328,6 +440,7 @@ class DrimController extends ChangeNotifier {
     }
     notifyListeners();
     await _startMeshStack(created);
+    unawaited(_ble.nativePlatform.requestNotificationPermission());
   }
 
   /// Updates the user's profile avatar and syncs it encrypted over BLE to nearby friends.
@@ -371,10 +484,15 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _startMeshStack(LocalIdentity me) async {
     _nearbySub ??= _ble.nearbyPeersStream.listen((list) {
-      final hadPeers = _nearbyPeers.isNotEmpty;
+      final newIds = list
+          .map((p) => p.userId?.toLowerCase() ?? p.peripheralId)
+          .toSet();
+      final hasNewPeer = newIds.any((id) => !_lastKnownNearbyIds.contains(id));
+      _lastKnownNearbyIds = newIds;
       _nearbyPeers = list;
       notifyListeners();
-      if (list.isNotEmpty && !hadPeers) {
+      if (hasNewPeer && list.isNotEmpty) {
+        unawaited(_router.onNearbyPeersChanged(list));
         unawaited(_flushQueuedOutbox());
       }
     });
@@ -397,28 +515,52 @@ class DrimController extends ChangeNotifier {
       notifyListeners();
     });
     _outboxTimer ??= Timer.periodic(
-      const Duration(seconds: 10),
-      (_) => _flushQueuedOutbox(),
+      const Duration(seconds: 8),
+      (_) {
+        if (!_bleReceiveEnabled) return;
+        unawaited(_ble.syncConnectedPeers());
+        unawaited(_router.onNearbyPeersChanged(_nearbyPeers));
+        unawaited(_flushQueuedOutbox());
+      },
     );
 
     _router.startListening();
-    await _ble.start(localUserId: me.userId);
+    if (_bleReceiveEnabled) {
+      await _ble.start(localUserId: me.userId);
+    }
   }
 
   Future<void> refreshBleRadar() async {
+    if (!_bleReceiveEnabled) return;
     await _ble.refreshDiscovery();
+    unawaited(_router.onNearbyPeersChanged(_nearbyPeers));
     unawaited(_flushQueuedOutbox());
   }
 
   // MARK: - Pairing & Group Creation
 
   Future<GroupRoom> createGroupRoom(String groupName) async {
-    final creds = _crypto.generateGroupCredentials(groupName: groupName);
+    final me = _identity;
+    final creds = _crypto.generateGroupCredentials(
+      groupName: groupName,
+      creatorId: me?.userId,
+    );
     await _db.upsertGroup(
       groupId: creds.groupId,
       name: creds.groupName,
       secretKeyBytes: creds.secretKeyBytes,
+      creatorId: creds.creatorId,
     );
+    if (me != null) {
+      await _db.upsertGroupMember(
+        groupId: creds.groupId,
+        userId: me.userId,
+        nickname: me.nickname,
+        avatarBytes: _localAvatarBytes,
+      );
+      _membersByGroup[creds.groupId.toLowerCase()] =
+          await _db.getGroupMembers(creds.groupId);
+    }
     _groups = await _db.getGroupsWithLatestMessage();
     notifyListeners();
 
@@ -443,13 +585,26 @@ class DrimController extends ChangeNotifier {
         groupId: groupInvite.groupId,
         name: groupInvite.groupName,
         secretKeyBytes: groupInvite.secretKeyBytes,
+        creatorId: groupInvite.creatorId,
       );
+      await _db.upsertGroupMember(
+        groupId: groupInvite.groupId,
+        userId: me.userId,
+        nickname: me.nickname,
+        avatarBytes: _localAvatarBytes,
+      );
+      _membersByGroup[groupInvite.groupId.toLowerCase()] =
+          await _db.getGroupMembers(groupInvite.groupId);
       _groups = await _db.getGroupsWithLatestMessage();
       notifyListeners();
+
       final joined = await _db.getGroupById(groupInvite.groupId);
       if (joined == null) {
         throw const FormatException('Could not save group pass');
       }
+
+      // Immediately refresh BLE & broadcast join announcement so members see who joined
+      unawaited(_announceGroupJoin(joined));
       return QrScanOutcome.group(joined);
     }
 
@@ -481,11 +636,57 @@ class DrimController extends ChangeNotifier {
     if (peer == null) {
       throw const FormatException('Could not load saved contact');
     }
-    // Proactively sync our profile avatar if friend is nearby
-    if (_localAvatarBytes != null && _ble.isUserNearby(peer.userId)) {
-      unawaited(_broadcastProfileSyncToNearbyFriends());
+    if (_bleReceiveEnabled) {
+      unawaited(_ble.refreshDiscovery());
+      if (_localAvatarBytes != null && _ble.isUserNearby(peer.userId)) {
+        unawaited(_broadcastProfileSyncToNearbyFriends());
+      }
     }
     return QrScanOutcome.peer(peer);
+  }
+
+  Future<void> _announceGroupJoin(GroupRoom group) async {
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled) return;
+    try {
+      await _ble.refreshDiscovery();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await _router.sendGroupEnvelope(
+        groupId: group.groupId,
+        groupSecretKeyBytes: group.secretKeyBytes,
+        envelope: RichPayloadEnvelope(
+          kind: RichMessageKind.groupJoin,
+          senderName: me.nickname,
+          avatarBytes: _localAvatarBytes,
+          text: '${me.nickname} เข้าร่วมกลุ่ม',
+        ),
+      );
+    } catch (_) {
+      // Best-effort announcement when joining offline
+    }
+  }
+
+  Future<void> _sendGroupHelloThrottled(GroupRoom group) async {
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled) return;
+    final key = group.groupId.toLowerCase();
+    final last = _lastGroupHelloAt[key];
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 6)) {
+      return;
+    }
+    _lastGroupHelloAt[key] = DateTime.now();
+    try {
+      await _router.sendGroupEnvelope(
+        groupId: group.groupId,
+        groupSecretKeyBytes: group.secretKeyBytes,
+        envelope: RichPayloadEnvelope(
+          kind: RichMessageKind.groupHello,
+          senderName: me.nickname,
+          avatarBytes: _localAvatarBytes,
+        ),
+      );
+    } catch (_) {}
   }
 
   // MARK: - Conversation Lifecycle
@@ -496,6 +697,16 @@ class DrimController extends ChangeNotifier {
     await _db.clearUnread(id, isGroup: isGroup);
     _messagesByConv[key] =
         await _db.getMessagesForConversation(id, isGroup: isGroup);
+    if (isGroup) {
+      _membersByGroup[id.toLowerCase()] = await _db.getGroupMembers(id);
+      if (_bleReceiveEnabled) {
+        unawaited(_ble.syncConnectedPeers());
+        final grp = await _db.getGroupById(id);
+        if (grp != null) {
+          unawaited(_sendGroupHelloThrottled(grp));
+        }
+      }
+    }
     await _refreshLists();
   }
 
@@ -517,7 +728,30 @@ class DrimController extends ChangeNotifier {
     final id = groupId.toLowerCase();
     await _db.deleteGroupAndHistory(id);
     _messagesByConv.remove(_convKey(id, isGroup: true));
+    _membersByGroup.remove(id);
     await _refreshLists();
+  }
+
+  Future<void> leaveGroup(String groupId) => deleteGroup(groupId);
+
+  Future<void> disbandGroup(String groupId) async {
+    final me = _identity;
+    final grp = await _db.getGroupById(groupId);
+    if (grp == null) return;
+    if (me != null && grp.creatorId != null && grp.creatorId == me.userId) {
+      try {
+        await _router.sendGroupEnvelope(
+          groupId: grp.groupId,
+          groupSecretKeyBytes: grp.secretKeyBytes,
+          envelope: RichPayloadEnvelope(
+            kind: RichMessageKind.groupDisband,
+            senderName: me.nickname,
+            text: 'หัวกลุ่มยุบกลุ่มแล้ว',
+          ),
+        );
+      } catch (_) {}
+    }
+    await deleteGroup(groupId);
   }
 
   // MARK: - Sending Messages, Photos, Stage Pins & SOS Alerts
@@ -600,12 +834,65 @@ class DrimController extends ChangeNotifier {
     }
   }
 
+  /// Cancels a pending/queued message immediately, or sends an encrypted Unsend
+  /// control packet for an already sent/delivered message.
+  Future<void> cancelOrUnsendMessage(ChatMessage message) async {
+    if (!message.isOutgoing) return;
+    final msgId = message.msgId.toLowerCase();
+
+    if (message.status == ChatMessageStatus.sending ||
+        message.status == ChatMessageStatus.queued ||
+        message.status == ChatMessageStatus.failed) {
+      _cancelledMsgIds.add(msgId);
+      await _db.deleteMessage(msgId);
+      await _reloadConversation(message.conversationId, isGroup: message.isGroup);
+      return;
+    }
+
+    if (message.status == ChatMessageStatus.recalled) return;
+    await _db.markMessageRecalled(msgId);
+    await _reloadConversation(message.conversationId, isGroup: message.isGroup);
+
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled) return;
+
+    final env = RichPayloadEnvelope(
+      kind: RichMessageKind.unsend,
+      text: msgId,
+      senderName: me.nickname,
+    );
+    try {
+      if (message.isGroup) {
+        final grp = await _db.getGroupById(message.conversationId);
+        if (grp != null) {
+          await _router.sendGroupEnvelope(
+            groupId: grp.groupId,
+            groupSecretKeyBytes: grp.secretKeyBytes,
+            envelope: env,
+          );
+        }
+      } else {
+        final peer = await _db.getPeerById(message.conversationId);
+        if (peer != null) {
+          await _router.sendDirectEnvelope(
+            recipientUserId: peer.userId,
+            recipientPublicKeyBytes: peer.publicKeyBytes,
+            envelope: env,
+          );
+        }
+      }
+    } catch (_) {
+      // Peer offline: local message is already recalled
+    }
+  }
+
   Future<void> _transmitPeerMessage({
     required PeerContact peer,
     required ChatMessage message,
   }) async {
     final me = _identity;
     if (me == null) return;
+    if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
 
     final envelope = RichPayloadEnvelope(
       kind: message.kind,
@@ -626,6 +913,8 @@ class DrimController extends ChangeNotifier {
         existingMsgIdHex: message.msgId,
       );
 
+      if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
+
       final key = _convKey(peer.userId, isGroup: false);
       final currentList = _messagesByConv[key] ?? const [];
       final alreadyDelivered = currentList.any(
@@ -637,8 +926,8 @@ class DrimController extends ChangeNotifier {
         await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
       }
     } catch (e) {
+      if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
       debugPrint('Queued message ${message.msgId} in Store-and-Forward outbox: $e');
-      // Store-and-Forward: queue automatically for delivery when peer/mesh enters range
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
     } finally {
       _activeTransferProgress = null;
@@ -652,6 +941,7 @@ class DrimController extends ChangeNotifier {
   }) async {
     final me = _identity;
     if (me == null) return;
+    if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
 
     final envelope = RichPayloadEnvelope(
       kind: message.kind,
@@ -671,8 +961,10 @@ class DrimController extends ChangeNotifier {
         envelope: envelope,
         existingMsgIdHex: message.msgId,
       );
+      if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
     } catch (e) {
+      if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
       debugPrint('Queued group message ${message.msgId} in outbox: $e');
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
     } finally {
@@ -682,12 +974,13 @@ class DrimController extends ChangeNotifier {
   }
 
   Future<void> _flushQueuedOutbox() async {
-    if (_flushingOutbox || _nearbyPeers.isEmpty) return;
+    if (_flushingOutbox || !_bleReceiveEnabled || _nearbyPeers.isEmpty) return;
     _flushingOutbox = true;
     try {
       final pending = await _db.getQueuedOutgoingMessages();
       for (final msg in pending) {
-        if (_nearbyPeers.isEmpty) break;
+        if (_nearbyPeers.isEmpty || !_bleReceiveEnabled) break;
+        if (_cancelledMsgIds.contains(msg.msgId.toLowerCase())) continue;
         if (msg.isGroup) {
           final grp = await _db.getGroupById(msg.conversationId);
           if (grp != null) {
@@ -736,6 +1029,85 @@ class DrimController extends ChangeNotifier {
     final resolvedName =
         env.senderName ?? knownFriend?.nickname ?? '#${senderId.substring(0, 6).toUpperCase()}';
 
+    // Update group member roster on any group packet
+    if (isGroup) {
+      await _db.upsertGroupMember(
+        groupId: convId,
+        userId: senderId,
+        nickname: resolvedName,
+        avatarBytes: env.avatarBytes,
+        seenAt: incoming.receivedAt,
+      );
+      _membersByGroup[convId] = await _db.getGroupMembers(convId);
+    }
+
+    // Handle remote Unsend control packet
+    if (env.kind == RichMessageKind.unsend) {
+      final targetId = env.text.trim().toLowerCase();
+      if (targetId.isNotEmpty) {
+        final existing = await _db.getMessageById(targetId);
+        if (existing != null &&
+            (existing.senderUserId?.toLowerCase() == senderId ||
+                (!existing.isGroup && !existing.isOutgoing))) {
+          await _db.markMessageRecalled(targetId);
+          await _reloadConversation(convId, isGroup: isGroup);
+        }
+      }
+      return;
+    }
+
+    // Handle silent group member hello
+    if (env.kind == RichMessageKind.groupHello && isGroup) {
+      notifyListeners();
+      return;
+    }
+
+    // Handle group disband from creator
+    if (env.kind == RichMessageKind.groupDisband && isGroup) {
+      final grp = await _db.getGroupById(convId);
+      if (grp != null && grp.creatorId != null && grp.creatorId == senderId) {
+        await _maybeNotify(
+          incoming: incoming,
+          resolvedSenderName: resolvedName,
+          groupName: grp.name,
+        );
+        await deleteGroup(convId);
+        if (!_groupDisbandedController.isClosed) {
+          _groupDisbandedController.add(convId);
+        }
+      }
+      return;
+    }
+
+    // Handle group join notification -> save system message & reply silently with groupHello
+    if (env.kind == RichMessageKind.groupJoin && isGroup) {
+      final grp = await _db.getGroupById(convId);
+      final sysMsg = ChatMessage(
+        msgId: incoming.msgId,
+        conversationId: convId,
+        isGroup: true,
+        isOutgoing: false,
+        kind: RichMessageKind.system,
+        body: '$resolvedName เข้าร่วมกลุ่ม',
+        senderUserId: senderId,
+        senderName: resolvedName,
+        hopCount: incoming.hopCount,
+        createdAt: incoming.receivedAt,
+        status: ChatMessageStatus.delivered,
+      );
+      await _db.insertMessage(sysMsg);
+      await _reloadConversation(convId, isGroup: true);
+      if (grp != null) {
+        unawaited(_sendGroupHelloThrottled(grp));
+        await _maybeNotify(
+          incoming: incoming,
+          resolvedSenderName: resolvedName,
+          groupName: grp.name,
+        );
+      }
+      return;
+    }
+
     final chatMsg = ChatMessage(
       msgId: incoming.msgId,
       conversationId: convId,
@@ -758,6 +1130,42 @@ class DrimController extends ChangeNotifier {
       await _db.incrementUnread(convId, isGroup: isGroup);
     }
     await _reloadConversation(convId, isGroup: isGroup);
+
+    GroupRoom? grp;
+    if (isGroup) {
+      grp = await _db.getGroupById(convId);
+    }
+    await _maybeNotify(
+      incoming: incoming,
+      resolvedSenderName: resolvedName,
+      groupName: grp?.name,
+    );
+  }
+
+  Future<void> _maybeNotify({
+    required IncomingDecryptedMessage incoming,
+    required String resolvedSenderName,
+    String? groupName,
+  }) async {
+    final inForeground = await _ble.nativePlatform.isAppInForeground();
+    final payload = NotificationDecisionEngine.evaluate(
+      bleReceiveEnabled: _bleReceiveEnabled,
+      isAppInForeground: inForeground,
+      activeConversationKey: _activeConversationKey,
+      incoming: incoming,
+      resolvedSenderName: resolvedSenderName,
+      groupName: groupName,
+      isRelayedForStranger: false,
+    );
+    if (payload == null) return;
+    await _ble.nativePlatform.showLocalNotification(
+      id: payload.id,
+      title: payload.title,
+      body: payload.body,
+      conversationId: payload.conversationId,
+      isGroup: payload.isGroup,
+      isSos: payload.isSos,
+    );
   }
 
   Future<void> _handleDeliveryReceipt(DeliveryReceiptEvent receipt) async {
@@ -794,6 +1202,7 @@ class DrimController extends ChangeNotifier {
     _ackSub?.cancel();
     _relayRewardSub?.cancel();
     _progressSub?.cancel();
+    _groupDisbandedController.close();
     _router.dispose();
     _ble.dispose();
     super.dispose();

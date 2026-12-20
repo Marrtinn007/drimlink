@@ -1,0 +1,108 @@
+import '../../identity_crypto/identity_models.dart';
+import '../../mesh_router/mesh_router_service.dart';
+
+/// Formatted payload ready to dispatch to native `UNUserNotificationCenter` (iOS)
+/// or `NotificationCompat` (Android).
+class LocalNotificationPayload {
+  final String id;
+  final String title;
+  final String body;
+  final String conversationId;
+  final bool isGroup;
+  final bool isSos;
+
+  const LocalNotificationPayload({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.conversationId,
+    required this.isGroup,
+    required this.isSos,
+  });
+}
+
+/// Pure decision engine determining when to show an offline Local Notification.
+/// Suppresses banners when:
+/// - Offline receiving is disabled
+/// - Packet is only being relayed as a zero-knowledge bridge for someone else
+/// - App is currently active in the foreground
+/// - Message is a silent control packet (`profile`, `groupHello`, `unsend`)
+class NotificationDecisionEngine {
+  static LocalNotificationPayload? evaluate({
+    required bool bleReceiveEnabled,
+    required bool isAppInForeground,
+    required String? activeConversationKey,
+    required IncomingDecryptedMessage incoming,
+    required String resolvedSenderName,
+    String? groupName,
+    bool isRelayedForStranger = false,
+  }) {
+    if (!bleReceiveEnabled) return null;
+    if (isRelayedForStranger) return null;
+    if (isAppInForeground) return null;
+
+    final env = incoming.envelope;
+    switch (env.kind) {
+      case RichMessageKind.profile:
+      case RichMessageKind.groupHello:
+      case RichMessageKind.unsend:
+      case RichMessageKind.system:
+        return null;
+
+      case RichMessageKind.text:
+      case RichMessageKind.image:
+      case RichMessageKind.pin:
+      case RichMessageKind.sos:
+      case RichMessageKind.groupJoin:
+      case RichMessageKind.groupDisband:
+        break;
+    }
+
+    final isGroup = incoming.groupId != null;
+    final convId = (incoming.groupId ?? incoming.senderUserId).toLowerCase();
+    final isSos = env.kind == RichMessageKind.sos;
+
+    final String title;
+    if (isGroup && groupName != null && groupName.trim().isNotEmpty) {
+      title = isSos ? 'SOS · $groupName' : groupName;
+    } else {
+      title = isSos ? 'SOS · $resolvedSenderName' : resolvedSenderName;
+    }
+
+    final String prefix = isGroup ? '$resolvedSenderName: ' : '';
+    final String body;
+    switch (env.kind) {
+      case RichMessageKind.image:
+        body = env.text.isNotEmpty
+            ? '${prefix}ส่งรูปภาพ · ${env.text}'
+            : '${prefix}ส่งรูปภาพ';
+      case RichMessageKind.pin:
+        final spot = env.spotLabel ?? 'จุดนัดพบ';
+        body = env.text.isNotEmpty
+            ? '${prefix}หมุดนัดพบ $spot · ${env.text}'
+            : '${prefix}หมุดนัดพบ $spot';
+      case RichMessageKind.sos:
+        final spot = env.spotLabel ?? 'แจ้งฉุกเฉิน';
+        body = env.text.isNotEmpty
+            ? '${prefix}ต้องการความช่วยเหลือที่ $spot · ${env.text}'
+            : '${prefix}ต้องการความช่วยเหลือที่ $spot';
+      case RichMessageKind.groupJoin:
+        body = '$resolvedSenderName เข้าร่วมกลุ่ม';
+      case RichMessageKind.groupDisband:
+        body = 'หัวกลุ่มได้ยุบกลุ่มนี้แล้ว';
+      case RichMessageKind.text:
+        body = '$prefix${env.text}';
+      default:
+        return null;
+    }
+
+    return LocalNotificationPayload(
+      id: incoming.msgId,
+      title: title,
+      body: body,
+      conversationId: convId,
+      isGroup: isGroup,
+      isSos: isSos,
+    );
+  }
+}

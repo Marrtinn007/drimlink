@@ -29,6 +29,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
   String _tourStep = 'real_ios_1_onboarding';
   String _lastAckedStep = '';
   PeerContact? _tourPeer;
+  GroupRoom? _tourGroup;
   bool _tourReady = false;
 
   @override
@@ -41,7 +42,9 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
   Future<void> _initApp() async {
     await _controller.bootstrap();
     if (_kScreenshotTourMode) {
-      _tourPeer = await _controller.seedScreenshotTourData();
+      final seeded = await _controller.seedScreenshotTourData();
+      _tourPeer = seeded.peer;
+      _tourGroup = seeded.group;
       if (mounted) {
         setState(() => _tourReady = true);
       }
@@ -118,6 +121,12 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
         );
       case 'real_ios_5_qr_pass':
         return QrPairScreen(controller: _controller, initialTab: 0);
+      case 'real_ios_6_group_chat':
+        return ChatScreen(
+          key: const ValueKey('tour_group_chat'),
+          controller: _controller,
+          group: _tourGroup,
+        );
       default:
         return HomeScreen(controller: _controller);
     }

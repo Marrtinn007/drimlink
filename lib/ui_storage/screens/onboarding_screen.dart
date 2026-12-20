@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../controller/drim_controller.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/avatar_crop_screen.dart';
+import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -17,7 +18,6 @@ class OnboardingScreen extends StatefulWidget {
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final TextEditingController _nameCtrl = TextEditingController();
-  final ImagePicker _picker = ImagePicker();
   Uint8List? _avatarBytes;
   bool _creating = false;
   String? _error;
@@ -30,16 +30,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   Future<void> _pickAvatar() async {
     try {
-      final picked = await _picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 160,
-        maxHeight: 160,
-        imageQuality: 60,
-        requestFullMetadata: false,
+      final raw = await CustomPhotoPickerSheet.pickSingle(
+        context,
+        platform: widget.controller.nativePlatform,
+        finish: widget.controller.activeFinish,
+        title: 'เลือกรูปโปรไฟล์',
+        maxDimension: 1200,
+        quality: 90,
       );
-      if (picked == null) return;
-      final bytes = await picked.readAsBytes();
-      if (mounted) setState(() => _avatarBytes = bytes);
+      if (raw == null || !mounted) return;
+      final cropped = await AvatarCropScreen.open(
+        context,
+        sourceBytes: raw,
+        finish: widget.controller.activeFinish,
+        platform: widget.controller.nativePlatform,
+      );
+      if (cropped != null && mounted) {
+        setState(() => _avatarBytes = cropped);
+      }
     } catch (_) {}
   }
 

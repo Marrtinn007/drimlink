@@ -1,4 +1,4 @@
-name: Build DrimLink Unsigned iOS IPA
+name: Build DrimLink iOS IPA & Android APK
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ios-build-${{ github.ref }}
+  group: drimlink-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -34,23 +34,21 @@ jobs:
           flutter --version
           xcodebuild -version
 
-      - name: Bootstrap native iOS/Android shell if not committed
+      - name: Bootstrap native iOS shell if not committed
         run: |
           set -euo pipefail
           if [ ! -d "ios/Runner.xcodeproj" ]; then
-            echo "Generating native iOS/Android project shell via flutter create..."
+            echo "Generating native iOS project shell via flutter create..."
             if [ -f "ios/Runner/Info.plist" ]; then
               cp ios/Runner/Info.plist /tmp/drimlink_info_backup.plist
             fi
             flutter create --platforms=ios,android --org com.drimlink.app --project-name drimlink .
-            # Remove default widget_test.dart created by flutter create if present
             rm -f test/widget_test.dart
             if [ -f "/tmp/drimlink_info_backup.plist" ]; then
               cp /tmp/drimlink_info_backup.plist ios/Runner/Info.plist
             fi
           fi
 
-          # Replace default Flutter iOS AppIcon set with custom DrimLink icon across all iPhone & iPad sizes
           ICON_SRC="assets/icon/app_icon.png"
           ICON_SET="ios/Runner/Assets.xcassets/AppIcon.appiconset"
           if [ -f "$ICON_SRC" ] && [ -d "$ICON_SET" ]; then
@@ -69,13 +67,13 @@ jobs:
       - name: Static analysis (flutter analyze)
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Run cryptography & mesh framing unit tests
+      - name: Run unit tests (Crypto, Mesh, Phase 3 Data Mule & Notifications)
         run: flutter test
 
       - name: Generate iOS build configuration (Podfile & xcconfig)
         run: flutter build ios --config-only --release --no-codesign
 
-      - name: Enforce Info.plist permissions & iOS 15.5 deployment target
+      - name: Enforce Info.plist permissions, UIBackgroundModes & iOS 15.5 target
         run: |
           set -euo pipefail
           PLIST="ios/Runner/Info.plist"
@@ -92,8 +90,14 @@ jobs:
           set_plist_string "NSBluetoothPeripheralUsageDescription" "DrimLink uses Bluetooth peripheral mode so nearby friends can deliver encrypted messages offline."
           set_plist_string "NSCameraUsageDescription" "DrimLink uses the camera to scan friend and group QR passes and capture photos to send offline."
           set_plist_string "NSPhotoLibraryUsageDescription" "DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth."
+          set_plist_string "NSPhotoLibraryAddUsageDescription" "DrimLink saves photos and QR passes to your Photo Library when you tap Save."
 
-          # Enforce minimum iOS 15.5 deployment target across Podfile (including transitive pods for Xcode 16+) and Runner project
+          # Ensure UIBackgroundModes includes bluetooth-central & bluetooth-peripheral
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string bluetooth-central" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string bluetooth-peripheral" "$PLIST"
+
           python3 - <<'PY'
           import pathlib, re
 
@@ -211,6 +215,7 @@ jobs:
           capture_screen "real_ios_3_chat_clean"
           capture_screen "real_ios_4_chat_swipe_time"
           capture_screen "real_ios_5_qr_pass"
+          capture_screen "real_ios_6_group_chat"
 
           xcrun simctl shutdown "$UDID" || true
 
@@ -221,14 +226,199 @@ jobs:
           path: build/screenshots/real_ios_*.png
           retention-days: 14
 
-      - name: Publish direct latest-ipa release asset & real iOS screenshots
+  build-android-apk:
+    name: Build DrimLink Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Bootstrap native Android shell
+        run: |
+          set -euo pipefail
+          flutter create --platforms=android --org com.drimlink.app --project-name drimlink .
+          rm -f test/widget_test.dart
+
+      - name: Generate Android launcher icons, permissions & FileProvider
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re, subprocess, shutil
+
+          # 1. Generate Android mipmap launcher icons from assets/icon/app_icon.png
+          icon_src = pathlib.Path("assets/icon/app_icon.png")
+          res_dir = pathlib.Path("android/app/src/main/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          if icon_src.exists():
+              for folder, px in sizes.items():
+                  d = res_dir / folder
+                  d.mkdir(parents=True, exist_ok=True)
+                  dst = d / "ic_launcher.png"
+                  if shutil.which("convert"):
+                      subprocess.run(["convert", str(icon_src), "-resize", f"{px}x{px}", str(dst)], check=False)
+                  else:
+                      try:
+                          from PIL import Image
+                          im = Image.open(icon_src).convert("RGBA").resize((px, px), Image.LANCZOS)
+                          im.save(dst)
+                      except Exception:
+                          shutil.copy(icon_src, dst)
+
+          # 2. Write FileProvider paths XML for QR image sharing
+          xml_dir = res_dir / "xml"
+          xml_dir.mkdir(parents=True, exist_ok=True)
+          (xml_dir / "drimlink_file_paths.xml").write_text(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<paths>\n'
+              '    <cache-path name="shared" path="shared/" />\n'
+              '</paths>\n',
+              encoding="utf-8",
+          )
+
+          # 3. Patch AndroidManifest.xml with BLE, Camera, Photos, Notifications & FileProvider
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />',
+              '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+              '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+              '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+              '<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />',
+          ]
+          missing = [p for p in perms if p.split('"')[1] not in txt]
+          if missing:
+              txt = txt.replace(
+                  "<application",
+                  "\n    ".join(missing) + "\n    <application",
+                  1,
+              )
+
+          if "fileprovider" not in txt:
+              provider_xml = (
+                  '\n        <provider\n'
+                  '            android:name="androidx.core.content.FileProvider"\n'
+                  '            android:authorities="${applicationId}.fileprovider"\n'
+                  '            android:exported="false"\n'
+                  '            android:grantUriPermissions="true">\n'
+                  '            <meta-data\n'
+                  '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                  '                android:resource="@xml/drimlink_file_paths" />\n'
+                  '        </provider>\n    '
+              )
+              txt = txt.replace("</application>", provider_xml + "</application>", 1)
+
+          txt = re.sub(r'android:label="[^"]*"', 'android:label="DrimLink"', txt, count=1)
+          manifest.write_text(txt, encoding="utf-8")
+
+          # 4. Patch build.gradle or build.gradle.kts to enforce minSdk=24, compileSdk=34, targetSdk=34, Java 17
+          for candidate in [
+              pathlib.Path("android/app/build.gradle.kts"),
+              pathlib.Path("android/app/build.gradle"),
+          ]:
+              if not candidate.exists():
+                  continue
+              g = candidate.read_text(encoding="utf-8")
+              if candidate.suffix == ".kts":
+                  g = re.sub(r"minSdk\s*=\s*[a-zA-Z0-9_.]+", "minSdk = 24", g)
+                  g = re.sub(r"compileSdk\s*=\s*[a-zA-Z0-9_.]+", "compileSdk = 34", g)
+                  g = re.sub(r"targetSdk\s*=\s*[a-zA-Z0-9_.]+", "targetSdk = 34", g)
+              else:
+                  g = re.sub(r"minSdkVersion\s+[a-zA-Z0-9_.]+", "minSdkVersion 24", g)
+                  g = re.sub(r"minSdk\s+[a-zA-Z0-9_.]+", "minSdk 24", g)
+                  g = re.sub(r"compileSdkVersion\s+[a-zA-Z0-9_.]+", "compileSdkVersion 34", g)
+                  g = re.sub(r"compileSdk\s+[a-zA-Z0-9_.]+", "compileSdk 34", g)
+                  g = re.sub(r"targetSdkVersion\s+[a-zA-Z0-9_.]+", "targetSdkVersion 34", g)
+                  g = re.sub(r"targetSdk\s+[a-zA-Z0-9_.]+", "targetSdk 34", g)
+              g = g.replace("VERSION_1_8", "VERSION_17")
+              g = g.replace("VERSION_11", "VERSION_17")
+              g = re.sub(r'jvmTarget\s*=\s*["\']?(1\.8|11)["\']?', 'jvmTarget = "17"', g)
+              candidate.write_text(g, encoding="utf-8")
+              print(f"Patched {candidate}")
+          PY
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        run: |
+          set -euo pipefail
+          flutter build apk --release
+          mkdir -p build/apk
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk/DrimLink-android.apk
+          ls -lh build/apk/DrimLink-android.apk
+
+      - name: Upload DrimLink-android.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrimLink-android-apk
+          path: build/apk/DrimLink-android.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish IPA, APK & Real iOS Screenshots to latest-ipa Release
+    needs: [ build-ios-unsigned, build-android-apk ]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: DrimLink-unsigned-ipa
+          path: release-assets
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: DrimLink-android-apk
+          path: release-assets
+
+      - name: Download real iOS Simulator screenshots
+        uses: actions/download-artifact@v4
+        with:
+          name: DrimLink-real-ios-screenshots
+          path: release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Publish direct latest-ipa release assets
         uses: softprops/action-gh-release@v2
-        continue-on-error: true
-        if: github.ref == 'refs/heads/main'
         with:
           tag_name: latest-ipa
-          name: DrimLink Latest Unsigned IPA & Real iOS Screenshots
+          name: DrimLink Latest iOS IPA, Android APK & Real iOS Screenshots
           prerelease: true
           files: |
-            build/ipa/DrimLink-unsigned.ipa
-            build/screenshots/real_ios_*.png
+            release-assets/DrimLink-unsigned.ipa
+            release-assets/DrimLink-android.apk
+            release-assets/real_ios_*.png
