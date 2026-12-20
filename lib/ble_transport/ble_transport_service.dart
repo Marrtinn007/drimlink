@@ -268,10 +268,12 @@ class BleTransportService {
         packetBytes.length >= 16384 &&
         isWifiPeerConnected(targetUserId)) {
       try {
-        final ok = await _nativeBle.sendWifiBurst(
-          targetUserId: targetUserId,
-          bytes: packetBytes,
-        );
+        final ok = await _nativeBle
+            .sendWifiBurst(
+              targetUserId: targetUserId,
+              bytes: packetBytes,
+            )
+            .timeout(const Duration(seconds: 6));
         if (ok) {
           _wifiBurstCount++;
           return;

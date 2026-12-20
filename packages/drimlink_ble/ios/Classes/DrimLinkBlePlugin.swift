@@ -624,7 +624,13 @@ public class DrimLinkBlePlugin: NSObject,
         result(false)
         return
       }
-      result(sendWifiBurstInternal(targetUserId: targetUserId, data: typed.data))
+      // Run MCSession.send off the main thread so AWDL never freezes UI or stalls BLE
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let ok = self?.sendWifiBurstInternal(targetUserId: targetUserId, data: typed.data) ?? false
+        DispatchQueue.main.async {
+          result(ok)
+        }
+      }
 
     // MARK: - Offline Voice Messages (AVFoundation)
 
@@ -1280,6 +1286,10 @@ public class DrimLinkBlePlugin: NSObject,
         else {
           completion(self.makeError("Peripheral disconnected before write"))
           return
+        }
+        // Never orphan an active job — otherwise Dart's MethodChannel awaits forever & freezes _sendChain!
+        if let prev = self.activeBatchJobs.removeValue(forKey: peripheralId) {
+          prev.completion(self.makeError("Replaced by newer BLE batch transfer"))
         }
         let job = BatchWriteJob(
           peripheralId: peripheralId,

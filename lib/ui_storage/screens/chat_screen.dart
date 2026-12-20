@@ -75,6 +75,8 @@ class _ChatScreenState extends State<ChatScreen>
   double _dragAccum = 0.0;
   double _revealOffset = 0.0;
   double _retractStartOffset = 0.0;
+  double _edgePopOffset = 0.0;
+  bool _isEdgePopping = false;
   int _lastMsgCount = 0;
   ChatMessage? _replyingTo;
   String? _highlightedMsgId;
@@ -781,7 +783,15 @@ class _ChatScreenState extends State<ChatScreen>
                 .toList()
             : const <({String nickname, Uint8List? avatarBytes})>[];
 
-        return Scaffold(
+        return Stack(
+          children: [
+            AnimatedContainer(
+              duration: _isEdgePopping
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: DrimTokens.curveOut,
+              transform: Matrix4.translationValues(_edgePopOffset, 0, 0),
+              child: Scaffold(
           backgroundColor: DrimColors.canvas,
           appBar: AppBar(
             backgroundColor: DrimColors.canvas,
@@ -896,7 +906,7 @@ class _ChatScreenState extends State<ChatScreen>
                                     GestureRecognizerFactoryWithHandlers<
                                         _EdgeSafeHorizontalDragRecognizer>(
                                   () => _EdgeSafeHorizontalDragRecognizer(
-                                    leftEdgeExclusion: 36.0,
+                                    leftEdgeExclusion: 48.0,
                                   ),
                                   (instance) {
                                     instance
@@ -1611,6 +1621,47 @@ class _ChatScreenState extends State<ChatScreen>
               ),
             ),
           ),
+        ),
+            ),
+            if (Navigator.canPop(context))
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 48,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragStart: (_) {
+                    _isEdgePopping = true;
+                  },
+                  onHorizontalDragUpdate: (d) {
+                    final next = (_edgePopOffset + d.delta.dx).clamp(0.0, 260.0);
+                    if (next != _edgePopOffset) {
+                      setState(() => _edgePopOffset = next);
+                    }
+                  },
+                  onHorizontalDragEnd: (d) {
+                    final vel = d.primaryVelocity ?? 0.0;
+                    final shouldPop = _edgePopOffset >= 68.0 || vel >= 360.0;
+                    _isEdgePopping = false;
+                    if (shouldPop) {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(context).maybePop();
+                    } else if (_edgePopOffset != 0.0) {
+                      setState(() => _edgePopOffset = 0.0);
+                    }
+                  },
+                  onHorizontalDragCancel: () {
+                    if (_isEdgePopping || _edgePopOffset != 0.0) {
+                      setState(() {
+                        _isEdgePopping = false;
+                        _edgePopOffset = 0.0;
+                      });
+                    }
+                  },
+                ),
+              ),
+          ],
         );
       },
     );
@@ -2363,7 +2414,7 @@ class _EdgeSafeHorizontalDragRecognizer
     extends HorizontalDragGestureRecognizer {
   final double leftEdgeExclusion;
 
-  _EdgeSafeHorizontalDragRecognizer({this.leftEdgeExclusion = 36.0});
+  _EdgeSafeHorizontalDragRecognizer({this.leftEdgeExclusion = 48.0});
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
