@@ -3,6 +3,7 @@ import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
 
 class ViewerPhotoItem {
@@ -111,9 +112,10 @@ class _IgPhotoViewerState extends State<IgPhotoViewer> {
     );
     if (!mounted) return;
     setState(() => _saving = false);
+    final l10n = DrimL10n.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(ok ? 'บันทึกรูปลงเครื่องแล้ว' : 'ไม่สามารถบันทึกรูปได้'),
+        content: Text(ok ? l10n.viewerSaved : l10n.viewerSaveFailed),
       ),
     );
   }
@@ -224,7 +226,7 @@ class _IgPhotoViewerState extends State<IgPhotoViewer> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'บันทึก',
+                      tooltip: DrimL10n.of(context).save,
                       icon: _saving
                           ? const SizedBox(
                               width: 18,

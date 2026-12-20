@@ -373,6 +373,13 @@ class DrimLinkBlePlugin :
             "shareImage" -> handleShareImage(call, result)
             "scanQrFromImageBytes" -> result.success(null) // Dart uses MobileScannerController.analyzeImage
 
+            "getUiPreferences" -> result.success(
+                mapOf(
+                    "reduceTransparency" to false,
+                    "reduceMotion" to false
+                )
+            )
+
             else -> result.notImplemented()
         }
     }

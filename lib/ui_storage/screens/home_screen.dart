@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ble_transport/ble_transport_service.dart';
 import '../controller/drim_controller.dart';
+import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
@@ -11,14 +15,46 @@ import 'chat_screen.dart';
 import 'crowd_sim_screen.dart';
 import 'qr_pair_screen.dart';
 
-/// Ultra-clean Home Inbox inspired by Instagram Direct & iOS Messages.
-/// - Quiet single-line nearby bar
-/// - Unified flat conversation list (Groups + Friends sorted by recency)
-/// - No hex tags, dBm noise, card clutter, or heavy bottom chrome
-class HomeScreen extends StatelessWidget {
+/// DrimLink v3 Clean Matte OLED 3-tab shell:
+/// - Tab 0: Chats (borderless inbox, NO Notes row, NO hex IDs/dBm)
+/// - Tab 1: Nearby (spatial Bluetooth proximity radar with human distance labels)
+/// - Tab 2: Profile (avatar, Drim Spark card, 2x2 live bubble finish cards, inset-grouped settings)
+/// - Floating icon-only iOS 26 Liquid Glass tab bar with elastic edge stretch & strict lens containment
+class HomeScreen extends StatefulWidget {
   final DrimController controller;
+  final int initialTab;
 
-  const HomeScreen({super.key, required this.controller});
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    this.initialTab = 0,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+enum _InboxFilter { all, unread, groups }
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _tabIndex = 0;
+  _InboxFilter _filter = _InboxFilter.all;
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  DrimController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabIndex = widget.initialTab.clamp(0, 2);
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _openQrScreen(BuildContext context, {int initialTab = 0}) async {
     final outcome = await Navigator.of(context).push<QrScanOutcome>(
@@ -49,18 +85,22 @@ class HomeScreen extends StatelessWidget {
   }
 
   Future<void> _createNewGroupDialog(BuildContext context) async {
+    final l10n = DrimL10n.of(context);
     final nameCtrl = TextEditingController();
     final createdName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: DrimColors.surface,
+        backgroundColor: DrimColors.surfaceRaised,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-          side: const BorderSide(color: DrimColors.hairline),
         ),
-        title: const Text(
-          'New group',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        title: Text(
+          l10n.newGroupTitle,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.inkPrimary,
+          ),
         ),
         content: TextField(
           controller: nameCtrl,
@@ -68,24 +108,26 @@ class HomeScreen extends StatelessWidget {
           maxLength: 32,
           textInputAction: TextInputAction.done,
           onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-          decoration: const InputDecoration(
-            hintText: 'Group name',
+          decoration: InputDecoration(
+            hintText: l10n.newGroupHint,
+            filled: true,
+            fillColor: DrimColors.surface,
             counterText: '',
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: DrimColors.inkSecondary),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
             ),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(nameCtrl.text.trim()),
-            child: const Text(
-              'Create',
-              style: TextStyle(
+            child: Text(
+              l10n.newGroupCta,
+              style: const TextStyle(
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
@@ -110,265 +152,97 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final me = controller.identity!;
-        final finish = controller.activeFinish;
-        final contacts = controller.contacts;
-        final groups = controller.groups;
-        final nearbyAll = controller.nearbyPeers;
-        final ble = controller.bleState;
-        final gutter = DrimTokens.pageGutter(context);
-
-        // Build unified sorted conversation list (most recent activity first)
-        final entries = <_InboxEntry>[
-          ...groups.map(
-            (g) => _InboxEntry.group(
-              group: g,
-              sortAt: g.lastMessageAt ?? g.createdAt,
-              isOnline: nearbyAll.isNotEmpty,
-            ),
-          ),
-          ...contacts.map(
-            (p) => _InboxEntry.peer(
-              peer: p,
-              sortAt: p.lastMessageAt ?? p.addedAt,
-              isOnline: controller.nearbyStatusFor(p.userId) != null,
-            ),
-          ),
-        ]..sort((a, b) => b.sortAt.compareTo(a.sortAt));
-
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: gutter,
-            title: Row(
-              children: [
-                DrimBrandMark(size: 28, accent: finish.accent),
-                const SizedBox(width: 10),
-                const Text(
-                  'DrimLink',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.4,
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              IconButton(
-                tooltip: 'New group',
-                icon: const Icon(
-                  Icons.edit_square,
-                  size: 20,
-                  color: DrimColors.inkPrimary,
-                ),
-                onPressed: () => _createNewGroupDialog(context),
-              ),
-              IconButton(
-                tooltip: 'QR code',
-                icon: const Icon(
-                  Icons.qr_code_scanner_rounded,
-                  size: 21,
-                  color: DrimColors.inkPrimary,
-                ),
-                onPressed: () => _openQrScreen(context, initialTab: 0),
-              ),
-              Padding(
-                padding: EdgeInsets.only(
-                  left: 4,
-                  right: gutter,
-                ),
-                child: Center(
-                  child: GestureDetector(
-                    onTap: () => _showProfileSheet(context),
-                    child: DrimAvatar(
-                      label: me.nickname,
-                      avatarBytes: controller.localAvatarBytes,
-                      size: 30,
-                      highlighted: true,
-                      finish: finish,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          body: SafeArea(
-            top: false,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: Column(
-                  children: [
-                    // Whisper-quiet 1-line Bluetooth proximity status bar
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(gutter, 2, gutter, 8),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: !controller.bleReceiveEnabled
-                                  ? DrimColors.inkMuted
-                                  : (ble.isReady
-                                      ? DrimColors.signalLive
-                                      : DrimColors.warning),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            !controller.bleReceiveEnabled
-                                ? 'ปิดรับข้อความ'
-                                : (ble.isReady
-                                    ? (nearbyAll.isEmpty
-                                        ? 'Scanning nearby'
-                                        : '${nearbyAll.length} nearby')
-                                    : 'Bluetooth off'),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: DrimColors.inkMuted,
-                              fontFeatures: DrimType.tabular,
-                            ),
-                          ),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              controller.refreshBleRadar();
-                            },
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 4,
-                              ),
-                              child: Text(
-                                'Refresh',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: DrimColors.inkSecondary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1, color: DrimColors.hairline),
-
-                    // Clean flat conversation inbox
-                    Expanded(
-                      child: entries.isEmpty
-                          ? _buildEmptyInbox(context, finish, gutter)
-                          : ListView.builder(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              itemCount: entries.length,
-                              itemBuilder: (context, index) {
-                                final item = entries[index];
-                                return _CleanInboxTile(
-                                  entry: item,
-                                  finish: finish,
-                                  gutter: gutter,
-                                  onTap: () {
-                                    Navigator.of(context).push<void>(
-                                      MaterialPageRoute(
-                                        builder: (_) => item.group != null
-                                            ? ChatScreen(
-                                                controller: controller,
-                                                group: item.group,
-                                              )
-                                            : ChatScreen(
-                                                controller: controller,
-                                                peer: item.peer,
-                                              ),
-                                      ),
-                                    );
-                                  },
-                                  onLongPress: () =>
-                                      _showRemoveSheet(context, item),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+  Future<void> _changeProfilePhoto(
+    BuildContext context,
+    DrimFinish active,
+  ) async {
+    final l10n = DrimL10n.of(context);
+    final raw = await CustomPhotoPickerSheet.pickSingle(
+      context,
+      platform: controller.nativePlatform,
+      finish: active,
+      title: l10n.pickerSingleTitle,
+      maxDimension: 1200,
+      quality: 90,
     );
+    if (raw == null || !context.mounted) return;
+    final cropped = await AvatarCropScreen.open(
+      context,
+      sourceBytes: raw,
+      finish: active,
+      platform: controller.nativePlatform,
+    );
+    if (cropped != null && cropped.isNotEmpty) {
+      await controller.updateProfileAvatar(cropped);
+    }
   }
 
-  Widget _buildEmptyInbox(
-    BuildContext context,
-    DrimFinish finish,
-    double gutter,
-  ) {
-    return Center(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: gutter + 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'No conversations yet',
-              style: TextStyle(
-                fontSize: 17,
+  Future<void> _editNicknameDialog(BuildContext context) async {
+    final l10n = DrimL10n.of(context);
+    final ctrl = TextEditingController(text: controller.identity?.nickname ?? '');
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        title: Text(
+          l10n.editNameTitle,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.inkPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 24,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          decoration: InputDecoration(
+            hintText: l10n.onboardingNameHint,
+            filled: true,
+            fillColor: DrimColors.surface,
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(
+              l10n.save,
+              style: const TextStyle(
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Scan a friend’s QR code to chat offline',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                color: DrimColors.inkMuted,
-              ),
-            ),
-            const SizedBox(height: 20),
-            DrimTouchable(
-              haptic: true,
-              onTap: () => _openQrScreen(context, initialTab: 1),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: DrimColors.inkPrimary,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'Scan QR code',
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                    color: DrimColors.inkOnLight,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+    ctrl.dispose();
+    if (updated != null && updated.length >= 2) {
+      HapticFeedback.selectionClick();
+      await controller.updateDisplayHandle(updated);
+    }
   }
 
   void _showRemoveSheet(BuildContext context, _InboxEntry item) {
+    final l10n = DrimL10n.of(context);
     HapticFeedback.mediumImpact();
     final name = item.group?.name ?? item.peer!.nickname;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DrimColors.surface,
+      backgroundColor: DrimColors.surfaceRaised,
       shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
@@ -382,10 +256,10 @@ class HomeScreen extends StatelessWidget {
               color: DrimColors.danger,
             ),
             title: Text(
-              'Delete $name',
+              l10n.isThai ? 'ลบ "$name"' : 'Delete "$name"',
               style: const TextStyle(
                 color: DrimColors.danger,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
               ),
             ),
             onTap: () async {
@@ -402,294 +276,1194 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _changeProfilePhoto(BuildContext sheetCtx, DrimFinish active) async {
-    final raw = await CustomPhotoPickerSheet.pickSingle(
-      sheetCtx,
-      platform: controller.nativePlatform,
-      finish: active,
-      title: 'เลือกรูปโปรไฟล์',
-      maxDimension: 1200,
-      quality: 90,
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final me = controller.identity!;
+        final finish = controller.activeFinish;
+        final contacts = controller.contacts;
+        final groups = controller.groups;
+        final nearbyAll = controller.nearbyPeers;
+        final ble = controller.bleState;
+        final gutter = DrimTokens.pageGutter(context);
+
+        final totalUnread =
+            contacts.fold<int>(0, (s, c) => s + c.unreadCount) +
+                groups.fold<int>(0, (s, g) => s + g.unreadCount);
+
+        final bottomSafe = MediaQuery.paddingOf(context).bottom;
+
+        return Scaffold(
+          backgroundColor: DrimColors.canvas,
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: IndexedStack(
+                  index: _tabIndex,
+                  children: [
+                    _buildChatsTab(
+                      context,
+                      finish: finish,
+                      contacts: contacts,
+                      groups: groups,
+                      nearbyAll: nearbyAll,
+                      ble: ble,
+                      gutter: gutter,
+                      bottomSafe: bottomSafe,
+                    ),
+                    _buildNearbyTab(
+                      context,
+                      finish: finish,
+                      meName: me.nickname,
+                      contacts: contacts,
+                      nearbyAll: nearbyAll,
+                      ble: ble,
+                      gutter: gutter,
+                      bottomSafe: bottomSafe,
+                    ),
+                    _buildProfileTab(
+                      context,
+                      finish: finish,
+                      meName: me.nickname,
+                      gutter: gutter,
+                      bottomSafe: bottomSafe,
+                    ),
+                  ],
+                ),
+              ),
+
+              // Floating icon-only iOS 26 Liquid Glass tab bar (ONLY glass #1)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: math.max(12.0, bottomSafe + 6.0),
+                child: Center(
+                  child: DrimLiquidTabBar(
+                    currentIndex: _tabIndex,
+                    onChanged: (idx) => setState(() => _tabIndex = idx),
+                    unreadCount: totalUnread,
+                    nearbyCount: nearbyAll.length,
+                    userNickname: me.nickname,
+                    userAvatarBytes: controller.localAvatarBytes,
+                    finish: finish,
+                    reduceTransparency: controller.reduceTransparency,
+                    reduceMotion: controller.reduceMotion,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
-    if (raw == null || !sheetCtx.mounted) return;
-    final cropped = await AvatarCropScreen.open(
-      sheetCtx,
-      sourceBytes: raw,
-      finish: active,
-      platform: controller.nativePlatform,
-    );
-    if (cropped != null && cropped.isNotEmpty) {
-      await controller.updateProfileAvatar(cropped);
-    }
   }
 
-  void _showProfileSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: DrimColors.surface,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
-        side: BorderSide(color: DrimColors.hairline),
+  // ---- TAB 0: CHATS (NO NOTES ROW) ----
+  Widget _buildChatsTab(
+    BuildContext context, {
+    required DrimFinish finish,
+    required List<PeerContact> contacts,
+    required List<GroupRoom> groups,
+    required List<NearbyBlePeer> nearbyAll,
+    required DrimBleStateEvent ble,
+    required double gutter,
+    required double bottomSafe,
+  }) {
+    final l10n = DrimL10n.of(context);
+    final q = _query.trim().toLowerCase();
+
+    var entries = <_InboxEntry>[
+      ...groups.map(
+        (g) => _InboxEntry.group(
+          group: g,
+          sortAt: g.lastMessageAt ?? g.createdAt,
+          isOnline: controller.onlineMemberCount(g.groupId) > 0 ||
+              nearbyAll.isNotEmpty,
+        ),
       ),
-      builder: (_) => ListenableBuilder(
-        listenable: controller,
-        builder: (ctx, _) {
-          final me = controller.identity!;
-          final active = controller.activeFinish;
+      ...contacts.map(
+        (p) => _InboxEntry.peer(
+          peer: p,
+          sortAt: p.lastMessageAt ?? p.addedAt,
+          isOnline: controller.nearbyStatusFor(p.userId) != null,
+        ),
+      ),
+    ]..sort((a, b) => b.sortAt.compareTo(a.sortAt));
 
-          return SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 18),
-                      decoration: BoxDecoration(
-                        color: DrimColors.hairline,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  Row(
+    if (_filter == _InboxFilter.unread) {
+      entries = entries.where((e) => e.unreadCount > 0).toList();
+    } else if (_filter == _InboxFilter.groups) {
+      entries = entries.where((e) => e.group != null).toList();
+    }
+
+    if (q.isNotEmpty) {
+      entries = entries.where((e) {
+        final name = (e.group?.name ?? e.peer!.nickname).toLowerCase();
+        final prev = (e.rawPreview ?? '').toLowerCase();
+        return name.contains(q) || prev.contains(q);
+      }).toList();
+    }
+
+    final statusColor = !controller.bleReceiveEnabled
+        ? DrimColors.inkMuted
+        : (ble.isReady ? DrimColors.signalLive : DrimColors.warning);
+    final statusText = !controller.bleReceiveEnabled
+        ? l10n.settingOfflineReceive
+        : (ble.isReady ? l10n.nearbyCountLabel(nearbyAll.length) : l10n.bluetoothOff);
+
+    return SafeArea(
+      bottom: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      GestureDetector(
-                        onTap: () => _changeProfilePhoto(ctx, active),
-                        child: DrimAvatar(
-                          label: me.nickname,
-                          avatarBytes: controller.localAvatarBytes,
-                          size: 58,
-                          highlighted: true,
-                          finish: active,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(me.nickname, style: DrimType.title),
-                            const SizedBox(height: 6),
-                            OutlinedButton.icon(
-                              onPressed: () => _changeProfilePhoto(ctx, active),
-                              icon: const Icon(Icons.photo_camera_outlined, size: 15),
-                              label: const Text(
-                                'เปลี่ยนรูปโปรไฟล์',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                minimumSize: Size.zero,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                foregroundColor: DrimColors.inkPrimary,
-                                side: const BorderSide(color: DrimColors.hairline),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: active.accentMuted,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${controller.sparkBalance} Spark',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: active.accent,
-                            fontFeatures: DrimType.tabular,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Theme color dots row (clean minimal picker)
-                  const Text(
-                    'Accent theme',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: DrimColors.inkSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: DrimFinish.values.map((f) {
-                      final sel = f == active;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              controller.selectFinish(f);
-                            },
-                            child: Container(
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: DrimColors.canvas,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: sel ? f.accent : DrimColors.hairline,
-                                  width: sel ? 1.4 : 1.0,
-                                ),
-                              ),
-                              child: Container(
-                                width: 14,
-                                height: 14,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: f.accent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Toggle 1: Offline Mesh Receive (BLE & Background Notifications)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'รับข้อความออฟไลน์',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w500,
-                                color: DrimColors.inkPrimary,
-                              ),
-                            ),
-                            Text(
-                              controller.bleReceiveEnabled
-                                  ? 'ทำงานเบื้องหลังและแจ้งเตือนบนหน้าจอล็อก'
-                                  : 'ปิดบลูทูธและการแจ้งเตือนชั่วคราว',
-                              style: DrimType.meta,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: controller.bleReceiveEnabled,
-                        activeColor: active.accent,
-                        onChanged: controller.setBleReceiveEnabled,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Toggle 2: Data Mule & Multi-Hop Relay Bridge
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'ช่วยฝาก-ส่งต่อข้อความ',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w500,
-                                color: DrimColors.inkPrimary,
-                              ),
-                            ),
-                            Text(
-                              'ช่วยฝาก ${controller.custodyCount} · ส่งต่อ ${controller.relayedCount}',
-                              style: DrimType.meta,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: controller.multiHopEnabled,
-                        activeColor: active.accent,
-                        onChanged: controller.bleReceiveEnabled
-                            ? controller.setMultiHopEnabled
-                            : null,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Crowd Simulator Lab Link
-                  DrimTouchable(
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => CrowdSimScreen(finish: active),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: DrimColors.canvas,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: DrimColors.hairline),
-                      ),
-                      child: const Row(
+                      // Large title header + circular matte action buttons
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Icon(
-                            Icons.hub_outlined,
-                            size: 18,
-                            color: DrimColors.inkSecondary,
-                          ),
-                          SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              'Crowd mesh simulator',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: DrimColors.inkPrimary,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(l10n.tabChats, style: DrimType.largeTitle),
+                                const SizedBox(height: 3),
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        color: statusColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      statusText,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: DrimColors.inkSecondary,
+                                        fontFeatures: DrimType.tabular,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: DrimColors.inkMuted,
+                          _HeaderCircleButton(
+                            icon: Icons.edit_square,
+                            tooltip: l10n.newGroupTitle,
+                            onTap: () => _createNewGroupDialog(context),
+                          ),
+                          const SizedBox(width: 10),
+                          _HeaderCircleButton(
+                            icon: Icons.qr_code_scanner_rounded,
+                            tooltip: l10n.myQr,
+                            onTap: () => _openQrScreen(context, initialTab: 0),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 16),
+
+                      // Borderless matte pill search bar
+                      Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF141418),
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusPill),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.search_rounded,
+                              size: 19,
+                              color: DrimColors.inkMuted,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _searchCtrl,
+                                onChanged: (v) => setState(() => _query = v),
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: l10n.searchHint,
+                                  hintStyle: const TextStyle(
+                                    fontSize: 14.5,
+                                    color: DrimColors.inkMuted,
+                                  ),
+                                  filled: false,
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                ),
+                              ),
+                            ),
+                            if (_query.isNotEmpty)
+                              GestureDetector(
+                                onTap: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _query = '');
+                                },
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: DrimColors.inkMuted,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Minimalist filter pills (All / Unread / Groups)
+                      Row(
+                        children: [
+                          _FilterPill(
+                            label: l10n.filterAll,
+                            active: _filter == _InboxFilter.all,
+                            onTap: () =>
+                                setState(() => _filter = _InboxFilter.all),
+                          ),
+                          const SizedBox(width: 8),
+                          _FilterPill(
+                            label: l10n.filterUnread,
+                            active: _filter == _InboxFilter.unread,
+                            onTap: () =>
+                                setState(() => _filter = _InboxFilter.unread),
+                          ),
+                          const SizedBox(width: 8),
+                          _FilterPill(
+                            label: l10n.filterGroups,
+                            active: _filter == _InboxFilter.groups,
+                            onTap: () =>
+                                setState(() => _filter = _InboxFilter.groups),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                  ),
+                ),
+              ),
+              if (entries.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _buildEmptyInbox(context, finish, gutter, l10n),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.only(bottom: bottomSafe + 108),
+                  sliver: SliverList.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (context, index) {
+                      final item = entries[index];
+                      final groupMembers = item.group != null
+                          ? controller
+                              .membersForGroup(item.group!.groupId)
+                              .take(2)
+                              .map((m) => (
+                                    nickname: m.nickname,
+                                    avatarBytes: m.avatarBytes,
+                                  ))
+                              .toList()
+                          : const <({String nickname, Uint8List? avatarBytes})>[];
+                      return _CleanInboxTile(
+                        entry: item,
+                        groupMembers: groupMembers,
+                        finish: finish,
+                        gutter: gutter,
+                        l10n: l10n,
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => item.group != null
+                                  ? ChatScreen(
+                                      controller: controller,
+                                      group: item.group,
+                                    )
+                                  : ChatScreen(
+                                      controller: controller,
+                                      peer: item.peer,
+                                    ),
+                            ),
+                          );
+                        },
+                        onLongPress: () => _showRemoveSheet(context, item),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyInbox(
+    BuildContext context,
+    DrimFinish finish,
+    double gutter,
+    DrimL10n l10n,
+  ) {
+    final isFiltered = _query.trim().isNotEmpty || _filter != _InboxFilter.all;
+    final body = _query.trim().isNotEmpty
+        ? l10n.emptySearchBody
+        : (_filter == _InboxFilter.unread
+            ? l10n.emptyUnreadBody
+            : (_filter == _InboxFilter.groups
+                ? l10n.emptyGroupsBody
+                : l10n.emptyChatsBody));
+
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(gutter + 18, 24, gutter + 18, 110),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isFiltered) ...[
+              Text(
+                l10n.emptyChatsTitle,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: DrimColors.inkPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            Text(
+              body,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 14,
+                color: DrimColors.inkMuted,
+              ),
+            ),
+            if (!isFiltered) ...[
+              const SizedBox(height: 20),
+              DrimTouchable(
+                haptic: true,
+                onTap: () => _openQrScreen(context, initialTab: 1),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DrimColors.inkPrimary,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                  ),
+                  child: Text(
+                    l10n.addFriendQr,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: DrimColors.inkOnLight,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---- TAB 1: NEARBY RADAR ----
+  Widget _buildNearbyTab(
+    BuildContext context, {
+    required DrimFinish finish,
+    required String meName,
+    required List<PeerContact> contacts,
+    required List<NearbyBlePeer> nearbyAll,
+    required DrimBleStateEvent ble,
+    required double gutter,
+    required double bottomSafe,
+  }) {
+    final l10n = DrimL10n.of(context);
+    final contactById = {for (final c in contacts) c.userId.toLowerCase(): c};
+
+    return SafeArea(
+      bottom: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(gutter, 12, gutter, bottomSafe + 112),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(l10n.nearbyTitle, style: DrimType.largeTitle),
+                          const SizedBox(height: 3),
+                          Text(
+                            ble.isReady
+                                ? l10n.nearbySubtitleScanning
+                                : l10n.bluetoothOff,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: DrimColors.inkSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _HeaderCircleButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: l10n.nearbyRefresh,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        controller.refreshBleRadar();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+
+                // Spatial concentric Bluetooth radar (clean matte OLED, zero raw dBm)
+                Center(
+                  child: SizedBox(
+                    width: 288,
+                    height: 288,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        CustomPaint(
+                          size: const Size(288, 288),
+                          painter: _RadarRingsPainter(),
+                        ),
+                        // User center avatar
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: DrimColors.canvas,
+                            border: Border.all(
+                              color: DrimColors.inkPrimary.withAlpha(45),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: DrimAvatar(
+                            label: meName,
+                            avatarBytes: controller.localAvatarBytes,
+                            size: 54,
+                            finish: finish,
+                          ),
+                        ),
+                        // Nearby peers plotted cleanly on concentric rings
+                        for (var i = 0; i < nearbyAll.length && i < 6; i++)
+                          _buildRadarNode(
+                            context,
+                            peer: nearbyAll[i],
+                            index: i,
+                            total: math.min(nearbyAll.length, 6),
+                            matchedContact: nearbyAll[i].userId != null
+                                ? contactById[nearbyAll[i].userId!.toLowerCase()]
+                                : null,
+                            finish: finish,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Action pills: Scan QR / My QR
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    DrimTouchable(
+                      haptic: true,
+                      onTap: () => _openQrScreen(context, initialTab: 1),
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: DrimColors.inkPrimary,
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusPill),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.qr_code_scanner_rounded,
+                              size: 18,
+                              color: DrimColors.inkOnLight,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              l10n.nearbyScanButton,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: DrimColors.inkOnLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    DrimTouchable(
+                      haptic: true,
+                      onTap: () => _openQrScreen(context, initialTab: 0),
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: DrimColors.surfaceRaised,
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusPill),
+                        ),
+                        child: Text(
+                          l10n.nearbyMyQrButton,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: DrimColors.inkPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+
+                if (nearbyAll.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 22,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DrimColors.surface,
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          l10n.nearbyEmptyTitle,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            color: DrimColors.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          l10n.nearbyEmptyBody,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            color: DrimColors.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8, left: 4),
+                    child: Text(
+                      l10n.nearbyRadarHint,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: DrimColors.inkMuted,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: DrimColors.surface,
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < nearbyAll.length; i++) ...[
+                          if (i > 0) const DrimDivider(indent: 66),
+                          _buildNearbyListRow(
+                            context,
+                            peer: nearbyAll[i],
+                            matchedContact: nearbyAll[i].userId != null
+                                ? contactById[nearbyAll[i].userId!.toLowerCase()]
+                                : null,
+                            finish: finish,
+                            l10n: l10n,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRadarNode(
+    BuildContext context, {
+    required NearbyBlePeer peer,
+    required int index,
+    required int total,
+    required PeerContact? matchedContact,
+    required DrimFinish finish,
+  }) {
+    final angle = (-math.pi / 2) + (index * (2 * math.pi / math.max(1, total)));
+    final radius = peer.rssi >= -62 ? 84.0 : (peer.rssi >= -76 ? 112.0 : 128.0);
+    final dx = math.cos(angle) * radius;
+    final dy = math.sin(angle) * radius;
+    final name = matchedContact?.nickname ??
+        (peer.advName.trim().isNotEmpty ? peer.advName.trim() : 'DrimLink');
+
+    return Transform.translate(
+      offset: Offset(dx, dy),
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          if (matchedContact != null) {
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) =>
+                    ChatScreen(controller: controller, peer: matchedContact),
+              ),
+            );
+          } else {
+            _openQrScreen(context, initialTab: 1);
+          }
+        },
+        child: DrimAvatar(
+          label: name,
+          avatarBytes: matchedContact?.avatarBytes,
+          size: 42,
+          showOnlineDot: true,
+          onlineDotCutout: DrimColors.canvas,
+          finish: finish,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNearbyListRow(
+    BuildContext context, {
+    required NearbyBlePeer peer,
+    required PeerContact? matchedContact,
+    required DrimFinish finish,
+    required DrimL10n l10n,
+  }) {
+    final name = matchedContact?.nickname ??
+        (peer.advName.trim().isNotEmpty ? peer.advName.trim() : 'DrimLink');
+    final proximityLabel = peer.rssi >= -62
+        ? l10n.veryClose
+        : (peer.rssi >= -78 ? l10n.inRange : l10n.meshRange);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        if (matchedContact != null) {
+          Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) =>
+                  ChatScreen(controller: controller, peer: matchedContact),
+            ),
+          );
+        } else {
+          _openQrScreen(context, initialTab: 1);
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            DrimAvatar(
+              label: name,
+              avatarBytes: matchedContact?.avatarBytes,
+              size: 42,
+              showOnlineDot: true,
+              onlineDotCutout: DrimColors.surface,
+              finish: finish,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  Text(
+                    proximityLabel,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: DrimColors.inkSecondary,
                     ),
                   ),
                 ],
               ),
             ),
-          );
+            Text(
+              matchedContact != null ? l10n.nearbyPaired : l10n.nearbyUnpaired,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: matchedContact != null
+                    ? DrimColors.signalLive
+                    : DrimColors.inkSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---- TAB 2: PROFILE (SPARK + LIVE FINISH CARDS + INSET SETTINGS) ----
+  Widget _buildProfileTab(
+    BuildContext context, {
+    required DrimFinish finish,
+    required String meName,
+    required double gutter,
+    required double bottomSafe,
+  }) {
+    final l10n = DrimL10n.of(context);
+
+    return SafeArea(
+      bottom: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(gutter, 22, gutter, bottomSafe + 114),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Centered profile hero
+                Center(
+                  child: Column(
+                    children: [
+                      DrimTouchable(
+                        haptic: true,
+                        onTap: () => _changeProfilePhoto(context, finish),
+                        child: SizedBox(
+                          width: 88,
+                          height: 88,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              DrimAvatar(
+                                label: meName,
+                                avatarBytes: controller.localAvatarBytes,
+                                size: 88,
+                                finish: finish,
+                              ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: DrimColors.surfaceHover,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: DrimColors.canvas,
+                                      width: 2.2,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.camera_alt_rounded,
+                                    size: 14,
+                                    color: DrimColors.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        meName,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                          color: DrimColors.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          DrimTouchable(
+                            haptic: true,
+                            onTap: () => _openQrScreen(context, initialTab: 0),
+                            child: Container(
+                              height: 38,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: DrimColors.inkPrimary,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                              child: Text(
+                                l10n.myQr,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkOnLight,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          DrimTouchable(
+                            haptic: true,
+                            onTap: () => _editNicknameDialog(context),
+                            child: Container(
+                              height: 38,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: DrimColors.surfaceRaised,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                              child: Text(
+                                l10n.editName,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+
+                // Matte Drim Spark Card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.sparkTitle,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: DrimColors.inkSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  '${controller.sparkBalance}',
+                                  style: const TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w700,
+                                    color: DrimColors.inkPrimary,
+                                    fontFeatures: DrimType.tabular,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Spark',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: finish.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              l10n.sparkSubtitle,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: DrimColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          _MiniStatChip(
+                            label: l10n.sparkCustodyLabel,
+                            value: '${controller.custodyCount}',
+                          ),
+                          const SizedBox(height: 8),
+                          _MiniStatChip(
+                            label: l10n.sparkRelayedLabel,
+                            value: '${controller.relayedCount}',
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                // 2x2 Live Bubble Preview Finish Cards
+                DrimSectionHeader(title: l10n.finishesTitle),
+                GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.48,
+                  children: [
+                    for (final f in DrimFinish.values)
+                      _FinishPreviewCard(
+                        finish: f,
+                        selected: f == finish,
+                        l10n: l10n,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          controller.selectFinish(f);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+
+                // Apple Inset-Grouped Settings
+                DrimSectionHeader(title: l10n.settingsTitle),
+                Container(
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                  ),
+                  child: Column(
+                    children: [
+                      _SettingToggleRow(
+                        icon: Icons.bluetooth_rounded,
+                        title: l10n.settingOfflineReceive,
+                        subtitle: l10n.settingOfflineReceiveSub,
+                        value: controller.bleReceiveEnabled,
+                        onChanged: controller.setBleReceiveEnabled,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingToggleRow(
+                        icon: Icons.hub_outlined,
+                        title: l10n.settingRelay,
+                        subtitle: l10n.settingRelaySub,
+                        value: controller.multiHopEnabled,
+                        onChanged: controller.setMultiHopEnabled,
+                      ),
+                      const DrimDivider(indent: 52),
+                      InkWell(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(DrimTokens.radiusCard),
+                        ),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => CrowdSimScreen(finish: finish),
+                            ),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 30,
+                                height: 30,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: DrimColors.surfaceRaised,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: const Icon(
+                                  Icons.grain_rounded,
+                                  size: 17,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l10n.settingCrowdSim,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: DrimColors.inkPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      l10n.settingCrowdSimSub,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: DrimColors.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: DrimColors.inkMuted,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderCircleButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _HeaderCircleButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
         },
+        child: Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: DrimColors.surfaceRaised,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, size: 19, color: DrimColors.inkPrimary),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _FilterPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: DrimTokens.microFast,
+        curve: DrimTokens.curveOut,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? DrimColors.inkPrimary : DrimColors.surface,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: active ? DrimColors.inkOnLight : DrimColors.inkSecondary,
+          ),
+        ),
       ),
     );
   }
@@ -701,162 +1475,420 @@ class _InboxEntry {
   final DateTime sortAt;
   final bool isOnline;
 
-  const _InboxEntry.peer({
-    required this.peer,
+  const _InboxEntry._({
+    this.peer,
+    this.group,
     required this.sortAt,
     required this.isOnline,
-  }) : group = null;
+  });
 
-  const _InboxEntry.group({
-    required this.group,
-    required this.sortAt,
-    required this.isOnline,
-  }) : peer = null;
+  factory _InboxEntry.peer({
+    required PeerContact peer,
+    required DateTime sortAt,
+    required bool isOnline,
+  }) =>
+      _InboxEntry._(peer: peer, sortAt: sortAt, isOnline: isOnline);
 
-  bool get isGroup => group != null;
-  String get title => isGroup ? group!.name : peer!.nickname;
-  Uint8List? get avatarBytes => isGroup ? null : peer!.avatarBytes;
-  int get unreadCount => isGroup ? group!.unreadCount : peer!.unreadCount;
-  String get subtitle =>
-      (isGroup ? group!.lastMessagePreview : peer!.lastMessagePreview) ??
-      (isGroup ? 'Group chat' : 'Tap to chat');
-  DateTime? get lastMessageAt =>
-      isGroup ? group!.lastMessageAt : peer!.lastMessageAt;
+  factory _InboxEntry.group({
+    required GroupRoom group,
+    required DateTime sortAt,
+    required bool isOnline,
+  }) =>
+      _InboxEntry._(group: group, sortAt: sortAt, isOnline: isOnline);
+
+  int get unreadCount => group?.unreadCount ?? peer?.unreadCount ?? 0;
+  String? get rawPreview => group?.lastMessagePreview ?? peer?.lastMessagePreview;
 }
 
 class _CleanInboxTile extends StatelessWidget {
   final _InboxEntry entry;
+  final List<({String nickname, Uint8List? avatarBytes})> groupMembers;
   final DrimFinish finish;
   final double gutter;
+  final DrimL10n l10n;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
   const _CleanInboxTile({
     required this.entry,
+    required this.groupMembers,
     required this.finish,
     required this.gutter,
+    required this.l10n,
     required this.onTap,
     required this.onLongPress,
   });
 
-  String _formatCompactTime(DateTime? dt) {
-    if (dt == null) return '';
-    final now = DateTime.now();
-    final sameDay =
-        dt.year == now.year && dt.month == now.month && dt.day == now.day;
-    if (sameDay) {
-      final h = dt.hour.toString().padLeft(2, '0');
-      final m = dt.minute.toString().padLeft(2, '0');
-      return '$h:$m';
-    }
-    final diffDays = now.difference(dt).inDays;
-    if (diffDays < 7) {
-      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      return days[dt.weekday - 1];
-    }
-    return '${dt.day}/${dt.month}';
-  }
-
   @override
   Widget build(BuildContext context) {
+    final isGroup = entry.group != null;
+    final title = isGroup ? entry.group!.name : entry.peer!.nickname;
     final unread = entry.unreadCount > 0;
-    final timeStr = _formatCompactTime(entry.lastMessageAt);
+    final rawPrev = entry.rawPreview;
+    final preview = (rawPrev != null && rawPrev.isNotEmpty)
+        ? rawPrev
+        : (isGroup ? l10n.previewGroupCreated : l10n.previewEmptyChat);
+    final lastAt =
+        isGroup ? entry.group!.lastMessageAt : entry.peer!.lastMessageAt;
 
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: gutter, vertical: 10),
-        child: Row(
-          children: [
-            Stack(
-              children: [
-                DrimAvatar(
-                  label: entry.title,
-                  avatarBytes: entry.avatarBytes,
-                  size: 50,
-                  highlighted: entry.isOnline,
-                  finish: finish,
-                  isGroup: entry.isGroup,
-                ),
-                if (entry.isOnline)
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      width: 13,
-                      height: 13,
-                      decoration: BoxDecoration(
-                        color: DrimColors.signalLive,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: DrimColors.canvas,
-                          width: 2.2,
-                        ),
-                      ),
+        child: SizedBox(
+          height: 54,
+          child: Row(
+            children: [
+              isGroup
+                  ? DrimGroupAvatar(
+                      groupName: title,
+                      members: groupMembers,
+                      size: 54,
+                      showOnlineDot: entry.isOnline,
+                      finish: finish,
+                    )
+                  : DrimAvatar(
+                      label: title,
+                      avatarBytes: entry.peer!.avatarBytes,
+                      size: 54,
+                      showOnlineDot: entry.isOnline,
+                      finish: finish,
                     ),
-                  ),
-              ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight:
+                                  unread ? FontWeight.w700 : FontWeight.w600,
+                              color: DrimColors.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        if (lastAt != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            _fmtInboxTime(lastAt, l10n),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: unread
+                                  ? DrimColors.inkPrimary
+                                  : DrimColors.inkMuted,
+                              fontFeatures: DrimType.tabular,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            preview,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight:
+                                  unread ? FontWeight.w500 : FontWeight.w400,
+                              color: unread
+                                  ? DrimColors.inkPrimary
+                                  : DrimColors.inkSecondary,
+                            ),
+                          ),
+                        ),
+                        if (unread) ...[
+                          const SizedBox(width: 10),
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF0A84FF),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _fmtInboxTime(DateTime dt, DrimL10n l10n) {
+    final now = DateTime.now();
+    final sameDay =
+        now.year == dt.year && now.month == dt.month && now.day == dt.day;
+    if (sameDay) {
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
+      return '$hh:$mm';
+    }
+    final yesterday = now.subtract(const Duration(days: 1));
+    if (yesterday.year == dt.year &&
+        yesterday.month == dt.month &&
+        yesterday.day == dt.day) {
+      return l10n.yesterday;
+    }
+    return '${dt.day} ${l10n.monthShort(dt.month)}';
+  }
+}
+
+class _RadarRingsPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = Colors.white.withAlpha(18);
+    for (final r in [58.0, 96.0, 134.0]) {
+      canvas.drawCircle(center, r, ringPaint);
+    }
+    final crossPaint = Paint()
+      ..color = Colors.white.withAlpha(10)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(
+      Offset(center.dx - 134, center.dy),
+      Offset(center.dx + 134, center.dy),
+      crossPaint,
+    );
+    canvas.drawLine(
+      Offset(center.dx, center.dy - 134),
+      Offset(center.dx, center.dy + 134),
+      crossPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _MiniStatChip extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _MiniStatChip({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: DrimColors.surfaceRaised,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: DrimColors.inkMuted,
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    entry.title,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: DrimColors.inkPrimary,
+              fontFeatures: DrimType.tabular,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FinishPreviewCard extends StatelessWidget {
+  final DrimFinish finish;
+  final bool selected;
+  final DrimL10n l10n;
+  final VoidCallback onTap;
+
+  const _FinishPreviewCard({
+    required this.finish,
+    required this.selected,
+    required this.l10n,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: DrimTokens.microFast,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? finish.accent : Colors.transparent,
+            width: 1.6,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Miniature live incoming + outgoing bubble preview
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: DrimColors.surfaceRaised,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  l10n.finishPreviewIncoming,
+                  maxLines: 1,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: DrimColors.inkPrimary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: finish.bubbleFill,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  l10n.finishPreviewOutgoing,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: finish.bubbleInk,
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: finish.accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    finish.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: unread ? FontWeight.w600 : FontWeight.w500,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                       color: DrimColors.inkPrimary,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    entry.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: unread
-                          ? DrimColors.inkPrimary
-                          : DrimColors.inkMuted,
-                      fontWeight: unread ? FontWeight.w500 : FontWeight.w400,
-                    ),
+                ),
+                if (selected)
+                  Icon(
+                    Icons.check_circle_rounded,
+                    size: 16,
+                    color: finish.accent,
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (timeStr.isNotEmpty)
-                  Text(
-                    timeStr,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: unread ? finish.accent : DrimColors.inkMuted,
-                      fontFeatures: DrimType.tabular,
-                    ),
-                  ),
-                if (unread) ...[
-                  const SizedBox(height: 6),
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: finish.accent,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SettingToggleRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _SettingToggleRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: DrimColors.surfaceRaised,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, size: 17, color: DrimColors.inkPrimary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    color: DrimColors.inkPrimary,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: DrimColors.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: value,
+            onChanged: onChanged,
+          ),
+        ],
       ),
     );
   }

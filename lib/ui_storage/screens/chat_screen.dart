@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../identity_crypto/identity_models.dart';
 import '../controller/drim_controller.dart';
+import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
@@ -95,8 +96,9 @@ class _ChatScreenState extends State<ChatScreen>
       _disbandSub = widget.controller.groupDisbandedStream.listen((gid) {
         if (!mounted) return;
         if (gid.toLowerCase() == widget.conversationId.toLowerCase()) {
+          final l10n = DrimL10n.of(context);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('หัวกลุ่มได้ยุบกลุ่มนี้แล้ว')),
+            SnackBar(content: Text(l10n.groupDisbandedToast)),
           );
           Navigator.of(context).pop();
         }
@@ -353,8 +355,9 @@ class _ChatScreenState extends State<ChatScreen>
       );
     } catch (e) {
       if (mounted) {
+        final l10n = DrimL10n.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not attach photo: $e')),
+          SnackBar(content: Text(l10n.couldNotAttachPhoto(e))),
         );
       }
     }
@@ -368,6 +371,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _showSpotPickerDialog({required bool isSos}) async {
+    final l10n = DrimL10n.of(context);
     const spots = [
       'Main Stage',
       'Sound Booth',
@@ -382,16 +386,17 @@ class _ChatScreenState extends State<ChatScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
-          backgroundColor: DrimColors.surface,
+          backgroundColor: DrimColors.surfaceRaised,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-            side: BorderSide(
-              color: isSos ? DrimColors.danger : DrimColors.hairline,
-            ),
           ),
           title: Text(
-            isSos ? 'SOS alert' : 'Meetup spot',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            isSos ? l10n.spotDialogSosTitle : l10n.spotDialogMeetupTitle,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: isSos ? DrimColors.sosLabel : DrimColors.inkPrimary,
+            ),
           ),
           content: SingleChildScrollView(
             child: Column(
@@ -400,32 +405,35 @@ class _ChatScreenState extends State<ChatScreen>
                 ...spots.map((s) {
                   final active = s == selected;
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 7),
                     child: GestureDetector(
                       onTap: () => setModal(() => selected = s),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
+                          horizontal: 14,
+                          vertical: 11,
                         ),
                         decoration: BoxDecoration(
                           color: active
-                              ? DrimColors.surfaceRaised
-                              : DrimColors.canvas,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: active
-                                ? (isSos
-                                    ? DrimColors.danger
-                                    : DrimColors.inkPrimary)
-                                : DrimColors.hairline,
-                          ),
+                              ? (isSos
+                                  ? const Color(0xFF3A1A1A)
+                                  : DrimColors.surfaceHover)
+                              : DrimColors.surface,
+                          borderRadius: BorderRadius.circular(12),
+                          border: active
+                              ? Border.all(
+                                  color: isSos
+                                      ? DrimColors.danger
+                                      : DrimColors.inkPrimary.withAlpha(90),
+                                )
+                              : null,
                         ),
                         child: Text(
                           s,
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w500,
                             color: DrimColors.inkPrimary,
                           ),
                         ),
@@ -437,8 +445,10 @@ class _ChatScreenState extends State<ChatScreen>
                 TextField(
                   controller: noteCtrl,
                   maxLength: 100,
-                  decoration: const InputDecoration(
-                    hintText: 'Note (optional)',
+                  decoration: InputDecoration(
+                    hintText: l10n.spotNoteHint,
+                    filled: true,
+                    fillColor: DrimColors.surface,
                     counterText: '',
                   ),
                 ),
@@ -448,18 +458,18 @@ class _ChatScreenState extends State<ChatScreen>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: DrimColors.inkSecondary),
+              child: Text(
+                l10n.cancel,
+                style: const TextStyle(color: DrimColors.inkSecondary),
               ),
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(true),
               child: Text(
-                'Send',
+                l10n.send,
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
-                  color: isSos ? DrimColors.danger : DrimColors.inkPrimary,
+                  color: isSos ? DrimColors.sosLabel : DrimColors.inkPrimary,
                 ),
               ),
             ),
@@ -533,6 +543,7 @@ class _ChatScreenState extends State<ChatScreen>
           }
         }
 
+        final l10n = DrimL10n.of(context);
         final isOnline =
             nearby != null || (widget.isGroup && anyMeshNodes > 0);
         final onlineMembers = widget.isGroup
@@ -543,13 +554,13 @@ class _ChatScreenState extends State<ChatScreen>
             : 0;
         final String subtitle = widget.isGroup
             ? (totalMembers > 0
-                ? 'สมาชิก $totalMembers คน · ออนไลน์ $onlineMembers'
-                : (anyMeshNodes > 0 ? 'Active nearby' : 'Offline'))
+                ? l10n.groupMembersSummary(totalMembers, onlineMembers)
+                : (anyMeshNodes > 0 ? l10n.activeNearby : l10n.offline))
             : (nearby != null
-                ? 'Nearby'
+                ? l10n.nearby
                 : (anyMeshNodes > 0 && widget.controller.multiHopEnabled
-                    ? 'Mesh range'
-                    : 'Offline'));
+                    ? l10n.meshRange
+                    : l10n.offline));
 
         // Precompute swipeable image viewer list
         final imageMessages = messages
@@ -569,13 +580,19 @@ class _ChatScreenState extends State<ChatScreen>
           }
         }
 
+        final groupHeaderMembers = widget.isGroup
+            ? widget.controller
+                .membersForGroup(widget.group!.groupId)
+                .take(2)
+                .map((m) => (nickname: m.nickname, avatarBytes: m.avatarBytes))
+                .toList()
+            : const <({String nickname, Uint8List? avatarBytes})>[];
+
         return Scaffold(
+          backgroundColor: DrimColors.canvas,
           appBar: AppBar(
+            backgroundColor: DrimColors.canvas,
             titleSpacing: 0,
-            bottom: const PreferredSize(
-              preferredSize: Size.fromHeight(1),
-              child: Divider(height: 1, color: DrimColors.hairline),
-            ),
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isGroup
@@ -583,15 +600,22 @@ class _ChatScreenState extends State<ChatScreen>
                   : () => _showDetailsSheet(context, finish),
               child: Row(
                 children: [
-                  DrimAvatar(
-                    label: livePeer?.nickname ?? widget.displayName,
-                    avatarBytes: livePeer?.avatarBytes,
-                    size: 34,
-                    highlighted: isOnline,
-                    finish: finish,
-                    isGroup: widget.isGroup,
-                  ),
-                  const SizedBox(width: 10),
+                  widget.isGroup
+                      ? DrimGroupAvatar(
+                          groupName: widget.displayName,
+                          members: groupHeaderMembers,
+                          size: 36,
+                          showOnlineDot: isOnline,
+                          finish: finish,
+                        )
+                      : DrimAvatar(
+                          label: livePeer?.nickname ?? widget.displayName,
+                          avatarBytes: livePeer?.avatarBytes,
+                          size: 36,
+                          showOnlineDot: isOnline,
+                          finish: finish,
+                        ),
+                  const SizedBox(width: 11),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -603,32 +627,18 @@ class _ChatScreenState extends State<ChatScreen>
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
                             letterSpacing: -0.2,
+                            color: DrimColors.inkPrimary,
                           ),
                         ),
-                        Row(
-                          children: [
-                            if (isOnline) ...[
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: DrimColors.signalLive,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                            ],
-                            Flexible(
-                              child: Text(
-                                subtitle,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: DrimColors.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ],
+                        Text(
+                          subtitle,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isOnline
+                                ? DrimColors.signalLive
+                                : DrimColors.inkMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -639,7 +649,7 @@ class _ChatScreenState extends State<ChatScreen>
             actions: [
               if (widget.isGroup)
                 IconButton(
-                  tooltip: 'Group menu',
+                  tooltip: l10n.detailsTitle,
                   icon: const Icon(
                     Icons.more_horiz_rounded,
                     size: 24,
@@ -649,7 +659,7 @@ class _ChatScreenState extends State<ChatScreen>
                 )
               else
                 IconButton(
-                  tooltip: 'Details',
+                  tooltip: l10n.detailsTitle,
                   icon: const Icon(
                     Icons.info_outline_rounded,
                     size: 21,
@@ -720,9 +730,21 @@ class _ChatScreenState extends State<ChatScreen>
                                     final separator = _computeTimeSeparator(
                                       previous: prev?.createdAt,
                                       current: msg.createdAt,
+                                      l10n: l10n,
                                     );
 
+                                    final groupedWithPrev = prev != null &&
+                                        separator == null &&
+                                        prev.kind != RichMessageKind.system &&
+                                        prev.isOutgoing == msg.isOutgoing &&
+                                        prev.senderUserId == msg.senderUserId &&
+                                        msg.createdAt
+                                                .difference(prev.createdAt)
+                                                .inMinutes <
+                                            3;
+
                                     final groupedWithNext = next != null &&
+                                        next.kind != RichMessageKind.system &&
                                         next.isOutgoing == msg.isOutgoing &&
                                         next.senderUserId == msg.senderUserId &&
                                         next.createdAt
@@ -749,8 +771,10 @@ class _ChatScreenState extends State<ChatScreen>
                                           _SwipeRevealMessageRow(
                                             message: msg,
                                             finish: finish,
+                                            l10n: l10n,
                                             revealOffset: _revealOffset,
                                             maxRevealWidth: _maxRevealWidth,
+                                            groupedWithPrev: groupedWithPrev,
                                             tightBottom: groupedWithNext,
                                             showGroupAuthor: showAuthor,
                                             isLatestOutgoing:
@@ -842,111 +866,107 @@ class _ChatScreenState extends State<ChatScreen>
                                     10,
                                   ),
                                   child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              DrimTouchable(
-                                semanticLabel: 'Add attachment',
-                                onTap: _toggleAttachmentMenu,
-                                child: Container(
-                                  width: 40,
-                                  height: 40,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: _attachmentMenuOpen
-                                        ? DrimColors.surfaceActive
-                                        : DrimColors.surface,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: _attachmentMenuOpen
-                                          ? finish.accent.withAlpha(140)
-                                          : DrimColors.hairline,
-                                    ),
-                                  ),
-                                  child: AnimatedRotation(
-                                    turns: _attachmentMenuOpen ? 0.125 : 0.0,
-                                    duration: const Duration(milliseconds: 160),
-                                    curve: DrimTokens.curveOut,
-                                    child: const Icon(
-                                      Icons.add_rounded,
-                                      size: 21,
-                                      color: DrimColors.inkPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: DrimColors.surface,
-                                    borderRadius: BorderRadius.circular(22),
-                                    border:
-                                        Border.all(color: DrimColors.hairline),
-                                  ),
-                                  child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _inputCtrl,
-                                          focusNode: _inputFocusNode,
-                                          minLines: 1,
-                                          maxLines: 4,
-                                          maxLength: 400,
-                                          onChanged: (_) => setState(() {}),
-                                          textInputAction: TextInputAction.send,
-                                          onSubmitted: (_) => _sendText(),
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            color: DrimColors.inkPrimary,
+                                      DrimTouchable(
+                                        semanticLabel: l10n.attachPhotoLibrary,
+                                        onTap: _toggleAttachmentMenu,
+                                        child: Container(
+                                          width: 40,
+                                          height: 40,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: _attachmentMenuOpen
+                                                ? DrimColors.surfaceHover
+                                                : const Color(0xFF1A1A20),
+                                            shape: BoxShape.circle,
                                           ),
-                                          decoration: const InputDecoration(
-                                            hintText: 'Message...',
-                                            counterText: '',
-                                            filled: false,
-                                            isDense: true,
-                                            contentPadding: EdgeInsets.fromLTRB(
-                                              16,
-                                              11,
-                                              8,
-                                              11,
+                                          child: AnimatedRotation(
+                                            turns: _attachmentMenuOpen ? 0.125 : 0.0,
+                                            duration: widget.controller.reduceMotion
+                                                ? Duration.zero
+                                                : const Duration(milliseconds: 180),
+                                            curve: DrimTokens.curveOut,
+                                            child: const Icon(
+                                              Icons.add_rounded,
+                                              size: 22,
+                                              color: DrimColors.inkPrimary,
                                             ),
-                                            border: InputBorder.none,
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
                                           ),
                                         ),
                                       ),
-                                      if (_inputCtrl.text.trim().isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 5,
-                                            bottom: 4,
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF16161B),
+                                            borderRadius: BorderRadius.circular(24),
                                           ),
-                                          child: GestureDetector(
-                                            onTap: _sendText,
-                                            child: Container(
-                                              width: 32,
-                                              height: 32,
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                color: finish.accent,
-                                                shape: BoxShape.circle,
+                                          child: Row(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              Expanded(
+                                                child: TextField(
+                                                  controller: _inputCtrl,
+                                                  focusNode: _inputFocusNode,
+                                                  minLines: 1,
+                                                  maxLines: 4,
+                                                  maxLength: 400,
+                                                  onChanged: (_) => setState(() {}),
+                                                  textInputAction: TextInputAction.send,
+                                                  onSubmitted: (_) => _sendText(),
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    color: DrimColors.inkPrimary,
+                                                  ),
+                                                  decoration: InputDecoration(
+                                                    hintText: l10n.messageHint,
+                                                    counterText: '',
+                                                    filled: false,
+                                                    isDense: true,
+                                                    contentPadding:
+                                                        const EdgeInsets.fromLTRB(
+                                                      16,
+                                                      11,
+                                                      8,
+                                                      11,
+                                                    ),
+                                                    border: InputBorder.none,
+                                                    enabledBorder: InputBorder.none,
+                                                    focusedBorder: InputBorder.none,
+                                                  ),
+                                                ),
                                               ),
-                                              child: const Icon(
-                                                Icons.arrow_upward_rounded,
-                                                size: 18,
-                                                color: DrimColors.inkOnLight,
-                                              ),
-                                            ),
+                                              if (_inputCtrl.text.trim().isNotEmpty)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(
+                                                    right: 4,
+                                                    bottom: 4,
+                                                  ),
+                                                  child: GestureDetector(
+                                                    onTap: _sendText,
+                                                    child: Container(
+                                                      width: 32,
+                                                      height: 32,
+                                                      alignment: Alignment.center,
+                                                      decoration: BoxDecoration(
+                                                        color: finish.accent,
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                      child: Icon(
+                                                        Icons.arrow_upward_rounded,
+                                                        size: 18,
+                                                        color: finish.accentInk,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
+                                      ),
                                     ],
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
                         ),
                               ],
                             ),
@@ -1045,7 +1065,7 @@ class _ChatScreenState extends State<ChatScreen>
                       ),
                     ),
 
-                  // Clean floating vertical list menu anchored right above the + button
+                  // iOS 26 Liquid Glass floating `+` attachment popover (ONLY glass #2)
                   Positioned(
                     left: gutter,
                     bottom: 62 + MediaQuery.paddingOf(context).bottom,
@@ -1053,78 +1073,72 @@ class _ChatScreenState extends State<ChatScreen>
                       ignoring: !_attachmentMenuOpen,
                       child: AnimatedOpacity(
                         opacity: _attachmentMenuOpen ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 150),
+                        duration: widget.controller.reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 160),
                         curve: DrimTokens.curveOut,
                         child: AnimatedScale(
-                          scale: _attachmentMenuOpen ? 1.0 : 0.92,
+                          scale: _attachmentMenuOpen ? 1.0 : 0.90,
                           alignment: Alignment.bottomLeft,
-                          duration: const Duration(milliseconds: 160),
-                          curve: DrimTokens.curveOut,
-                          child: Container(
-                            width: 220,
-                            clipBehavior: Clip.antiAlias,
-                            decoration: BoxDecoration(
-                              color: DrimColors.surfaceRaised,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: DrimColors.hairline),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withAlpha(110),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
+                          duration: widget.controller.reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: DrimTokens.curveSpring,
+                          child: DrimIosGlassSurface(
+                            width: 232,
+                            borderRadius: 22,
+                            reduceTransparency:
+                                widget.controller.reduceTransparency,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 8,
                             ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 _FloatingMenuRow(
                                   icon: Icons.photo_outlined,
-                                  label: 'คลังรูปภาพ',
-                                  color: finish.accent,
+                                  label: l10n.attachPhotoLibrary,
+                                  badgeColor: DrimColors.badgePhoto,
                                   onTap: () {
                                     _closeAttachmentMenu();
                                     _pickAndSendMultiplePhotos(finish);
                                   },
                                 ),
-                                const Divider(
-                                  height: 1,
-                                  thickness: 0.8,
-                                  color: DrimColors.hairline,
-                                ),
                                 _FloatingMenuRow(
                                   icon: Icons.camera_alt_outlined,
-                                  label: 'กล้องถ่ายรูป',
-                                  color: finish.accent,
+                                  label: l10n.attachCamera,
+                                  badgeColor: DrimColors.badgeCamera,
                                   onTap: () {
                                     _closeAttachmentMenu();
                                     _pickAndSendCameraPhoto();
                                   },
                                 ),
-                                const Divider(
-                                  height: 1,
-                                  thickness: 0.8,
-                                  color: DrimColors.hairline,
-                                ),
                                 _FloatingMenuRow(
                                   icon: Icons.place_outlined,
-                                  label: 'หมุดนัดพบ',
-                                  color: finish.accent,
+                                  label: l10n.attachMeetupPin,
+                                  badgeColor: DrimColors.badgeMeetup,
                                   onTap: () {
                                     _closeAttachmentMenu();
                                     _showSpotPickerDialog(isSos: false);
                                   },
                                 ),
-                                const Divider(
-                                  height: 1,
-                                  thickness: 0.8,
-                                  color: DrimColors.hairline,
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    thickness: 0.7,
+                                    color: Colors.white.withAlpha(24),
+                                  ),
                                 ),
                                 _FloatingMenuRow(
                                   icon: Icons.warning_amber_rounded,
-                                  label: 'แจ้งฉุกเฉิน SOS',
-                                  color: DrimColors.danger,
-                                  textColor: DrimColors.danger,
+                                  label: l10n.attachSos,
+                                  badgeColor: DrimColors.badgeSos,
+                                  textColor: DrimColors.sosLabel,
                                   onTap: () {
                                     _closeAttachmentMenu();
                                     _showSpotPickerDialog(isSos: true);
@@ -1148,13 +1162,12 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Widget _buildEmptyChat(double gutter) {
+    final l10n = DrimL10n.of(context);
     return Center(
       child: Padding(
         padding: EdgeInsets.all(gutter + 24),
         child: Text(
-          widget.isGroup
-              ? 'แตะปุ่ม ••• ด้านบนเพื่อแชร์ QR ชวนเพื่อนเข้ากลุ่ม'
-              : 'ยังไม่มีข้อความ',
+          widget.isGroup ? l10n.emptyChatGroup : l10n.emptyChatPeer,
           textAlign: TextAlign.center,
           style: const TextStyle(
             fontSize: 14,
@@ -1170,6 +1183,7 @@ class _ChatScreenState extends State<ChatScreen>
     List<ChatMessage> imageMessages,
     String tappedMsgId,
   ) {
+    final l10n = DrimL10n.of(context);
     final items = imageMessages.map((m) {
       final hh = m.createdAt.hour.toString().padLeft(2, '0');
       final mm = m.createdAt.minute.toString().padLeft(2, '0');
@@ -1177,7 +1191,7 @@ class _ChatScreenState extends State<ChatScreen>
         heroTag: 'img_${m.msgId}',
         bytes: m.imageBytes!,
         senderName: m.isOutgoing
-            ? (widget.controller.identity?.nickname ?? 'คุณ')
+            ? (widget.controller.identity?.nickname ?? l10n.you)
             : (m.senderName ?? widget.displayName),
         timeLabel: '$hh:$mm',
         caption: m.body,
@@ -1202,13 +1216,13 @@ class _ChatScreenState extends State<ChatScreen>
         msg.status == ChatMessageStatus.queued ||
         msg.status == ChatMessageStatus.failed;
 
+    final l10n = DrimL10n.of(context);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DrimColors.surface,
+      backgroundColor: DrimColors.surfaceRaised,
       shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
-        side: BorderSide(color: DrimColors.hairline),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -1222,7 +1236,7 @@ class _ChatScreenState extends State<ChatScreen>
                     Icons.copy_rounded,
                     color: DrimColors.inkPrimary,
                   ),
-                  title: const Text('คัดลอกข้อความ'),
+                  title: Text(l10n.copyMessage),
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: msg.body));
                     Navigator.of(ctx).pop();
@@ -1235,7 +1249,7 @@ class _ChatScreenState extends State<ChatScreen>
                     color: DrimColors.danger,
                   ),
                   title: Text(
-                    isPending ? 'ยกเลิกการส่งทันที' : 'ยกเลิกข้อความ',
+                    isPending ? l10n.cancelSendingNow : l10n.unsendMessage,
                     style: const TextStyle(
                       color: DrimColors.danger,
                       fontWeight: FontWeight.w500,
@@ -1243,8 +1257,8 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   subtitle: isPending
                       ? null
-                      : const Text(
-                          'ข้อความจะหายบนเครื่องเพื่อนเมื่ออยู่ในระยะบลูทูธ',
+                      : Text(
+                          l10n.unsendSub,
                           style: DrimType.meta,
                         ),
                   onTap: () async {
@@ -1268,16 +1282,16 @@ class _ChatScreenState extends State<ChatScreen>
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DrimColors.surface,
+      backgroundColor: DrimColors.surfaceRaised,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
-        side: BorderSide(color: DrimColors.hairline),
       ),
       builder: (_) => ListenableBuilder(
         listenable: widget.controller,
         builder: (ctx, _) {
+          final l10n = DrimL10n.of(ctx);
           final members = widget.controller.membersForGroup(grp.groupId);
           return SafeArea(
             child: SingleChildScrollView(
@@ -1299,12 +1313,18 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   Row(
                     children: [
-                      DrimAvatar(
-                        label: grp.name,
-                        size: 46,
-                        highlighted: true,
+                      DrimGroupAvatar(
+                        groupName: grp.name,
+                        members: members
+                            .take(2)
+                            .map((m) => (
+                                  nickname: m.nickname,
+                                  avatarBytes: m.avatarBytes,
+                                ))
+                            .toList(),
+                        size: 48,
+                        cutoutColor: DrimColors.surfaceRaised,
                         finish: finish,
-                        isGroup: true,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1313,7 +1333,10 @@ class _ChatScreenState extends State<ChatScreen>
                           children: [
                             Text(grp.name, style: DrimType.title),
                             Text(
-                              'สมาชิก ${members.length} คน · ออนไลน์ ${widget.controller.onlineMemberCount(grp.groupId)}',
+                              l10n.groupMembersSummary(
+                                members.length,
+                                widget.controller.onlineMemberCount(grp.groupId),
+                              ),
                               style: DrimType.meta,
                             ),
                           ],
@@ -1341,22 +1364,21 @@ class _ChatScreenState extends State<ChatScreen>
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 12,
+                        vertical: 13,
                       ),
                       decoration: BoxDecoration(
-                        color: DrimColors.canvas,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: DrimColors.hairline),
+                        color: DrimColors.surface,
+                        borderRadius: BorderRadius.circular(14),
                       ),
                       child: Row(
                         children: [
                           Icon(Icons.qr_code_2_rounded,
                               size: 20, color: finish.accent),
                           const SizedBox(width: 12),
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              'QR โค้ดกลุ่ม (บันทึก / แชร์)',
-                              style: TextStyle(
+                              l10n.groupQrShortcut,
+                              style: const TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w500,
                                 color: DrimColors.inkPrimary,
@@ -1371,9 +1393,9 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   const SizedBox(height: 18),
 
-                  const Text(
-                    'สมาชิกในกลุ่ม',
-                    style: TextStyle(
+                  Text(
+                    l10n.groupMembersTitle,
+                    style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkSecondary,
@@ -1381,10 +1403,10 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   const SizedBox(height: 8),
                   if (members.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
                       child: Text(
-                        'ยังไม่มีข้อมูลสมาชิกอื่น',
+                        l10n.groupNoOtherMembers,
                         style: DrimType.meta,
                       ),
                     )
@@ -1399,33 +1421,13 @@ class _ChatScreenState extends State<ChatScreen>
                         padding: const EdgeInsets.symmetric(vertical: 7),
                         child: Row(
                           children: [
-                            Stack(
-                              children: [
-                                DrimAvatar(
-                                  label: m.nickname,
-                                  avatarBytes: m.avatarBytes,
-                                  size: 38,
-                                  highlighted: online,
-                                  finish: finish,
-                                ),
-                                if (online)
-                                  Positioned(
-                                    right: 0,
-                                    bottom: 0,
-                                    child: Container(
-                                      width: 10,
-                                      height: 10,
-                                      decoration: BoxDecoration(
-                                        color: DrimColors.signalLive,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: DrimColors.surface,
-                                          width: 1.8,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                            DrimAvatar(
+                              label: m.nickname,
+                              avatarBytes: m.avatarBytes,
+                              size: 40,
+                              showOnlineDot: online,
+                              onlineDotCutout: DrimColors.surfaceRaised,
+                              finish: finish,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -1437,7 +1439,7 @@ class _ChatScreenState extends State<ChatScreen>
                                       Flexible(
                                         child: Text(
                                           isSelf
-                                              ? '${m.nickname} (คุณ)'
+                                              ? '${m.nickname} (${l10n.you})'
                                               : m.nickname,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1451,16 +1453,16 @@ class _ChatScreenState extends State<ChatScreen>
                                         const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
+                                            horizontal: 7,
                                             vertical: 2,
                                           ),
                                           decoration: BoxDecoration(
                                             color: finish.accentMuted,
                                             borderRadius:
-                                                BorderRadius.circular(5),
+                                                BorderRadius.circular(6),
                                           ),
                                           child: Text(
-                                            'หัวกลุ่ม',
+                                            l10n.groupOwnerBadge,
                                             style: TextStyle(
                                               fontSize: 10.5,
                                               fontWeight: FontWeight.w600,
@@ -1472,7 +1474,7 @@ class _ChatScreenState extends State<ChatScreen>
                                     ],
                                   ),
                                   Text(
-                                    online ? 'ออนไลน์' : 'ออฟไลน์',
+                                    online ? l10n.online : l10n.offline,
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: online
@@ -1502,7 +1504,7 @@ class _ChatScreenState extends State<ChatScreen>
                       color: DrimColors.danger,
                     ),
                     title: Text(
-                      isCreator ? 'ยุบกลุ่ม (ลบกลุ่ม)' : 'ออกจากกลุ่ม',
+                      isCreator ? l10n.disbandGroup : l10n.leaveGroup,
                       style: const TextStyle(
                         color: DrimColors.danger,
                         fontWeight: FontWeight.w600,
@@ -1527,36 +1529,38 @@ class _ChatScreenState extends State<ChatScreen>
     GroupRoom grp, {
     required bool isCreator,
   }) async {
+    final l10n = DrimL10n.of(context);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: DrimColors.surface,
+        backgroundColor: DrimColors.surfaceRaised,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-          side: const BorderSide(color: DrimColors.hairline),
         ),
         title: Text(
-          isCreator ? 'ยุบกลุ่ม "${grp.name}"?' : 'ออกจากกลุ่ม "${grp.name}"?',
+          isCreator
+              ? l10n.disbandGroupConfirmTitle(grp.name)
+              : l10n.leaveGroupConfirmTitle(grp.name),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
         content: Text(
           isCreator
-              ? 'ประวัติแชทและห้องกลุ่มนี้จะถูกลบ และแจ้งสมาชิกที่อยู่ในระยะบลูทูธ'
-              : 'ประวัติแชทในกลุ่มนี้จะถูกลบออกจากเครื่องของคุณ',
+              ? l10n.disbandGroupConfirmBody
+              : l10n.leaveGroupConfirmBody,
           style: DrimType.meta,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text(
-              'ยกเลิก',
-              style: TextStyle(color: DrimColors.inkSecondary),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
             ),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(
-              isCreator ? 'ยุบกลุ่ม' : 'ออก',
+              isCreator ? l10n.disbandAction : l10n.leaveAction,
               style: const TextStyle(
                 color: DrimColors.danger,
                 fontWeight: FontWeight.w600,
@@ -1578,17 +1582,17 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _showDetailsSheet(BuildContext context, DrimFinish finish) {
+    final l10n = DrimL10n.of(context);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DrimColors.surface,
+      backgroundColor: DrimColors.surfaceRaised,
       shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
-        side: BorderSide(color: DrimColors.hairline),
       ),
       builder: (_) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1603,7 +1607,7 @@ class _ChatScreenState extends State<ChatScreen>
               ),
               const SizedBox(height: 6),
               Text(
-                'End-to-end encrypted · Key ${widget.keyFingerprint}',
+                l10n.detailsE2eeNote,
                 style: DrimType.meta,
               ),
             ],
@@ -1618,14 +1622,15 @@ class _ChatScreenState extends State<ChatScreen>
   _SeparatorInfo? _computeTimeSeparator({
     required DateTime? previous,
     required DateTime current,
+    required DrimL10n l10n,
   }) {
     final now = DateTime.now();
     if (previous == null) {
       final sameDayAsNow = _isSameDay(current, now);
       return _SeparatorInfo(
         label: sameDayAsNow
-            ? 'Today ${_fmtClock(current)}'
-            : _fmtDateAndTime(current, now),
+            ? '${l10n.today} ${_fmtClock(current)}'
+            : _fmtDateAndTime(current, now, l10n),
         isNewDay: !sameDayAsNow,
       );
     }
@@ -1633,8 +1638,8 @@ class _ChatScreenState extends State<ChatScreen>
     if (!_isSameDay(previous, current)) {
       return _SeparatorInfo(
         label: _isSameDay(current, now)
-            ? 'Today ${_fmtClock(current)}'
-            : _fmtDateAndTime(current, now),
+            ? '${l10n.today} ${_fmtClock(current)}'
+            : _fmtDateAndTime(current, now, l10n),
         isNewDay: true,
       );
     }
@@ -1658,26 +1663,12 @@ class _ChatScreenState extends State<ChatScreen>
     return '$h:$m';
   }
 
-  static String _fmtDateAndTime(DateTime dt, DateTime now) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
+  static String _fmtDateAndTime(DateTime dt, DateTime now, DrimL10n l10n) {
     final yesterday = now.subtract(const Duration(days: 1));
     if (_isSameDay(dt, yesterday)) {
-      return 'Yesterday ${_fmtClock(dt)}';
+      return '${l10n.yesterday} ${_fmtClock(dt)}';
     }
-    final mon = months[dt.month - 1];
+    final mon = l10n.monthShort(dt.month);
     if (dt.year == now.year) {
       return '${dt.day} $mon, ${_fmtClock(dt)}';
     }
@@ -1779,8 +1770,10 @@ class _SystemEventPill extends StatelessWidget {
 class _SwipeRevealMessageRow extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
+  final DrimL10n l10n;
   final double revealOffset;
   final double maxRevealWidth;
+  final bool groupedWithPrev;
   final bool tightBottom;
   final bool showGroupAuthor;
   final bool isLatestOutgoing;
@@ -1793,8 +1786,10 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   const _SwipeRevealMessageRow({
     required this.message,
     required this.finish,
+    required this.l10n,
     required this.revealOffset,
     required this.maxRevealWidth,
+    required this.groupedWithPrev,
     required this.tightBottom,
     required this.showGroupAuthor,
     required this.isLatestOutgoing,
@@ -1825,7 +1820,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         children: [
           if (showGroupAuthor && message.senderName != null)
             Padding(
-              padding: const EdgeInsets.only(left: 12, bottom: 3),
+              padding: const EdgeInsets.only(left: 14, bottom: 3),
               child: Text(
                 message.senderName!,
                 style: const TextStyle(
@@ -1864,7 +1859,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                   ),
                 ),
 
-              // Clean timestamp-free bubble
+              // Clean timestamp-free bubble with organic grouped corners
               Align(
                 alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                 child: Transform.translate(
@@ -1874,6 +1869,9 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                     child: _CleanBubbleBody(
                       message: message,
                       finish: finish,
+                      l10n: l10n,
+                      groupedWithPrev: groupedWithPrev,
+                      groupedWithNext: tightBottom,
                       onTapImage: onTapImage,
                       onRetry: onRetry,
                     ),
@@ -1884,7 +1882,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
           ),
           if (statusNote != null)
             Padding(
-              padding: const EdgeInsets.only(top: 3, right: 4),
+              padding: const EdgeInsets.only(top: 3, right: 6),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1904,9 +1902,9 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: onCancelPending,
-                      child: const Text(
-                        'ยกเลิก',
-                        style: TextStyle(
+                      child: Text(
+                        l10n.cancelShort,
+                        style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                           color: DrimColors.danger,
@@ -1925,23 +1923,21 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   String? _subtleDeliveryCaption() {
     if (!message.isOutgoing) return null;
     if (message.status == ChatMessageStatus.recalled) return null;
-    if (message.status == ChatMessageStatus.sending) return 'กำลังส่ง…';
-    if (message.status == ChatMessageStatus.queued) {
-      return 'รอสัญญาณ';
-    }
-    if (message.status == ChatMessageStatus.failed) return 'แตะเพื่อส่งใหม่';
+    if (message.status == ChatMessageStatus.sending) return l10n.statusSending;
+    if (message.status == ChatMessageStatus.queued) return l10n.statusQueued;
+    if (message.status == ChatMessageStatus.failed) return l10n.statusFailed;
     if (isLatestOutgoing &&
         !message.isGroup &&
         message.status == ChatMessageStatus.read) {
-      return 'อ่านแล้ว';
+      return l10n.statusRead;
     }
     if (isLatestOutgoing && message.isGroup && groupReadCount > 0) {
-      return 'อ่านแล้ว $groupReadCount';
+      return l10n.statusReadBy(groupReadCount);
     }
     if (isLatestOutgoing && message.status == ChatMessageStatus.delivered) {
       return message.hopCount > 1
-          ? 'ส่งถึงแล้ว · ${message.hopCount} ฮอป'
-          : 'ส่งถึงแล้ว';
+          ? l10n.statusDeliveredHops(message.hopCount)
+          : l10n.statusDelivered;
     }
     return null;
   }
@@ -1950,31 +1946,57 @@ class _SwipeRevealMessageRow extends StatelessWidget {
 class _CleanBubbleBody extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
+  final DrimL10n l10n;
+  final bool groupedWithPrev;
+  final bool groupedWithNext;
   final VoidCallback? onTapImage;
   final VoidCallback? onRetry;
 
   const _CleanBubbleBody({
     required this.message,
     required this.finish,
+    required this.l10n,
+    required this.groupedWithPrev,
+    required this.groupedWithNext,
     this.onTapImage,
     this.onRetry,
   });
 
+  BorderRadius _bubbleRadius(bool isMe) {
+    const outer = Radius.circular(22);
+    const inner = Radius.circular(7);
+    if (isMe) {
+      return BorderRadius.only(
+        topLeft: outer,
+        bottomLeft: outer,
+        topRight: groupedWithPrev ? inner : outer,
+        bottomRight: groupedWithNext ? inner : outer,
+      );
+    }
+    return BorderRadius.only(
+      topRight: outer,
+      bottomRight: outer,
+      topLeft: groupedWithPrev ? inner : outer,
+      bottomLeft: groupedWithNext ? inner : outer,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isMe = message.isOutgoing;
+    final radius = _bubbleRadius(isMe);
 
     if (message.status == ChatMessageStatus.recalled) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: radius,
           border: Border.all(color: DrimColors.hairline),
         ),
-        child: const Text(
-          'ยกเลิกข้อความแล้ว',
-          style: TextStyle(
+        child: Text(
+          l10n.previewRecalled,
+          style: const TextStyle(
             fontSize: 13.5,
             fontStyle: FontStyle.italic,
             color: DrimColors.inkMuted,
@@ -1995,11 +2017,11 @@ class _CleanBubbleBody extends StatelessWidget {
         child: Hero(
           tag: 'img_${message.msgId}',
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(20),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: MediaQuery.sizeOf(context).width * 0.66,
-                maxHeight: 240,
+                maxHeight: 250,
               ),
               child: Image.memory(
                 message.imageBytes!,
@@ -2012,65 +2034,165 @@ class _CleanBubbleBody extends StatelessWidget {
       );
     }
 
-    final Color fill;
-    final Color? borderColor;
-    if (isSos) {
-      fill = const Color(0xFF2B1616);
-      borderColor = DrimColors.danger;
-    } else if (!isMe) {
-      fill = DrimColors.surfaceRaised;
-      borderColor = null;
-    } else {
-      fill = finish.bubbleFill;
-      borderColor = finish.bubbleBorder;
+    // Stylized Meetup Pin card
+    if (isPin) {
+      return Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.72,
+        ),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: DrimColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 68,
+              width: double.infinity,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(painter: _MiniMapGridPainter()),
+                  ),
+                  Container(
+                    width: 32,
+                    height: 32,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: DrimColors.badgeMeetup,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.place_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message.spotLabel ?? l10n.spotMeetupFallback,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  if (message.body.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      message.body,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: DrimColors.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
     }
 
-    Widget content = Container(
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width * 0.74,
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(18),
-        border: borderColor != null ? Border.all(color: borderColor) : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (isSos || isPin) ...[
+    // Clean crimson SOS card
+    if (isSos) {
+      return Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.74,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF331414),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: DrimColors.danger.withAlpha(110),
+            width: 0.9,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  isSos ? Icons.warning_amber_rounded : Icons.place_outlined,
-                  size: 15,
-                  color: isSos ? DrimColors.danger : finish.accent,
+                Container(
+                  width: 22,
+                  height: 22,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: DrimColors.badgeSos,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    isSos
-                        ? 'SOS · ${message.spotLabel ?? "Emergency"}'
-                        : (message.spotLabel ?? 'Meetup'),
-                    style: TextStyle(
+                    'SOS · ${message.spotLabel ?? l10n.spotEmergencyFallback}',
+                    style: const TextStyle(
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: isSos ? DrimColors.danger : DrimColors.inkPrimary,
+                      fontWeight: FontWeight.w700,
+                      color: DrimColors.sosLabel,
                     ),
                   ),
                 ),
               ],
             ),
-            if (message.body.isNotEmpty) const SizedBox(height: 3),
+            if (message.body.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                message.body,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  height: 1.38,
+                  color: DrimColors.inkPrimary,
+                ),
+              ),
+            ],
           ],
+        ),
+      );
+    }
+
+    // Borderless organic chat bubble
+    final Color fill = isMe ? finish.bubbleFill : const Color(0xFF1C1C22);
+    final Color textColor = isMe ? finish.bubbleInk : DrimColors.inkPrimary;
+
+    final Widget content = Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * 0.74,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: radius,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           if (hasImage) ...[
             GestureDetector(
               onTap: onTapImage,
               child: Hero(
                 tag: 'img_${message.msgId}',
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
                     child: Image.memory(
@@ -2087,10 +2209,10 @@ class _CleanBubbleBody extends StatelessWidget {
           if (message.body.isNotEmpty)
             Text(
               message.body,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 height: 1.38,
-                color: DrimColors.inkPrimary,
+                color: textColor,
               ),
             ),
         ],
@@ -2104,17 +2226,39 @@ class _CleanBubbleBody extends StatelessWidget {
   }
 }
 
+class _MiniMapGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = const Color(0xFF101514),
+    );
+    final gridPaint = Paint()
+      ..color = Colors.white.withAlpha(14)
+      ..strokeWidth = 0.8;
+    for (double x = 0; x < size.width; x += 22) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y < size.height; y += 22) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class _FloatingMenuRow extends StatelessWidget {
   final IconData icon;
   final String label;
-  final Color color;
+  final Color badgeColor;
   final Color textColor;
   final VoidCallback onTap;
 
   const _FloatingMenuRow({
     required this.icon,
     required this.label,
-    required this.color,
+    required this.badgeColor,
     this.textColor = DrimColors.inkPrimary,
     required this.onTap,
   });
@@ -2124,22 +2268,36 @@ class _FloatingMenuRow extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
+        borderRadius: BorderRadius.circular(14),
         onTap: () {
           HapticFeedback.selectionClick();
           onTap();
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
             children: [
-              Icon(icon, size: 19, color: color),
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: badgeColor,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 18, color: Colors.white),
+              ),
               const SizedBox(width: 12),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w500,
-                  color: textColor,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: textColor,
+                  ),
                 ),
               ),
             ],

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
 
 /// Interactive avatar layout & crop screen allowing users to pan and pinch-zoom
@@ -96,6 +97,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = DrimL10n.of(context);
     final screenW = MediaQuery.sizeOf(context).width;
     final cropSize = (screenW - 48).clamp(240.0, 340.0);
 
@@ -105,16 +107,16 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
         backgroundColor: Colors.black,
         leading: TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text(
-            'ยกเลิก',
-            style: TextStyle(color: DrimColors.inkSecondary, fontSize: 15),
+          child: Text(
+            l10n.cancel,
+            style: const TextStyle(color: DrimColors.inkSecondary, fontSize: 15),
           ),
         ),
         leadingWidth: 76,
         centerTitle: true,
-        title: const Text(
-          'จัดวางรูปโปรไฟล์',
-          style: TextStyle(
+        title: Text(
+          l10n.cropTitle,
+          style: const TextStyle(
             fontSize: 16.5,
             fontWeight: FontWeight.w600,
             color: Colors.white,
@@ -123,9 +125,9 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
         actions: [
           TextButton(
             onPressed: _saving ? null : _resetZoom,
-            child: const Text(
-              'รีเซ็ต',
-              style: TextStyle(color: DrimColors.inkSecondary, fontSize: 14.5),
+            child: Text(
+              l10n.reset,
+              style: const TextStyle(color: DrimColors.inkSecondary, fontSize: 14.5),
             ),
           ),
         ],
@@ -133,9 +135,9 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
       body: Column(
         children: [
           const Spacer(),
-          const Text(
-            'ลากหรือใช้สองนิ้วซูมเพื่อจัดกรอบ',
-            style: TextStyle(
+          Text(
+            l10n.cropHint,
+            style: const TextStyle(
               fontSize: 13.5,
               color: DrimColors.inkMuted,
             ),
@@ -147,8 +149,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
               children: [
                 RepaintBoundary(
                   key: _cropKey,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(cropSize * 0.24),
+                  child: ClipOval(
                     child: SizedBox(
                       width: cropSize,
                       height: cropSize,
@@ -175,10 +176,10 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                     width: cropSize,
                     height: cropSize,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(cropSize * 0.24),
+                      shape: BoxShape.circle,
                       border: Border.all(
                         color: Colors.white.withAlpha(190),
-                        width: 1.4,
+                        width: 1.5,
                       ),
                     ),
                   ),
@@ -193,14 +194,14 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
               padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
               child: SizedBox(
                 width: double.infinity,
-                height: 48,
+                height: 50,
                 child: FilledButton(
                   onPressed: _saving ? null : _confirmCrop,
                   style: FilledButton.styleFrom(
-                    backgroundColor: widget.finish.accent,
+                    backgroundColor: DrimColors.inkPrimary,
                     foregroundColor: DrimColors.inkOnLight,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
                     ),
                   ),
                   child: _saving
@@ -212,9 +213,9 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                             color: DrimColors.inkOnLight,
                           ),
                         )
-                      : const Text(
-                          'ใช้รูปนี้',
-                          style: TextStyle(
+                      : Text(
+                          l10n.cropConfirm,
+                          style: const TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,
                           ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../mesh_router/crowd_simulator.dart';
+import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/drim_primitives.dart';
 
@@ -55,15 +56,18 @@ class _CrowdSimScreenState extends State<CrowdSimScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = DrimL10n.of(context);
     final gutter = DrimTokens.pageGutter(context);
     final res = _result;
     final activeNodes = _nodes.where((n) => n.hasDrimLink).length;
 
     return Scaffold(
+      backgroundColor: DrimColors.canvas,
       appBar: AppBar(
-        title: const Text(
-          'Crowd mesh simulator',
-          style: TextStyle(
+        backgroundColor: DrimColors.canvas,
+        title: Text(
+          l10n.simTitle,
+          style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w600,
             letterSpacing: -0.3,
@@ -76,10 +80,10 @@ class _CrowdSimScreenState extends State<CrowdSimScreen> {
               _regenerateAndFire();
             },
             child: Text(
-              'New crowd',
+              l10n.simRun,
               style: TextStyle(
                 color: widget.finish.accent,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -147,7 +151,7 @@ class _CrowdSimScreenState extends State<CrowdSimScreen> {
                             BorderRadius.circular(DrimTokens.radiusCard),
                         border: Border.all(
                           color: res.delivered
-                              ? widget.finish.bubbleBorder
+                              ? widget.finish.accent.withAlpha(110)
                               : DrimColors.danger,
                         ),
                       ),

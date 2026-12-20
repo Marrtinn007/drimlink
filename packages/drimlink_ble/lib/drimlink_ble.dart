@@ -389,4 +389,19 @@ class DrimLinkBle {
       return null;
     }
   }
+
+  /// Reads iOS Reduce Transparency / Reduce Motion accessibility preferences.
+  Future<({bool reduceTransparency, bool reduceMotion})>
+      getUiPreferences() async {
+    try {
+      final raw = await _methods
+          .invokeMethod<Map<Object?, Object?>>('getUiPreferences');
+      return (
+        reduceTransparency: raw?['reduceTransparency'] == true,
+        reduceMotion: raw?['reduceMotion'] == true,
+      );
+    } catch (_) {
+      return (reduceTransparency: false, reduceMotion: false);
+    }
+  }
 }

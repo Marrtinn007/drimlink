@@ -548,6 +548,12 @@ public class DrimLinkBlePlugin: NSObject,
         }
       }
 
+    case "getUiPreferences":
+      result([
+        "reduceTransparency": UIAccessibility.isReduceTransparencyEnabled,
+        "reduceMotion": UIAccessibility.isReduceMotionEnabled,
+      ])
+
     default:
       result(FlutterMethodNotImplemented)
     }

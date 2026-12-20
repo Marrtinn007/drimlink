@@ -3,6 +3,7 @@ import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
 
 /// Custom Instagram / Facebook style in-app photo picker powered directly by
@@ -37,6 +38,7 @@ class CustomPhotoPickerSheet extends StatefulWidget {
     required DrimFinish finish,
     int maxSelection = 5,
   }) {
+    final l10n = DrimL10n.of(context);
     return showModalBottomSheet<List<Uint8List>>(
       context: context,
       isScrollControlled: true,
@@ -52,8 +54,8 @@ class CustomPhotoPickerSheet extends StatefulWidget {
           finish: finish,
           multiSelect: true,
           maxSelection: maxSelection,
-          title: 'เลือกรูปภาพ',
-          confirmLabel: 'ส่ง',
+          title: l10n.pickerTitle,
+          confirmLabel: l10n.pickerSend,
         ),
       ),
     );
@@ -271,6 +273,7 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = DrimL10n.of(context);
     final hasAccess =
         _permissionState == 'authorized' || _permissionState == 'limited';
 
@@ -304,9 +307,9 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                           vertical: 4,
                         ),
                       ),
-                      child: const Text(
-                        'ยกเลิก',
-                        style: TextStyle(
+                      child: Text(
+                        l10n.cancel,
+                        style: const TextStyle(
                           fontSize: 15,
                           color: DrimColors.inkSecondary,
                         ),
@@ -354,18 +357,18 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                       color: widget.finish.accent,
                     ),
                   )
-                : !hasAccess
-                    ? _buildPermissionDenied()
-                    : _assets.isEmpty
-                        ? const Center(
-                            child: Text(
-                              'ไม่พบรูปภาพในเครื่อง',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                color: DrimColors.inkMuted,
-                              ),
-                            ),
-                          )
+                    : !hasAccess
+                        ? _buildPermissionDenied(l10n)
+                        : _assets.isEmpty
+                            ? Center(
+                                child: Text(
+                                  l10n.pickerEmpty,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    color: DrimColors.inkMuted,
+                                  ),
+                                ),
+                              )
                         : GridView.builder(
                             controller: _scrollCtrl,
                             padding: const EdgeInsets.all(2),
@@ -468,9 +471,9 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: const Text(
-                        'ยกเลิก',
-                        style: TextStyle(
+                      child: Text(
+                        l10n.cancel,
+                        style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w500,
                         ),
@@ -500,7 +503,9 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                               ),
                             )
                           : Text(
-                              '${widget.confirmLabel} ${_selectedIds.length} รูป',
+                              l10n.isThai
+                                  ? '${widget.confirmLabel} ${_selectedIds.length} รูป'
+                                  : '${widget.confirmLabel} (${_selectedIds.length})',
                               style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -523,7 +528,7 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
     );
   }
 
-  Widget _buildPermissionDenied() {
+  Widget _buildPermissionDenied(DrimL10n l10n) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(28),
@@ -536,21 +541,13 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
               color: DrimColors.inkMuted,
             ),
             const SizedBox(height: 14),
-            const Text(
-              'อนุญาตให้เข้าถึงรูปภาพ',
-              style: TextStyle(
-                fontSize: 16.5,
+            Text(
+              l10n.pickerNoAccess,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 15.5,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'เพื่อเลือกรูปส่งผ่านบลูทูธหรือตั้งรูปโปรไฟล์ของคุณ',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13.5,
-                color: DrimColors.inkMuted,
               ),
             ),
             const SizedBox(height: 18),
@@ -560,10 +557,10 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                 backgroundColor: DrimColors.inkPrimary,
                 foregroundColor: DrimColors.inkOnLight,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
                 ),
               ),
-              child: const Text('ขอสิทธิ์อีกครั้ง'),
+              child: Text(l10n.pickerGrantAccess),
             ),
           ],
         ),

@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../ble_transport/ble_transport_service.dart';
 import '../theme/drim_theme.dart';
 
-/// Tactile press wrapper respecting iOS 44pt minimum touch target and Reduced Motion.
+/// Tactile press wrapper respecting iOS 44pt touch target & Reduced Motion.
 class DrimTouchable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -39,11 +39,11 @@ class _DrimTouchableState extends State<DrimTouchable> {
     final enabled = widget.onTap != null;
 
     Widget content = AnimatedScale(
-      scale: (!reduceMotion && _pressed && enabled) ? 0.98 : 1.0,
+      scale: (!reduceMotion && _pressed && enabled) ? 0.96 : 1.0,
       duration: reduceMotion ? Duration.zero : DrimTokens.microFast,
       curve: DrimTokens.curveOut,
       child: AnimatedOpacity(
-        opacity: !enabled ? 0.42 : (_pressed ? 0.82 : 1.0),
+        opacity: !enabled ? 0.42 : (_pressed ? 0.80 : 1.0),
         duration: reduceMotion ? Duration.zero : DrimTokens.microFast,
         curve: DrimTokens.curveOut,
         child: widget.child,
@@ -79,8 +79,7 @@ class _DrimTouchableState extends State<DrimTouchable> {
   }
 }
 
-/// Official DrimLink brand logo emblem used across AppBar, Onboarding, and Passes.
-/// Uses the generated high-res `assets/icon/app_icon.png` asset with vector fallback.
+/// Official DrimLink brand emblem using `assets/icon/app_icon.png` with vector fallback.
 class DrimBrandMark extends StatelessWidget {
   final double size;
   final Color accent;
@@ -93,7 +92,7 @@ class DrimBrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = (size * 0.24).clamp(6.0, 14.0);
+    final radius = (size * 0.24).clamp(6.0, 18.0);
     return ExcludeSemantics(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
@@ -143,7 +142,6 @@ class _DrimBrandMarkPainter extends CustomPainter {
     canvas.drawRRect(r1, linkPaint);
     canvas.drawRRect(r2, linkPaint);
 
-    // Single crisp accent node at the link intersection
     final dotPaint = Paint()..color = accent;
     canvas.drawCircle(
       Offset(w * 0.50, w * 0.50),
@@ -158,12 +156,32 @@ class _DrimBrandMarkPainter extends CustomPainter {
   }
 }
 
-/// Structured avatar displaying a compressed profile photo or crisp monogram fallback.
+/// Editorial dark circular avatar tones used when a user has no custom photo.
+const List<({Color bg, Color fg})> _kAvatarTones = [
+  (bg: Color(0xFF28342A), fg: Color(0xFFB7E4C7)),
+  (bg: Color(0xFF2E2333), fg: Color(0xFFE5C1F5)),
+  (bg: Color(0xFF1F2B38), fg: Color(0xFFBAE6FD)),
+  (bg: Color(0xFF33261F), fg: Color(0xFFFED7AA)),
+  (bg: Color(0xFF2A2A32), fg: Color(0xFFE4E4E7)),
+  (bg: Color(0xFF1E302F), fg: Color(0xFF99F6E4)),
+];
+
+({Color bg, Color fg}) _toneForLabel(String label) {
+  var hash = 0;
+  for (final code in label.codeUnits) {
+    hash = (hash * 31 + code) & 0x7fffffff;
+  }
+  return _kAvatarTones[hash % _kAvatarTones.length];
+}
+
+/// Circular avatar with optional unclipped bottom-right green presence dot.
 class DrimAvatar extends StatelessWidget {
   final String label;
   final Uint8List? avatarBytes;
   final double size;
   final bool highlighted;
+  final bool showOnlineDot;
+  final Color onlineDotCutout;
   final DrimFinish finish;
   final bool isGroup;
 
@@ -171,78 +189,234 @@ class DrimAvatar extends StatelessWidget {
     super.key,
     required this.label,
     this.avatarBytes,
-    this.size = 44,
+    this.size = 46,
     this.highlighted = false,
+    this.showOnlineDot = false,
+    this.onlineDotCutout = DrimColors.canvas,
     required this.finish,
     this.isGroup = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final radius = (size * 0.24).clamp(8.0, 14.0);
-    final initial = label.trim().isNotEmpty
-        ? label.trim().characters.first.toUpperCase()
+    final trimmed = label.trim();
+    final initial = trimmed.isNotEmpty
+        ? trimmed.characters.first.toUpperCase()
         : '?';
     final hasPhoto = avatarBytes != null && avatarBytes!.isNotEmpty;
 
-    if (hasPhoto) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Image.memory(
-            avatarBytes!,
-            width: size,
-            height: size,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => _buildFallbackBox(radius, initial),
-          ),
-        ),
-      );
+    final Widget circle = ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: hasPhoto
+            ? Image.memory(
+                avatarBytes!,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => _buildFallback(initial),
+              )
+            : _buildFallback(initial),
+      ),
+    );
+
+    if (!showOnlineDot) {
+      return circle;
     }
 
-    return _buildFallbackBox(radius, initial);
-  }
+    final dotSize = (size * 0.25).clamp(9.0, 14.0);
+    final ringWidth = (size * 0.048).clamp(2.0, 2.8);
 
-  Widget _buildFallbackBox(double radius, String initial) {
-    return Container(
+    // Presence dot lives outside ClipOval so it is never sliced.
+    return SizedBox(
       width: size,
       height: size,
-      clipBehavior: Clip.antiAlias,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: highlighted ? finish.accentMuted : DrimColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: highlighted ? finish.bubbleBorder : DrimColors.hairline,
-        ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          circle,
+          Positioned(
+            right: -1,
+            bottom: -1,
+            child: Container(
+              width: dotSize + ringWidth,
+              height: dotSize + ringWidth,
+              decoration: BoxDecoration(
+                color: DrimColors.signalLive,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: onlineDotCutout,
+                  width: ringWidth,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      child: _buildFallback(initial),
     );
   }
 
   Widget _buildFallback(String initial) {
-    if (isGroup) {
-      return Icon(
-        Icons.workspaces_outline,
-        size: size * 0.45,
-        color: highlighted ? finish.accent : DrimColors.inkPrimary,
-      );
-    }
-    return Text(
-      initial,
-      style: TextStyle(
-        fontSize: size * 0.36,
-        fontWeight: FontWeight.w600,
-        color: highlighted ? finish.accent : DrimColors.inkPrimary,
+    final tone = _toneForLabel(label);
+    return ColoredBox(
+      color: isGroup ? DrimColors.surfaceRaised : tone.bg,
+      child: Center(
+        child: isGroup
+            ? Icon(
+                Icons.groups_rounded,
+                size: size * 0.48,
+                color: DrimColors.inkPrimary,
+              )
+            : Text(
+                initial,
+                style: TextStyle(
+                  fontSize: size * 0.38,
+                  fontWeight: FontWeight.w700,
+                  color: tone.fg,
+                  height: 1.0,
+                ),
+              ),
       ),
     );
   }
 }
 
-/// DrimLink's signature 4-bar RF signal meter converting real BLE RSSI into visual bars.
+/// Overlapping dual-circle avatar stack for group conversations (v3 style).
+class DrimGroupAvatar extends StatelessWidget {
+  final String groupName;
+  final List<({String nickname, Uint8List? avatarBytes})> members;
+  final double size;
+  final bool showOnlineDot;
+  final Color cutoutColor;
+  final DrimFinish finish;
+
+  const DrimGroupAvatar({
+    super.key,
+    required this.groupName,
+    this.members = const [],
+    this.size = 54,
+    this.showOnlineDot = false,
+    this.cutoutColor = DrimColors.canvas,
+    required this.finish,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mini = size * 0.68;
+    final backLabel = members.length > 1
+        ? members[1].nickname
+        : (members.isNotEmpty ? members[0].nickname : groupName);
+    final backBytes = members.length > 1 ? members[1].avatarBytes : null;
+    final frontLabel = members.isNotEmpty ? members[0].nickname : groupName;
+    final frontBytes = members.isNotEmpty ? members[0].avatarBytes : null;
+    final dotSize = (size * 0.22).clamp(9.0, 12.5);
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            right: 0,
+            top: 0,
+            child: DrimAvatar(
+              label: backLabel,
+              avatarBytes: backBytes,
+              size: mini,
+              finish: finish,
+            ),
+          ),
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: cutoutColor,
+                shape: BoxShape.circle,
+              ),
+              child: DrimAvatar(
+                label: frontLabel,
+                avatarBytes: frontBytes,
+                size: mini - 2,
+                finish: finish,
+              ),
+            ),
+          ),
+          if (showOnlineDot)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: dotSize + 3,
+                height: dotSize + 3,
+                decoration: BoxDecoration(
+                  color: DrimColors.signalLive,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: cutoutColor, width: 2.2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Calm uppercase/muted section label for grouped layouts.
+class DrimSectionHeader extends StatelessWidget {
+  final String title;
+  final Widget? trailing;
+
+  const DrimSectionHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title, style: DrimType.section),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
+/// Subtle matte hairline divider.
+class DrimDivider extends StatelessWidget {
+  final double indent;
+  final double endIndent;
+
+  const DrimDivider({
+    super.key,
+    this.indent = 0,
+    this.endIndent = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Divider(
+      height: 1,
+      thickness: 0.7,
+      indent: indent,
+      endIndent: endIndent,
+      color: DrimColors.hairline,
+    );
+  }
+}
+
+/// DrimLink 4-bar RF signal indicator (accessible).
 class DrimSignalMeter extends StatelessWidget {
   final int? rssi;
   final Color activeColor;
@@ -265,34 +439,27 @@ class DrimSignalMeter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bars = activeBars;
-    final desc = rssi == null
-        ? 'Out of Bluetooth range'
-        : 'Signal strength $bars of 4 bars, $rssi dBm';
-
-    return Semantics(
-      label: desc,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: List.generate(4, (i) {
-          final height = 5.0 + (i * 3.0);
-          final lit = i < bars;
-          return Container(
-            width: 3,
-            height: height,
-            margin: EdgeInsets.only(left: i == 0 ? 0 : 2.5),
-            decoration: BoxDecoration(
-              color: lit ? activeColor : DrimColors.hairline,
-              borderRadius: BorderRadius.circular(1.5),
-            ),
-          );
-        }),
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: List.generate(4, (i) {
+        final height = 5.0 + (i * 3.0);
+        final lit = i < bars;
+        return Container(
+          width: 3,
+          height: height,
+          margin: EdgeInsets.only(left: i == 0 ? 0 : 2.5),
+          decoration: BoxDecoration(
+            color: lit ? activeColor : DrimColors.hairline,
+            borderRadius: BorderRadius.circular(1.5),
+          ),
+        );
+      }),
     );
   }
 }
 
-/// Animated icon swap (e.g. Copy -> Check) using Jakub Krehel's scale + opacity transition.
+/// Animated icon swap (e.g. Copy -> Check).
 class DrimIconSwap extends StatelessWidget {
   final bool toggled;
   final IconData primaryIcon;
@@ -338,399 +505,480 @@ class DrimIconSwap extends StatelessWidget {
   }
 }
 
-/// The ONE rich crafted visual moment on the Home Screen:
-/// A field-transceiver proximity dial plotting live nearby BLE nodes by real RSSI distance.
-/// Zero infinite loop — sweeps once only when user explicitly taps Scan!
-class DrimProximityFieldCard extends StatefulWidget {
-  final bool bleReady;
-  final String statusDetail;
-  final List<NearbyBlePeer> nearbyPeers;
-  final Set<String> pairedFriendIds;
-  final Color accent;
-  final Future<void> Function() onRefreshScan;
+/// iOS 26 Liquid Glass surface used STRICTLY for:
+/// 1) The floating icon-only 3-tab bottom bar (`DrimLiquidTabBar`)
+/// 2) The chat `+` attachment popover menu
+///
+/// Automatically falls back to crisp opaque matte when `reduceTransparency` is enabled in iOS Settings.
+class DrimIosGlassSurface extends StatelessWidget {
+  final double borderRadius;
+  final bool reduceTransparency;
+  final EdgeInsetsGeometry? padding;
+  final double? width;
+  final double? height;
+  final Color? tintColor;
+  final Widget child;
 
-  const DrimProximityFieldCard({
+  const DrimIosGlassSurface({
     super.key,
-    required this.bleReady,
-    required this.statusDetail,
-    required this.nearbyPeers,
-    required this.pairedFriendIds,
-    required this.accent,
-    required this.onRefreshScan,
+    required this.borderRadius,
+    required this.reduceTransparency,
+    this.padding,
+    this.width,
+    this.height,
+    this.tintColor,
+    required this.child,
   });
 
   @override
-  State<DrimProximityFieldCard> createState() => _DrimProximityFieldCardState();
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(borderRadius);
+
+    if (reduceTransparency) {
+      return Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A20),
+          borderRadius: radius,
+          border: Border.all(color: const Color(0x24FFFFFF), width: 0.9),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(140),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: padding != null
+              ? Padding(padding: padding!, child: child)
+              : child,
+        ),
+      );
+    }
+
+    final baseFill = tintColor ?? const Color(0xAD1C1C22);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(135),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: Container(
+            width: width,
+            height: height,
+            padding: padding,
+            decoration: BoxDecoration(
+              color: baseFill,
+              borderRadius: radius,
+              border: Border.all(color: const Color(0x2BFFFFFF), width: 0.9),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withAlpha(24),
+                  Colors.white.withAlpha(6),
+                  Colors.black.withAlpha(14),
+                ],
+                stops: const [0.0, 0.35, 1.0],
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _DrimProximityFieldCardState extends State<DrimProximityFieldCard>
+/// Compact icon-only floating iOS 26 Liquid Glass tab bar (Instagram style).
+/// Features:
+/// - Strict lens containment inside the pill (`ClipRRect` + clamped `[0, maxX]`)
+/// - Elastic rubber-band stretch of the entire outer capsule when dragged past left/right edges
+/// - Horizontal drag-to-scrub gesture with haptic tick across tabs
+/// - Active icon bounce & automatic Reduce Transparency / Reduce Motion adaptation
+class DrimLiquidTabBar extends StatefulWidget {
+  final int currentIndex;
+  final ValueChanged<int> onChanged;
+  final int unreadCount;
+  final int nearbyCount;
+  final String userNickname;
+  final Uint8List? userAvatarBytes;
+  final DrimFinish finish;
+  final bool reduceTransparency;
+  final bool reduceMotion;
+
+  const DrimLiquidTabBar({
+    super.key,
+    required this.currentIndex,
+    required this.onChanged,
+    this.unreadCount = 0,
+    this.nearbyCount = 0,
+    required this.userNickname,
+    this.userAvatarBytes,
+    required this.finish,
+    this.reduceTransparency = false,
+    this.reduceMotion = false,
+  });
+
+  @override
+  State<DrimLiquidTabBar> createState() => _DrimLiquidTabBarState();
+}
+
+class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _sweepCtrl;
+  static const double _barWidth = 224.0;
+  static const double _barHeight = 50.0;
+  static const double _innerPad = 5.0;
+  static const double _innerWidth = _barWidth - (_innerPad * 2);
+  static const double _slotWidth = _innerWidth / 3.0;
+  static const double _maxLensX = _innerWidth - _slotWidth;
+  static const double _lensHeight = 40.0;
+
+  late final AnimationController _settleCtrl;
+  double _lensX = 0.0;
+  double _startLensX = 0.0;
+  double _targetLensX = 0.0;
+  double _dragRawX = 0.0;
+  double _overdrag = 0.0;
+  double _startOverdrag = 0.0;
+  bool _isDragging = false;
+  int _hoverIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _sweepCtrl = AnimationController(
+    _hoverIndex = widget.currentIndex.clamp(0, 2);
+    _lensX = _hoverIndex * _slotWidth;
+    _targetLensX = _lensX;
+    _settleCtrl = AnimationController(
       vsync: this,
-      duration: DrimTokens.radarSweep,
-    );
+      duration: const Duration(milliseconds: 340),
+    )..addListener(() {
+        final t = DrimTokens.curveSpring.transform(_settleCtrl.value);
+        setState(() {
+          _lensX = (_startLensX + (_targetLensX - _startLensX) * t)
+              .clamp(0.0, _maxLensX);
+          _overdrag = _startOverdrag * (1.0 - DrimTokens.curveOut.transform(_settleCtrl.value));
+        });
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant DrimLiquidTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex && !_isDragging) {
+      _hoverIndex = widget.currentIndex.clamp(0, 2);
+      _animateToIndex(_hoverIndex);
+    }
   }
 
   @override
   void dispose() {
-    _sweepCtrl.dispose();
+    _settleCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _triggerScan() async {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (!reduceMotion && !_sweepCtrl.isAnimating) {
-      _sweepCtrl.forward(from: 0);
+  bool get _noMotion =>
+      widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+
+  double _rubber(double over) {
+    if (over == 0) return 0;
+    final sign = over < 0 ? -1.0 : 1.0;
+    return sign * 18.0 * (1.0 - math.exp(-over.abs() / 72.0));
+  }
+
+  void _animateToIndex(int index) {
+    final target = (index.clamp(0, 2)) * _slotWidth;
+    if (_noMotion) {
+      _settleCtrl.stop();
+      setState(() {
+        _lensX = target;
+        _overdrag = 0.0;
+      });
+      return;
     }
-    await widget.onRefreshScan();
+    _startLensX = _lensX;
+    _targetLensX = target;
+    _startOverdrag = _overdrag;
+    _settleCtrl.forward(from: 0);
+  }
+
+  void _handleTapTab(int index) {
+    if (index != widget.currentIndex) {
+      HapticFeedback.selectionClick();
+      widget.onChanged(index);
+    }
+    _hoverIndex = index;
+    _animateToIndex(index);
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _settleCtrl.stop();
+    _isDragging = true;
+    _dragRawX = _lensX;
+    _overdrag = 0.0;
+    _hoverIndex = widget.currentIndex;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    _dragRawX += details.delta.dx;
+    final clamped = _dragRawX.clamp(0.0, _maxLensX);
+    final rawOver = _dragRawX - clamped;
+    final newHover = (clamped / _slotWidth).round().clamp(0, 2);
+    if (newHover != _hoverIndex) {
+      _hoverIndex = newHover;
+      HapticFeedback.selectionClick();
+    }
+    setState(() {
+      _lensX = clamped;
+      _overdrag = _rubber(rawOver);
+    });
+  }
+
+  void _onDragEnd([DragEndDetails? _]) {
+    _isDragging = false;
+    final targetIdx = (_lensX / _slotWidth).round().clamp(0, 2);
+    _hoverIndex = targetIdx;
+    if (targetIdx != widget.currentIndex) {
+      widget.onChanged(targetIdx);
+    }
+    _animateToIndex(targetIdx);
   }
 
   @override
   Widget build(BuildContext context) {
-    final friendNearbyCount = widget.nearbyPeers
-        .where(
-          (p) =>
-              p.userId != null &&
-              widget.pairedFriendIds.contains(p.userId!.toLowerCase()),
-        )
-        .length;
+    final overFrac = (_overdrag.abs() / 18.0).clamp(0.0, 1.0);
+    final stretchX = 1.0 + (overFrac * 0.075);
+    final stretchY = 1.0 - (overFrac * 0.032);
+    final lensCompressX = 1.0 - (overFrac * 0.11);
+    final lensCompressY = 1.0 + (overFrac * 0.045);
+    final activeVisualIndex = _isDragging ? _hoverIndex : widget.currentIndex;
+    final noMotion = _noMotion;
 
-    return Container(
-      padding: const EdgeInsets.all(DrimTokens.s16),
-      decoration: BoxDecoration(
-        color: DrimColors.surface,
-        borderRadius: BorderRadius.circular(DrimTokens.radiusPanel),
-        border: Border.all(color: DrimColors.hairline),
-      ),
-      child: Row(
-        children: [
-          // Left: Precision Proximity Dial
-          SizedBox(
-            width: 88,
-            height: 88,
-            child: AnimatedBuilder(
-              animation: _sweepCtrl,
-              builder: (context, _) {
-                return CustomPaint(
-                  painter: _ProximityDialPainter(
-                    bleReady: widget.bleReady,
-                    peers: widget.nearbyPeers,
-                    pairedFriendIds: widget.pairedFriendIds,
-                    accent: widget.accent,
-                    sweepProgress:
-                        _sweepCtrl.isAnimating ? _sweepCtrl.value : null,
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: DrimTokens.s16),
-
-          // Right: Calm Instrument Readout + Action
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: widget.bleReady
-                            ? DrimColors.signalLive
-                            : DrimColors.warning,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        widget.bleReady
-                            ? 'Bluetooth mesh radio active'
-                            : 'Bluetooth radio paused',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: DrimColors.inkSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  widget.bleReady
-                      ? '${widget.nearbyPeers.length} in range · $friendNearbyCount paired'
-                      : widget.statusDetail,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.3,
-                    color: DrimColors.inkPrimary,
-                    fontFeatures: DrimType.tabular,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        widget.bleReady
-                            ? 'Direct P2P · E2EE ChaCha20'
-                            : 'Enable Bluetooth in Settings',
-                        overflow: TextOverflow.ellipsis,
-                        style: DrimType.meta,
-                      ),
-                    ),
-                    DrimTouchable(
-                      haptic: true,
-                      semanticLabel: 'Scan nearby Bluetooth nodes',
-                      onTap: _triggerScan,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: DrimColors.surfaceRaised,
-                          borderRadius:
-                              BorderRadius.circular(DrimTokens.radiusControl),
-                          border: Border.all(color: DrimColors.hairline),
-                        ),
-                        child: const Text(
-                          'Scan',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: DrimColors.inkPrimary,
+    return Semantics(
+      container: true,
+      label: 'Navigation bar',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: _onDragStart,
+        onHorizontalDragUpdate: _onDragUpdate,
+        onHorizontalDragEnd: _onDragEnd,
+        onHorizontalDragCancel: () => _onDragEnd(),
+        child: Transform.translate(
+          offset: Offset(_overdrag * 0.55, 0),
+          child: Transform.scale(
+            scaleX: stretchX,
+            scaleY: stretchY,
+            alignment: _overdrag < 0
+                ? Alignment.centerRight
+                : (_overdrag > 0 ? Alignment.centerLeft : Alignment.center),
+            child: DrimIosGlassSurface(
+              width: _barWidth,
+              height: _barHeight,
+              borderRadius: DrimTokens.radiusPill,
+              reduceTransparency: widget.reduceTransparency,
+              padding: const EdgeInsets.all(_innerPad),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  // Sliding inner lens — strictly clamped & clipped inside the pill!
+                  Positioned(
+                    left: _lensX.clamp(0.0, _maxLensX),
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: Transform.scale(
+                        scaleX: lensCompressX,
+                        scaleY: lensCompressY,
+                        child: Container(
+                          width: _slotWidth,
+                          height: _lensHeight,
+                          decoration: BoxDecoration(
+                            borderRadius:
+                                BorderRadius.circular(DrimTokens.radiusPill),
+                            color: widget.reduceTransparency
+                                ? const Color(0xFF2E2E37)
+                                : Colors.white.withAlpha(38),
+                            gradient: widget.reduceTransparency
+                                ? null
+                                : LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.white.withAlpha(64),
+                                      Colors.white.withAlpha(24),
+                                    ],
+                                  ),
+                            border: Border.all(
+                              color: widget.reduceTransparency
+                                  ? Colors.white.withAlpha(20)
+                                  : Colors.white.withAlpha(46),
+                              width: 0.7,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+
+                  // 3 icon-only tabs
+                  Row(
+                    children: [
+                      _TabSlot(
+                        width: _slotWidth,
+                        onTap: () => _handleTapTab(0),
+                        child: _bounceIcon(
+                          active: activeVisualIndex == 0,
+                          noMotion: noMotion,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                activeVisualIndex == 0
+                                    ? Icons.chat_bubble_rounded
+                                    : Icons.chat_bubble_outline_rounded,
+                                size: 21,
+                                color: activeVisualIndex == 0
+                                    ? DrimColors.inkPrimary
+                                    : DrimColors.inkSecondary,
+                              ),
+                              if (widget.unreadCount > 0)
+                                Positioned(
+                                  right: -3,
+                                  top: -2,
+                                  child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: const BoxDecoration(
+                                      color: DrimColors.danger,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      _TabSlot(
+                        width: _slotWidth,
+                        onTap: () => _handleTapTab(1),
+                        child: _bounceIcon(
+                          active: activeVisualIndex == 1,
+                          noMotion: noMotion,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                activeVisualIndex == 1
+                                    ? Icons.radar_rounded
+                                    : Icons.track_changes_rounded,
+                                size: 22,
+                                color: activeVisualIndex == 1
+                                    ? DrimColors.inkPrimary
+                                    : DrimColors.inkSecondary,
+                              ),
+                              if (widget.nearbyCount > 0)
+                                Positioned(
+                                  right: -3,
+                                  top: -2,
+                                  child: Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: const BoxDecoration(
+                                      color: DrimColors.signalLive,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      _TabSlot(
+                        width: _slotWidth,
+                        onTap: () => _handleTapTab(2),
+                        child: _bounceIcon(
+                          active: activeVisualIndex == 2,
+                          noMotion: noMotion,
+                          child: Container(
+                            padding: const EdgeInsets.all(1.6),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: activeVisualIndex == 2
+                                    ? DrimColors.inkPrimary
+                                    : Colors.transparent,
+                                width: 1.6,
+                              ),
+                            ),
+                            child: DrimAvatar(
+                              label: widget.userNickname,
+                              avatarBytes: widget.userAvatarBytes,
+                              size: 23,
+                              finish: widget.finish,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _bounceIcon({
+    required bool active,
+    required bool noMotion,
+    required Widget child,
+  }) {
+    return AnimatedScale(
+      scale: active ? 1.08 : 0.96,
+      duration: noMotion ? Duration.zero : const Duration(milliseconds: 220),
+      curve: DrimTokens.curveSpring,
+      child: child,
     );
   }
 }
 
-class _ProximityDialPainter extends CustomPainter {
-  final bool bleReady;
-  final List<NearbyBlePeer> peers;
-  final Set<String> pairedFriendIds;
-  final Color accent;
-  final double? sweepProgress;
+class _TabSlot extends StatelessWidget {
+  final double width;
+  final VoidCallback onTap;
+  final Widget child;
 
-  const _ProximityDialPainter({
-    required this.bleReady,
-    required this.peers,
-    required this.pairedFriendIds,
-    required this.accent,
-    required this.sweepProgress,
+  const _TabSlot({
+    required this.width,
+    required this.onTap,
+    required this.child,
   });
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final outerR = math.min(size.width, size.height) / 2 - 2;
-
-    final dialBg = Paint()..color = DrimColors.canvas;
-    canvas.drawCircle(center, outerR, dialBg);
-
-    final ringPaint = Paint()
-      ..color = DrimColors.hairline
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    // 3 concentric range rings (near / mid / outer BLE range)
-    canvas.drawCircle(center, outerR, ringPaint);
-    canvas.drawCircle(center, outerR * 0.66, ringPaint);
-    canvas.drawCircle(center, outerR * 0.34, ringPaint);
-
-    // Subtle crosshair ticks
-    final tickPaint = Paint()
-      ..color = DrimColors.hairline.withAlpha(150)
-      ..strokeWidth = 1.0;
-    canvas.drawLine(
-      Offset(center.dx - outerR, center.dy),
-      Offset(center.dx + outerR, center.dy),
-      tickPaint,
-    );
-    canvas.drawLine(
-      Offset(center.dx, center.dy - outerR),
-      Offset(center.dx, center.dy + outerR),
-      tickPaint,
-    );
-
-    // User-triggered single scan sweep (zero idle animation!)
-    if (sweepProgress != null) {
-      final angle = (sweepProgress! * math.pi * 2) - (math.pi / 2);
-      final sweepRect = Rect.fromCircle(center: center, radius: outerR);
-      final sweepPaint = Paint()
-        ..color = accent.withAlpha(((1.0 - sweepProgress!) * 75).round())
-        ..style = PaintingStyle.fill;
-      canvas.drawArc(sweepRect, angle - 0.55, 0.55, true, sweepPaint);
-    }
-
-    // Center node (You)
-    final selfPaint = Paint()
-      ..color = bleReady ? DrimColors.inkPrimary : DrimColors.inkMuted;
-    canvas.drawCircle(center, 3.2, selfPaint);
-
-    // Plot each discovered BLE peer deterministically by ID angle & RSSI radius
-    for (final p in peers) {
-      final hash = p.peripheralId.codeUnits.fold<int>(
-        17,
-        (acc, c) => (acc * 31 + c) & 0x7FFFFFFF,
-      );
-      final theta = (hash % 360) * (math.pi / 180.0);
-
-      // Map RSSI [-42..-95 dBm] -> normalized distance [0.26..0.88]
-      final clampedRssi = p.rssi.clamp(-95, -42);
-      final norm = ((-42 - clampedRssi) / 53.0);
-      final r = outerR * (0.26 + norm * 0.62);
-
-      final pos = Offset(
-        center.dx + math.cos(theta) * r,
-        center.dy + math.sin(theta) * r,
-      );
-
-      final isFriend = p.userId != null &&
-          pairedFriendIds.contains(p.userId!.toLowerCase());
-      final blipPaint = Paint()
-        ..color = isFriend ? accent : DrimColors.inkSecondary;
-
-      canvas.drawCircle(pos, isFriend ? 4.0 : 2.8, blipPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ProximityDialPainter oldDelegate) {
-    return oldDelegate.bleReady != bleReady ||
-        oldDelegate.peers != peers ||
-        oldDelegate.accent != accent ||
-        oldDelegate.sweepProgress != sweepProgress;
-  }
-}
-
-/// Physical festival laminate card painter with lanyard slot & ticket side notches.
-class BackstagePassPainter extends CustomPainter {
-  final Color surfaceColor;
-  final Color borderColor;
-  final Color accentColor;
-  final double dividerY;
-
-  const BackstagePassPainter({
-    required this.surfaceColor,
-    required this.borderColor,
-    required this.accentColor,
-    required this.dividerY,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const r = 20.0;
-    const notchR = 10.0;
-    final ny = dividerY.clamp(60.0, size.height - 60.0);
-
-    final path = Path()
-      ..moveTo(r, 0)
-      ..lineTo(size.width - r, 0)
-      ..arcToPoint(
-        Offset(size.width, r),
-        radius: const Radius.circular(r),
-      )
-      ..lineTo(size.width, ny - notchR)
-      ..arcToPoint(
-        Offset(size.width, ny + notchR),
-        radius: const Radius.circular(notchR),
-        clockwise: false,
-      )
-      ..lineTo(size.width, size.height - r)
-      ..arcToPoint(
-        Offset(size.width - r, size.height),
-        radius: const Radius.circular(r),
-      )
-      ..lineTo(r, size.height)
-      ..arcToPoint(
-        Offset(0, size.height - r),
-        radius: const Radius.circular(r),
-      )
-      ..lineTo(0, ny + notchR)
-      ..arcToPoint(
-        Offset(0, ny - notchR),
-        radius: const Radius.circular(notchR),
-        clockwise: false,
-      )
-      ..lineTo(0, r)
-      ..arcToPoint(
-        const Offset(r, 0),
-        radius: const Radius.circular(r),
-      )
-      ..close();
-
-    // Top lanyard punch slot
-    final slotRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(size.width / 2, 16),
-        width: 44,
-        height: 6,
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      height: double.infinity,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Center(child: child),
       ),
-      const Radius.circular(3),
     );
-    final finalPath = Path.combine(
-      PathOperation.difference,
-      path,
-      Path()..addRRect(slotRect),
-    );
-
-    canvas.drawPath(finalPath, Paint()..color = surfaceColor);
-
-    // Top accent strip bar (4px precision bar)
-    final barPaint = Paint()
-      ..color = accentColor
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(size.width * 0.34, 29),
-      Offset(size.width * 0.66, 29),
-      barPaint,
-    );
-
-    canvas.drawPath(
-      finalPath,
-      Paint()
-        ..color = borderColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
-    );
-
-    // Perforated dashed ticket divider between notches
-    final dashPaint = Paint()
-      ..color = borderColor
-      ..strokeWidth = 1.0;
-    var x = notchR + 8;
-    final maxX = size.width - notchR - 8;
-    while (x < maxX) {
-      canvas.drawLine(Offset(x, ny), Offset(math.min(x + 5, maxX), ny), dashPaint);
-      x += 10;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant BackstagePassPainter oldDelegate) {
-    return oldDelegate.accentColor != accentColor ||
-        oldDelegate.dividerY != dividerY;
   }
 }

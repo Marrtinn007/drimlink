@@ -1,12 +1,15 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../controller/drim_controller.dart';
+import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
 
+/// Minimalist v3 Clean Matte OLED Onboarding screen.
 class OnboardingScreen extends StatefulWidget {
   final DrimController controller;
 
@@ -29,12 +32,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _pickAvatar() async {
+    final l10n = DrimL10n.of(context);
     try {
       final raw = await CustomPhotoPickerSheet.pickSingle(
         context,
         platform: widget.controller.nativePlatform,
         finish: widget.controller.activeFinish,
-        title: 'เลือกรูปโปรไฟล์',
+        title: l10n.pickerSingleTitle,
         maxDimension: 1200,
         quality: 90,
       );
@@ -52,11 +56,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _submit() async {
+    final l10n = DrimL10n.of(context);
     final name = _nameCtrl.text.trim();
     if (name.length < 2) {
-      setState(() => _error = 'Enter at least 2 characters');
+      setState(() => _error = l10n.onboardingNameError);
       return;
     }
+    HapticFeedback.mediumImpact();
     setState(() {
       _creating = true;
       _error = null;
@@ -67,11 +73,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         name,
         avatarBytes: _avatarBytes,
       );
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _creating = false;
-          _error = 'Could not create profile';
+          _error = l10n.onboardingNameError;
         });
       }
     }
@@ -79,101 +85,114 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = DrimL10n.of(context);
     final finish = widget.controller.activeFinish;
     final gutter = DrimTokens.pageGutter(context);
 
     return Scaffold(
+      backgroundColor: DrimColors.canvas,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: EdgeInsets.symmetric(horizontal: gutter + 12, vertical: 24),
+            padding: EdgeInsets.symmetric(horizontal: gutter + 10, vertical: 28),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
+              constraints: const BoxConstraints(maxWidth: 380),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  DrimBrandMark(size: 56, accent: finish.accent),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'DrimLink',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.5,
-                      color: DrimColors.inkPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Offline chat when there is no signal',
+                  DrimBrandMark(size: 72, accent: finish.accent),
+                  const SizedBox(height: 24),
+                  Text(
+                    l10n.onboardingHeadline,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14.5,
+                    style: DrimType.display,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    l10n.onboardingSubtitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      height: 1.45,
                       color: DrimColors.inkSecondary,
                     ),
                   ),
                   const SizedBox(height: 36),
 
-                  // Clean circular avatar picker
+                  // Circular avatar picker with unclipped matte camera badge
                   DrimTouchable(
                     haptic: true,
-                    semanticLabel: 'Choose profile photo',
+                    semanticLabel: l10n.onboardingAddPhoto,
                     onTap: _pickAvatar,
                     child: Column(
                       children: [
-                        Stack(
-                          children: [
-                            DrimAvatar(
-                              label: _nameCtrl.text.isNotEmpty
-                                  ? _nameCtrl.text
-                                  : 'D',
-                              avatarBytes: _avatarBytes,
-                              size: 76,
-                              highlighted: _avatarBytes != null,
-                              finish: finish,
-                            ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: DrimColors.inkPrimary,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: DrimColors.canvas,
-                                    width: 2,
+                        SizedBox(
+                          width: 92,
+                          height: 92,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              DrimAvatar(
+                                label: _nameCtrl.text.isNotEmpty
+                                    ? _nameCtrl.text
+                                    : 'D',
+                                avatarBytes: _avatarBytes,
+                                size: 92,
+                                finish: finish,
+                              ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: DrimColors.surfaceHover,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: DrimColors.canvas,
+                                      width: 2.4,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.camera_alt_rounded,
+                                    size: 14,
+                                    color: DrimColors.inkPrimary,
                                   ),
                                 ),
-                                child: const Icon(
-                                  Icons.add_rounded,
-                                  size: 15,
-                                  color: DrimColors.inkOnLight,
-                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         Text(
-                          _avatarBytes != null ? 'Change photo' : 'Add photo',
+                          _avatarBytes != null
+                              ? l10n.editPhoto
+                              : l10n.onboardingAddPhoto,
                           style: const TextStyle(
-                            fontSize: 12.5,
-                            color: DrimColors.inkMuted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: DrimColors.inkSecondary,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 28),
 
+                  // Borderless matte pill name field
                   TextField(
                     controller: _nameCtrl,
                     maxLength: 24,
                     textAlign: TextAlign.center,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) {
+                      if (_error != null) {
+                        setState(() => _error = null);
+                      } else {
+                        setState(() {});
+                      }
+                    },
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _creating ? null : _submit(),
                     style: const TextStyle(
@@ -182,37 +201,45 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       color: DrimColors.inkPrimary,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Your name',
+                      hintText: l10n.onboardingNameHint,
+                      filled: true,
+                      fillColor: const Color(0xFF141418),
                       counterText: '',
                       errorText: _error,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16),
 
+                  // Full-width primary pill button
                   DrimTouchable(
                     haptic: true,
                     onTap: _creating ? null : _submit,
-                    semanticLabel: 'Continue',
+                    semanticLabel: l10n.onboardingCta,
                     child: Container(
                       width: double.infinity,
-                      height: 48,
+                      height: 52,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: DrimColors.inkPrimary,
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
                       ),
                       child: _creating
                           ? const SizedBox(
-                              width: 18,
-                              height: 18,
+                              width: 19,
+                              height: 19,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
                                 color: DrimColors.inkOnLight,
                               ),
                             )
-                          : const Text(
-                              'Continue',
-                              style: TextStyle(
+                          : Text(
+                              l10n.onboardingCta,
+                              style: const TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w600,
                                 color: DrimColors.inkOnLight,

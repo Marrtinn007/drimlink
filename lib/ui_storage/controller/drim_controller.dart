@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/foundation.dart';
 
@@ -47,6 +48,8 @@ class DrimController extends ChangeNotifier {
 
   bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
+  bool _reduceTransparency = false;
+  bool _reduceMotion = false;
   int _relayedCount = 0;
   int _sparkBalance = 25;
   double? _activeTransferProgress;
@@ -111,6 +114,8 @@ class DrimController extends ChangeNotifier {
   DrimFinish get activeFinish => _activeFinish;
   bool get bleReceiveEnabled => _bleReceiveEnabled;
   bool get multiHopEnabled => _multiHopEnabled;
+  bool get reduceTransparency => _reduceTransparency;
+  bool get reduceMotion => _reduceMotion;
   int get defaultTtl => _router.defaultTtl;
   int get relayedCount => _relayedCount;
   int get custodyCount => _dataMule.cachedCount;
@@ -439,8 +444,19 @@ class DrimController extends ChangeNotifier {
         await _startMeshStack(_identity!);
         unawaited(_ble.nativePlatform.requestNotificationPermission());
       }
+      unawaited(refreshUiPreferences());
     } finally {
       _isBootstrapping = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshUiPreferences() async {
+    final prefs = await _ble.nativePlatform.getUiPreferences();
+    if (prefs.reduceTransparency != _reduceTransparency ||
+        prefs.reduceMotion != _reduceMotion) {
+      _reduceTransparency = prefs.reduceTransparency;
+      _reduceMotion = prefs.reduceMotion;
       notifyListeners();
     }
   }
@@ -1322,6 +1338,9 @@ class DrimController extends ChangeNotifier {
     String? groupName,
   }) async {
     final inForeground = await _ble.nativePlatform.isAppInForeground();
+    final isThai =
+        ui.PlatformDispatcher.instance.locale.languageCode.toLowerCase() ==
+            'th';
     final payload = NotificationDecisionEngine.evaluate(
       bleReceiveEnabled: _bleReceiveEnabled,
       isAppInForeground: inForeground,
@@ -1330,6 +1349,7 @@ class DrimController extends ChangeNotifier {
       resolvedSenderName: resolvedSenderName,
       groupName: groupName,
       isRelayedForStranger: false,
+      isThai: isThai,
     );
     if (payload == null) return;
     await _ble.nativePlatform.showLocalNotification(

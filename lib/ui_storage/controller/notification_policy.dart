@@ -36,6 +36,7 @@ class NotificationDecisionEngine {
     required String resolvedSenderName,
     String? groupName,
     bool isRelayedForStranger = false,
+    bool isThai = true,
   }) {
     if (!bleReceiveEnabled) return null;
     if (isRelayedForStranger) return null;
@@ -74,23 +75,28 @@ class NotificationDecisionEngine {
     final String body;
     switch (env.kind) {
       case RichMessageKind.image:
-        body = env.text.isNotEmpty
-            ? '${prefix}ส่งรูปภาพ · ${env.text}'
-            : '${prefix}ส่งรูปภาพ';
+        final label = isThai ? 'ส่งรูปภาพ' : 'Sent a photo';
+        body = env.text.isNotEmpty ? '$prefix$label · ${env.text}' : '$prefix$label';
       case RichMessageKind.pin:
-        final spot = env.spotLabel ?? 'จุดนัดพบ';
+        final spot = env.spotLabel ?? (isThai ? 'จุดนัดพบ' : 'Meetup');
+        final label = isThai ? 'หมุดนัดพบ' : 'Meetup pin';
         body = env.text.isNotEmpty
-            ? '${prefix}หมุดนัดพบ $spot · ${env.text}'
-            : '${prefix}หมุดนัดพบ $spot';
+            ? '$prefix$label $spot · ${env.text}'
+            : '$prefix$label $spot';
       case RichMessageKind.sos:
-        final spot = env.spotLabel ?? 'แจ้งฉุกเฉิน';
+        final spot = env.spotLabel ?? (isThai ? 'แจ้งฉุกเฉิน' : 'Emergency');
+        final label = isThai ? 'ต้องการความช่วยเหลือที่' : 'Needs help at';
         body = env.text.isNotEmpty
-            ? '${prefix}ต้องการความช่วยเหลือที่ $spot · ${env.text}'
-            : '${prefix}ต้องการความช่วยเหลือที่ $spot';
+            ? '$prefix$label $spot · ${env.text}'
+            : '$prefix$label $spot';
       case RichMessageKind.groupJoin:
-        body = '$resolvedSenderName เข้าร่วมกลุ่ม';
+        body = isThai
+            ? '$resolvedSenderName เข้าร่วมกลุ่ม'
+            : '$resolvedSenderName joined the group';
       case RichMessageKind.groupDisband:
-        body = 'หัวกลุ่มได้ยุบกลุ่มนี้แล้ว';
+        body = isThai
+            ? 'หัวกลุ่มได้ยุบกลุ่มนี้แล้ว'
+            : 'The owner disbanded this group';
       case RichMessageKind.text:
         body = '$prefix${env.text}';
       default:

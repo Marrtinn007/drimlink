@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'ui_storage/controller/drim_controller.dart';
+import 'ui_storage/l10n/drim_l10n.dart';
 import 'ui_storage/screens/chat_screen.dart';
 import 'ui_storage/screens/home_screen.dart';
 import 'ui_storage/screens/onboarding_screen.dart';
@@ -23,7 +25,7 @@ class DrimLinkApp extends StatefulWidget {
   State<DrimLinkApp> createState() => _DrimLinkAppState();
 }
 
-class _DrimLinkAppState extends State<DrimLinkApp> {
+class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   late final DrimController _controller;
   Timer? _tourTimer;
   String _tourStep = 'real_ios_1_onboarding';
@@ -35,8 +37,16 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = DrimController();
     _initApp();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_controller.refreshUiPreferences());
+    }
   }
 
   Future<void> _initApp() async {
@@ -75,6 +85,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tourTimer?.cancel();
     _controller.dispose();
     super.dispose();
@@ -90,6 +101,20 @@ class _DrimLinkAppState extends State<DrimLinkApp> {
           title: 'DrimLink',
           debugShowCheckedModeBanner: false,
           theme: DrimTheme.build(finish),
+          supportedLocales: const [Locale('en'), Locale('th')],
+          localizationsDelegates: const [
+            DrimL10n.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          localeResolutionCallback: (deviceLocale, supportedLocales) {
+            if (deviceLocale != null &&
+                deviceLocale.languageCode.toLowerCase() == 'th') {
+              return const Locale('th');
+            }
+            return const Locale('en');
+          },
           home: _kScreenshotTourMode ? _buildTourRoot(finish) : _buildRoot(finish),
         );
       },

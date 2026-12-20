@@ -11,6 +11,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../controller/drim_controller.dart';
+import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
@@ -142,9 +143,10 @@ class _QrPairScreenState extends State<QrPairScreen> {
     );
     if (!mounted) return;
     setState(() => _savingQr = false);
+    final l10n = DrimL10n.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(ok ? 'บันทึก QR ลงคลังรูปภาพแล้ว' : 'ไม่สามารถบันทึก QR ได้'),
+        content: Text(ok ? l10n.qrSavedToast : l10n.qrSaveFailedToast),
       ),
     );
   }
@@ -163,11 +165,12 @@ class _QrPairScreenState extends State<QrPairScreen> {
 
   Future<void> _pickQrFromGallery(DrimFinish finish) async {
     if (_processingScan) return;
+    final l10n = DrimL10n.of(context);
     final bytes = await CustomPhotoPickerSheet.pickSingle(
       context,
       platform: widget.controller.nativePlatform,
       finish: finish,
-      title: 'เลือกรูป QR',
+      title: l10n.pickerSingleTitle,
       maxDimension: 1400,
       quality: 95,
     );
@@ -208,7 +211,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
       if (decoded == null || decoded.isEmpty) {
         if (mounted) {
           setState(() {
-            _scanError = 'ไม่พบ QR โค้ดในรูปภาพนี้';
+            _scanError = l10n.qrNoQrInPhoto;
             _processingScan = false;
           });
         }
@@ -222,7 +225,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _scanError = 'ไม่สามารถอ่าน QR จากรูปนี้ได้';
+          _scanError = l10n.qrInvalidToast;
           _processingScan = false;
         });
       }
@@ -244,18 +247,22 @@ class _QrPairScreenState extends State<QrPairScreen> {
         final me = widget.controller.identity!;
         final grp = widget.groupPass;
         final finish = widget.controller.activeFinish;
+        final l10n = DrimL10n.of(context);
         final qrUri = grp != null
             ? grp.toQrInvite().toQrInviteUri()
             : me.toQrInviteUri();
         final gutter = DrimTokens.pageGutter(context);
 
         return Scaffold(
+          backgroundColor: DrimColors.canvas,
           appBar: AppBar(
+            backgroundColor: DrimColors.canvas,
             title: Text(
-              grp != null ? grp.name : 'QR code',
+              grp != null ? grp.name : l10n.qrTitleFriend,
               style: const TextStyle(
-                fontSize: 17,
+                fontSize: 18,
                 fontWeight: FontWeight.w600,
+                letterSpacing: -0.3,
               ),
             ),
           ),
@@ -266,24 +273,23 @@ class _QrPairScreenState extends State<QrPairScreen> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 320),
                   child: Container(
-                    padding: const EdgeInsets.all(3),
+                    padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
                       color: DrimColors.surface,
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: DrimColors.hairline),
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
                     ),
                     child: Row(
                       children: [
                         Expanded(
                           child: _SegmentButton(
-                            label: grp != null ? 'Group QR' : 'My QR',
+                            label: l10n.qrTabMyPass,
                             selected: _selectedTab == 0,
                             onTap: () => _switchTab(0),
                           ),
                         ),
                         Expanded(
                           child: _SegmentButton(
-                            label: 'Scan',
+                            label: l10n.qrTabScan,
                             selected: _selectedTab == 1,
                             onTap: () => _switchTab(1),
                           ),
@@ -296,6 +302,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
               Expanded(
                 child: _selectedTab == 0
                     ? _buildCleanPassCard(
+                        l10n: l10n,
                         title: grp != null ? grp.name : me.nickname,
                         avatarBytes: grp != null
                             ? null
@@ -305,7 +312,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                         qrUri: qrUri,
                         gutter: gutter,
                       )
-                    : _buildScannerView(finish, gutter),
+                    : _buildScannerView(l10n, finish, gutter),
               ),
             ],
           ),
@@ -315,6 +322,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
   }
 
   Widget _buildCleanPassCard({
+    required DrimL10n l10n,
     required String title,
     required Uint8List? avatarBytes,
     required bool isGroup,
@@ -326,63 +334,117 @@ class _QrPairScreenState extends State<QrPairScreen> {
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 300),
+          constraints: const BoxConstraints(maxWidth: 312),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Apple Wallet-style Backstage Pass (clean matte OLED)
               RepaintBoundary(
                 key: _qrCardKey,
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(24, 26, 24, 24),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
                   decoration: BoxDecoration(
-                    color: DrimColors.surface,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: DrimColors.hairline),
+                    color: const Color(0xFF131318),
+                    borderRadius: BorderRadius.circular(28),
                   ),
                   child: Column(
                     children: [
+                      // Lanyard cutout slot
+                      Container(
+                        width: 48,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
                       DrimAvatar(
                         label: title,
                         avatarBytes: avatarBytes,
-                        size: 52,
-                        highlighted: true,
+                        size: 56,
                         finish: finish,
                         isGroup: isGroup,
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 11),
                       Text(
                         title,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
                           color: DrimColors.inkPrimary,
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(18),
+                      const SizedBox(height: 2),
+                      Text(
+                        isGroup ? l10n.qrGroupLabel : l10n.qrPersonalLabel,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: DrimColors.inkMuted,
                         ),
-                        child: QrImageView(
-                          data: qrUri,
-                          version: QrVersions.auto,
-                          size: 204,
-                          gapless: true,
-                          errorCorrectionLevel: QrErrorCorrectLevel.M,
+                      ),
+                      const SizedBox(height: 20),
+                      Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: QrImageView(
+                              data: qrUri,
+                              version: QrVersions.auto,
+                              size: 206,
+                              gapless: true,
+                              errorCorrectionLevel: QrErrorCorrectLevel.H,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: DrimBrandMark(size: 32, accent: finish.accent),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          for (var i = 0; i < 18; i++)
+                            Expanded(
+                              child: Container(
+                                height: 1,
+                                margin: const EdgeInsets.symmetric(horizontal: 2),
+                                color: Colors.white.withAlpha(24),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'DrimLink',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                          color: DrimColors.inkMuted,
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
+                    child: FilledButton.icon(
                       onPressed: _savingQr ? null : _saveQrToGallery,
                       icon: _savingQr
                           ? const SizedBox(
@@ -394,16 +456,20 @@ class _QrPairScreenState extends State<QrPairScreen> {
                               ),
                             )
                           : const Icon(Icons.download_rounded, size: 18),
-                      label: const Text(
-                        'บันทึก QR',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                      label: Text(
+                        l10n.qrSaveGallery,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(44),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: DrimColors.surfaceRaised,
                         foregroundColor: DrimColors.inkPrimary,
-                        side: const BorderSide(color: DrimColors.hairline),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusPill),
                         ),
                       ),
                     ),
@@ -413,16 +479,20 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     child: FilledButton.icon(
                       onPressed: () => _shareQrImage(title, qrUri),
                       icon: const Icon(Icons.ios_share_rounded, size: 17),
-                      label: const Text(
-                        'แชร์ QR',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                      label: Text(
+                        l10n.qrSharePass,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(44),
-                        backgroundColor: finish.accent,
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: DrimColors.inkPrimary,
                         foregroundColor: DrimColors.inkOnLight,
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusPill),
                         ),
                       ),
                     ),
@@ -432,7 +502,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
               const SizedBox(height: 10),
               DrimTouchable(
                 onTap: () => _copyInviteUri(qrUri),
-                semanticLabel: 'Copy invite link',
+                semanticLabel: l10n.qrCopyLink,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -450,9 +520,9 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        _copiedRecently ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์',
+                        _copiedRecently ? l10n.qrCopiedToast : l10n.qrCopyLink,
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w500,
                           color: DrimColors.inkSecondary,
                         ),
@@ -468,14 +538,14 @@ class _QrPairScreenState extends State<QrPairScreen> {
     );
   }
 
-  Widget _buildScannerView(DrimFinish finish, double gutter) {
+  Widget _buildScannerView(DrimL10n l10n, DrimFinish finish, double gutter) {
     return Column(
       children: [
         Expanded(
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: gutter),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(24),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -503,6 +573,20 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       ),
                     ),
                   ),
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    top: 18,
+                    child: Text(
+                      l10n.qrScanHint,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: DrimColors.inkPrimary,
+                      ),
+                    ),
+                  ),
                   if (_scanError != null)
                     Positioned(
                       left: 16,
@@ -514,8 +598,8 @@ class _QrPairScreenState extends State<QrPairScreen> {
                           vertical: 11,
                         ),
                         decoration: BoxDecoration(
-                          color: DrimColors.surface,
-                          borderRadius: BorderRadius.circular(12),
+                          color: DrimColors.surfaceRaised,
+                          borderRadius: BorderRadius.circular(14),
                           border: Border.all(color: DrimColors.danger),
                         ),
                         child: Text(
@@ -547,9 +631,9 @@ class _QrPairScreenState extends State<QrPairScreen> {
                     size: 18,
                     color: DrimColors.inkPrimary,
                   ),
-                  label: const Text(
-                    'เลือก QR จากรูปภาพ',
-                    style: TextStyle(
+                  label: Text(
+                    l10n.qrScanFromPhoto,
+                    style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
                       color: DrimColors.inkPrimary,
@@ -559,9 +643,9 @@ class _QrPairScreenState extends State<QrPairScreen> {
                 const SizedBox(width: 12),
                 TextButton(
                   onPressed: _pasteFromClipboard,
-                  child: const Text(
-                    'วางลิงก์',
-                    style: TextStyle(
+                  child: Text(
+                    l10n.qrPasteLink,
+                    style: const TextStyle(
                       fontSize: 13.5,
                       color: DrimColors.inkSecondary,
                     ),
@@ -599,8 +683,8 @@ class _SegmentButton extends StatelessWidget {
         height: 36,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? DrimColors.surfaceRaised : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          color: selected ? DrimColors.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
         ),
         child: Text(
           label,
