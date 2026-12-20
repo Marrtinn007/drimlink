@@ -235,11 +235,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -359,8 +359,30 @@ jobs:
               g = g.replace("VERSION_1_8", "VERSION_17")
               g = g.replace("VERSION_11", "VERSION_17")
               g = re.sub(r'jvmTarget\s*=\s*["\']?(1\.8|11)["\']?', 'jvmTarget = "17"', g)
+              if "checkReleaseBuilds" not in g:
+                  if candidate.suffix == ".kts":
+                      lint_block = "\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n"
+                  else:
+                      lint_block = "\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n"
+                  g = re.sub(r"(android\s*\{)", r"\1" + lint_block, g, count=1)
               candidate.write_text(g, encoding="utf-8")
               print(f"Patched {candidate}")
+
+          # Also skip lintVital tasks in third-party plugin subprojects to avoid AGP JavaDocParser crash
+          for root_gradle in [
+              pathlib.Path("android/build.gradle.kts"),
+              pathlib.Path("android/build.gradle"),
+          ]:
+              if not root_gradle.exists():
+                  continue
+              rg = root_gradle.read_text(encoding="utf-8")
+              if "lintVital" not in rg:
+                  if root_gradle.suffix == ".kts":
+                      rg += '\nsubprojects {\n    tasks.matching { it.name.contains("lintVital") }.configureEach { enabled = false }\n}\n'
+                  else:
+                      rg += '\nsubprojects {\n    tasks.matching { it.name.contains("lintVital") }.configureEach { enabled = false }\n}\n'
+                  root_gradle.write_text(rg, encoding="utf-8")
+                  print(f"Patched {root_gradle}")
           PY
 
       - name: Install Dart & Flutter dependencies
