@@ -1526,7 +1526,7 @@ class _CleanInboxTile extends StatelessWidget {
     final unread = entry.unreadCount > 0;
     final rawPrev = entry.rawPreview;
     final preview = (rawPrev != null && rawPrev.isNotEmpty)
-        ? rawPrev
+        ? _formatPreview(rawPrev, l10n)
         : (isGroup ? l10n.previewGroupCreated : l10n.previewEmptyChat);
     final lastAt =
         isGroup ? entry.group!.lastMessageAt : entry.peer!.lastMessageAt;
@@ -1630,6 +1630,21 @@ class _CleanInboxTile extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _formatPreview(String raw, DrimL10n l10n) {
+    if (raw == 'ยกเลิกข้อความแล้ว') return l10n.previewRecalled;
+    if (raw.startsWith('[หมุดนัดพบ] ')) {
+      return '${l10n.previewMeetup} · ${raw.substring('[หมุดนัดพบ] '.length)}';
+    }
+    if (raw == '[รูปภาพ]') return l10n.previewPhoto;
+    if (raw.startsWith('[รูปภาพ] ')) {
+      return '${l10n.previewPhoto} · ${raw.substring('[รูปภาพ] '.length)}';
+    }
+    if (raw.startsWith('[SOS] ')) {
+      return 'SOS · ${raw.substring('[SOS] '.length)}';
+    }
+    return raw;
   }
 
   static String _fmtInboxTime(DateTime dt, DrimL10n l10n) {
