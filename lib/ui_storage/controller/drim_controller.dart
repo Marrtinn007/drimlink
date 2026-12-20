@@ -133,8 +133,34 @@ class DrimController extends ChangeNotifier {
   List<ChatMessage> messagesForGroup(String groupId) =>
       _messagesByConv[_convKey(groupId, isGroup: true)] ?? const [];
 
-  List<GroupMember> membersForGroup(String groupId) =>
-      _membersByGroup[groupId.toLowerCase()] ?? const [];
+  List<GroupMember> membersForGroup(String groupId) {
+    final gId = groupId.toLowerCase();
+    final cached = _membersByGroup[gId] ?? const [];
+    final me = _identity;
+    if (me == null) return cached;
+
+    final myId = me.userId.toLowerCase();
+    GroupMember? existingSelf;
+    final others = <GroupMember>[];
+    for (final m in cached) {
+      if (m.userId.toLowerCase() == myId) {
+        existingSelf = m;
+      } else {
+        others.add(m);
+      }
+    }
+
+    final now = DateTime.now();
+    final selfMember = GroupMember(
+      groupId: gId,
+      userId: me.userId,
+      nickname: me.nickname,
+      avatarBytes: _localAvatarBytes,
+      joinedAt: existingSelf?.joinedAt ?? now,
+      lastSeenAt: now,
+    );
+    return [selfMember, ...others];
+  }
 
   int groupReadCountFor(String groupId, String msgId) =>
       (_groupReadCountsByGroup[groupId.toLowerCase()]?[msgId.toLowerCase()]) ??
@@ -395,7 +421,16 @@ class DrimController extends ChangeNotifier {
       _identity = await _crypto.initialize();
       _contacts = await _db.getPeersWithLatestMessage();
       _groups = await _db.getGroupsWithLatestMessage();
+      final me = _identity;
       for (final g in _groups) {
+        if (me != null) {
+          await _db.upsertGroupMember(
+            groupId: g.groupId,
+            userId: me.userId,
+            nickname: me.nickname,
+            avatarBytes: _localAvatarBytes,
+          );
+        }
         _membersByGroup[g.groupId.toLowerCase()] =
             await _db.getGroupMembers(g.groupId);
       }
@@ -466,6 +501,7 @@ class DrimController extends ChangeNotifier {
       _kPrefAvatar,
       jpegBytes != null ? base64Encode(jpegBytes) : '',
     );
+    await _syncSelfAcrossGroupRosters();
     unawaited(_broadcastProfileSyncToNearbyFriends());
   }
 
@@ -473,7 +509,24 @@ class DrimController extends ChangeNotifier {
     final updated = await _crypto.updateDisplayHandle(nickname);
     _identity = updated;
     notifyListeners();
+    await _syncSelfAcrossGroupRosters();
     unawaited(_broadcastProfileSyncToNearbyFriends());
+  }
+
+  Future<void> _syncSelfAcrossGroupRosters() async {
+    final me = _identity;
+    if (me == null) return;
+    for (final g in _groups) {
+      await _db.upsertGroupMember(
+        groupId: g.groupId,
+        userId: me.userId,
+        nickname: me.nickname,
+        avatarBytes: _localAvatarBytes,
+      );
+      _membersByGroup[g.groupId.toLowerCase()] =
+          await _db.getGroupMembers(g.groupId);
+    }
+    notifyListeners();
   }
 
   Future<void> _broadcastProfileSyncToNearbyFriends() async {
@@ -713,6 +766,15 @@ class DrimController extends ChangeNotifier {
     _messagesByConv[key] =
         await _db.getMessagesForConversation(id, isGroup: isGroup);
     if (isGroup) {
+      final me = _identity;
+      if (me != null) {
+        await _db.upsertGroupMember(
+          groupId: id,
+          userId: me.userId,
+          nickname: me.nickname,
+          avatarBytes: _localAvatarBytes,
+        );
+      }
       _membersByGroup[id.toLowerCase()] = await _db.getGroupMembers(id);
       _groupReadCountsByGroup[id.toLowerCase()] =
           await _db.getGroupReadCounts(id);
