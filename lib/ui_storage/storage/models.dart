@@ -95,6 +95,7 @@ enum ChatMessageStatus {
   queued,
   sent,
   delivered,
+  read,
   failed,
   recalled;
 
@@ -163,6 +164,8 @@ class ChatMessage {
         return 'หัวกลุ่มยุบกลุ่มแล้ว';
       case RichMessageKind.system:
         return body;
+      case RichMessageKind.readReceipt:
+        return '';
       case RichMessageKind.text:
         return body;
     }

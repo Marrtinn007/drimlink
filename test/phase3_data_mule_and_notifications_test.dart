@@ -226,6 +226,7 @@ void main() {
         RichMessageKind.groupHello,
         RichMessageKind.unsend,
         RichMessageKind.system,
+        RichMessageKind.readReceipt,
       ]) {
         expect(
           NotificationDecisionEngine.evaluate(
@@ -311,12 +312,13 @@ void main() {
       expect(parsedLegacy!.creatorId, isNull);
     });
 
-    test('RichPayloadEnvelope round-trips unsend, groupJoin, groupHello, and groupDisband', () {
+    test('RichPayloadEnvelope round-trips unsend, groupJoin, groupHello, groupDisband, and readReceipt', () {
       for (final kind in [
         RichMessageKind.unsend,
         RichMessageKind.groupJoin,
         RichMessageKind.groupHello,
         RichMessageKind.groupDisband,
+        RichMessageKind.readReceipt,
       ]) {
         final env = RichPayloadEnvelope(
           kind: kind,
@@ -329,6 +331,25 @@ void main() {
         expect(decoded.text, 'payload-123');
         expect(decoded.senderName, 'Martin');
       }
+    });
+
+    test('ephemeral readReceipt MeshPacket preserves initialTtl == 2 after decrement', () {
+      final ephemeral = _makeDummyPacket(msgByte: 42, ttl: 2);
+      final encoded = MeshPacket(
+        packetType: MeshPacketType.chat,
+        ttl: 2,
+        initialTtl: 2,
+        msgIdBytes: ephemeral.msgIdBytes,
+        senderIdBytes: ephemeral.senderIdBytes,
+        recipientIdBytes: ephemeral.recipientIdBytes,
+        nonce: ephemeral.nonce,
+        mac: ephemeral.mac,
+        ciphertext: ephemeral.ciphertext,
+      ).decrementTtl();
+      final decoded = MeshPacket.tryDecode(encoded.encode());
+      expect(decoded, isNotNull);
+      expect(decoded!.initialTtl, 2);
+      expect(decoded.ttl, 1);
     });
   });
 }

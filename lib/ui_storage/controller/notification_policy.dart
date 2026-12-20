@@ -47,6 +47,7 @@ class NotificationDecisionEngine {
       case RichMessageKind.groupHello:
       case RichMessageKind.unsend:
       case RichMessageKind.system:
+      case RichMessageKind.readReceipt:
         return null;
 
       case RichMessageKind.text:

@@ -633,6 +633,13 @@ class _ChatScreenState extends State<ChatScreen>
                                             showGroupAuthor: showAuthor,
                                             isLatestOutgoing:
                                                 msg.msgId == lastOutgoingId,
+                                            groupReadCount: widget.isGroup
+                                                ? widget.controller
+                                                    .groupReadCountFor(
+                                                    widget.group!.groupId,
+                                                    msg.msgId,
+                                                  )
+                                                : 0,
                                             onTapImage: (msg.status !=
                                                         ChatMessageStatus
                                                             .recalled &&
@@ -1537,6 +1544,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final bool tightBottom;
   final bool showGroupAuthor;
   final bool isLatestOutgoing;
+  final int groupReadCount;
   final VoidCallback? onTapImage;
   final VoidCallback? onLongPress;
   final VoidCallback? onCancelPending;
@@ -1550,6 +1558,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     required this.tightBottom,
     required this.showGroupAuthor,
     required this.isLatestOutgoing,
+    this.groupReadCount = 0,
     this.onTapImage,
     this.onLongPress,
     this.onCancelPending,
@@ -1681,6 +1690,14 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       return 'รอสัญญาณ';
     }
     if (message.status == ChatMessageStatus.failed) return 'แตะเพื่อส่งใหม่';
+    if (isLatestOutgoing &&
+        !message.isGroup &&
+        message.status == ChatMessageStatus.read) {
+      return 'อ่านแล้ว';
+    }
+    if (isLatestOutgoing && message.isGroup && groupReadCount > 0) {
+      return 'อ่านแล้ว $groupReadCount';
+    }
     if (isLatestOutgoing && message.status == ChatMessageStatus.delivered) {
       return message.hopCount > 1
           ? 'ส่งถึงแล้ว · ${message.hopCount} ฮอป'

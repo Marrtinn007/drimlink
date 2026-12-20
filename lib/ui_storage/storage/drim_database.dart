@@ -5,11 +5,11 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v4: paired friends + avatars, E2EE groups + members,
-/// rich media messages, outbox queue, and Data Mule custody buffer.
+/// Local SQLite storage v5: paired friends + avatars, E2EE groups + members,
+/// rich media messages, outbox queue, Data Mule custody buffer, and read receipts.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 4;
+  static const _dbVersion = 5;
 
   Database? _db;
 
@@ -36,6 +36,7 @@ class DrimDatabase {
         await _createGroupsTable(db);
         await _createGroupMembersTable(db);
         await _createCustodyTable(db);
+        await _createMessageReadsTable(db);
 
         await db.execute('''
           CREATE TABLE messages (
@@ -103,6 +104,9 @@ class DrimDatabase {
           await _createGroupMembersTable(db);
           await _createCustodyTable(db);
         }
+        if (oldVersion < 5) {
+          await _createMessageReadsTable(db);
+        }
       },
     );
   }
@@ -169,6 +173,22 @@ class DrimDatabase {
     await db.execute('''
       CREATE INDEX IF NOT EXISTS idx_custody_expires
       ON custody_packets (expires_at ASC)
+    ''');
+  }
+
+  Future<void> _createMessageReadsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS message_reads (
+        conversation_id TEXT NOT NULL,
+        msg_id TEXT NOT NULL,
+        reader_user_id TEXT NOT NULL,
+        read_at INTEGER NOT NULL,
+        PRIMARY KEY (msg_id, reader_user_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_message_reads_conv
+      ON message_reads (conversation_id)
     ''');
   }
 
@@ -302,7 +322,7 @@ class DrimDatabase {
           END
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -310,7 +330,7 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
@@ -422,7 +442,7 @@ class DrimDatabase {
           END
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -430,7 +450,7 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
@@ -676,6 +696,11 @@ class DrimDatabase {
         where: 'peer_user_id = ? AND is_group = 0',
         whereArgs: [id],
       );
+      await txn.delete(
+        'message_reads',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
       await txn.delete('peers', where: 'user_id = ?', whereArgs: [id]);
     });
   }
@@ -688,9 +713,118 @@ class DrimDatabase {
         where: 'peer_user_id = ? AND is_group = 1',
         whereArgs: [id],
       );
+      await txn.delete(
+        'message_reads',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
       await txn.delete('group_members', where: 'group_id = ?', whereArgs: [id]);
       await txn.delete('groups', where: 'group_id = ?', whereArgs: [id]);
     });
+  }
+
+  // MARK: - Lightweight Read Receipts
+
+  Future<void> markPeerMessagesReadUpTo({
+    required String peerUserId,
+    required String upToMsgId,
+  }) async {
+    final db = _requireDb;
+    final peerId = peerUserId.toLowerCase();
+    final targetRows = await db.query(
+      'messages',
+      columns: ['created_at'],
+      where: 'msg_id = ? AND peer_user_id = ? AND is_group = 0',
+      whereArgs: [upToMsgId.toLowerCase(), peerId],
+      limit: 1,
+    );
+    if (targetRows.isEmpty) return;
+    final cutoffMs = targetRows.first['created_at'] as int;
+    await db.update(
+      'messages',
+      {'status': ChatMessageStatus.read.name},
+      where:
+          "peer_user_id = ? AND is_group = 0 AND is_outgoing = 1 AND created_at <= ? AND status IN ('sent', 'delivered')",
+      whereArgs: [peerId, cutoffMs],
+    );
+  }
+
+  Future<void> recordGroupReadReceipt({
+    required String groupId,
+    required String upToMsgId,
+    required String readerUserId,
+    required DateTime readAt,
+  }) async {
+    final db = _requireDb;
+    final gId = groupId.toLowerCase();
+    final readerId = readerUserId.toLowerCase();
+    final readMs = readAt.millisecondsSinceEpoch;
+
+    int? cutoffMs;
+    final exact = await db.query(
+      'messages',
+      columns: ['created_at'],
+      where: 'msg_id = ? AND peer_user_id = ? AND is_group = 1',
+      whereArgs: [upToMsgId.toLowerCase(), gId],
+      limit: 1,
+    );
+    if (exact.isNotEmpty) {
+      cutoffMs = exact.first['created_at'] as int;
+    } else {
+      final latestOut = await db.query(
+        'messages',
+        columns: ['created_at'],
+        where: 'peer_user_id = ? AND is_group = 1 AND is_outgoing = 1',
+        whereArgs: [gId],
+        orderBy: 'created_at DESC',
+        limit: 1,
+      );
+      if (latestOut.isNotEmpty) {
+        cutoffMs = latestOut.first['created_at'] as int;
+      }
+    }
+    if (cutoffMs == null) return;
+
+    final outgoingRows = await db.query(
+      'messages',
+      columns: ['msg_id'],
+      where:
+          'peer_user_id = ? AND is_group = 1 AND is_outgoing = 1 AND created_at <= ?',
+      whereArgs: [gId, cutoffMs],
+      orderBy: 'created_at DESC',
+      limit: 25,
+    );
+    if (outgoingRows.isEmpty) return;
+
+    final batch = db.batch();
+    for (final r in outgoingRows) {
+      final mId = (r['msg_id'] as String).toLowerCase();
+      batch.insert(
+        'message_reads',
+        {
+          'conversation_id': gId,
+          'msg_id': mId,
+          'reader_user_id': readerId,
+          'read_at': readMs,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<Map<String, int>> getGroupReadCounts(String groupId) async {
+    final rows = await _requireDb.rawQuery('''
+      SELECT msg_id, COUNT(DISTINCT reader_user_id) AS cnt
+      FROM message_reads
+      WHERE conversation_id = ?
+      GROUP BY msg_id
+    ''', [groupId.toLowerCase()]);
+    final out = <String, int>{};
+    for (final r in rows) {
+      out[(r['msg_id'] as String).toLowerCase()] = (r['cnt'] as int?) ?? 0;
+    }
+    return out;
   }
 
   // MARK: - Data Mule Custody Buffer CRUD

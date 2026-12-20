@@ -210,7 +210,8 @@ enum RichMessageKind {
   groupJoin,
   groupHello,
   groupDisband,
-  system;
+  system,
+  readReceipt;
 
   static RichMessageKind fromWire(String? raw) {
     for (final k in RichMessageKind.values) {

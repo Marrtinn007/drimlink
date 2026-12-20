@@ -135,6 +135,7 @@ class MeshRouterService {
     required Uint8List recipientPublicKeyBytes,
     required RichPayloadEnvelope envelope,
     String? existingMsgIdHex,
+    int? ttlOverride,
   }) async {
     final me = _crypto.currentIdentity;
     if (me == null) {
@@ -163,7 +164,9 @@ class MeshRouterService {
       aad: aad,
     );
 
-    final effectiveTtl = enableMultiHopRelay ? defaultTtl : 1;
+    final effectiveTtl = ttlOverride != null
+        ? ttlOverride.clamp(1, 15)
+        : (enableMultiHopRelay ? defaultTtl : 1);
     final packet = MeshPacket(
       packetType: MeshPacketType.chat,
       ttl: effectiveTtl,
@@ -209,6 +212,7 @@ class MeshRouterService {
     required Uint8List groupSecretKeyBytes,
     required RichPayloadEnvelope envelope,
     String? existingMsgIdHex,
+    int? ttlOverride,
   }) async {
     final me = _crypto.currentIdentity;
     if (me == null) {
@@ -238,7 +242,9 @@ class MeshRouterService {
       aad: aad,
     );
 
-    final effectiveTtl = enableMultiHopRelay ? defaultTtl : 1;
+    final effectiveTtl = ttlOverride != null
+        ? ttlOverride.clamp(1, 15)
+        : (enableMultiHopRelay ? defaultTtl : 1);
     final packet = MeshPacket(
       packetType: MeshPacketType.groupChat,
       ttl: effectiveTtl,
@@ -279,11 +285,13 @@ class MeshRouterService {
     }
 
     // 2. Group Broadcast Packet: decrypt if we belong to group, forward live AND store in Data Mule!
+    // Ephemeral low-TTL control packets (initialTtl <= 2, e.g. read receipts) skip Data Mule custody.
     if (packet.packetType == MeshPacketType.groupChat) {
       await _tryDecryptGroupPacket(packet);
       if (enableMultiHopRelay && packet.ttl > 1) {
-        final decremented = packet.decrementTtl();
-        unawaited(_dataMule?.acceptCustody(decremented));
+        if (packet.initialTtl > 2) {
+          unawaited(_dataMule?.acceptCustody(packet.decrementTtl()));
+        }
         unawaited(_relayToMeshNeighbors(packet, myUserId: me.userId));
       }
       return;
@@ -298,7 +306,7 @@ class MeshRouterService {
     // 4. Addressed to someone else -> Zero-Knowledge Multi-Hop Relay + Data Mule Custody!
     if (enableMultiHopRelay && packet.ttl > 1) {
       final recipientDirect = _transport.isUserNearby(packet.recipientIdHex);
-      if (!recipientDirect) {
+      if (!recipientDirect && packet.initialTtl > 2) {
         unawaited(_dataMule?.acceptCustody(packet.decrementTtl()));
       }
       await _relayToMeshNeighbors(packet, myUserId: me.userId);
@@ -415,7 +423,8 @@ class MeshRouterService {
         );
         if (env.kind != RichMessageKind.profile &&
             env.kind != RichMessageKind.groupHello &&
-            env.kind != RichMessageKind.unsend) {
+            env.kind != RichMessageKind.unsend &&
+            env.kind != RichMessageKind.readReceipt) {
           unawaited(
             _sendDeliveryAck(
               toUserId: packet.senderIdHex,

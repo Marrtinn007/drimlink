@@ -65,6 +65,8 @@ class DrimController extends ChangeNotifier {
   String? _activeConversationKey;
   final Map<String, List<ChatMessage>> _messagesByConv = {};
   final Map<String, List<GroupMember>> _membersByGroup = {};
+  final Map<String, Map<String, int>> _groupReadCountsByGroup = {};
+  final Map<String, String> _lastReadSentByConv = {};
   final Set<String> _cancelledMsgIds = {};
   final Map<String, DateTime> _lastGroupHelloAt = {};
   final StreamController<String> _groupDisbandedController =
@@ -133,6 +135,10 @@ class DrimController extends ChangeNotifier {
 
   List<GroupMember> membersForGroup(String groupId) =>
       _membersByGroup[groupId.toLowerCase()] ?? const [];
+
+  int groupReadCountFor(String groupId, String msgId) =>
+      (_groupReadCountsByGroup[groupId.toLowerCase()]?[msgId.toLowerCase()]) ??
+      0;
 
   bool isMemberOnline(String userId) {
     final me = _identity;
@@ -259,7 +265,7 @@ class DrimController extends ChangeNotifier {
         body: 'กำลังเดินเข้าไปหา อีก 2 นาทีถึง',
         hopCount: 2,
         createdAt: todayBase.add(const Duration(minutes: 27)),
-        status: ChatMessageStatus.delivered,
+        status: ChatMessageStatus.read,
       ),
     ];
 
@@ -318,6 +324,13 @@ class DrimController extends ChangeNotifier {
       ),
     );
 
+    await _db.recordGroupReadReceipt(
+      groupId: groupCreds.groupId,
+      upToMsgId: 'cc00000000000002',
+      readerUserId: peerId,
+      readAt: todayBase.add(const Duration(minutes: 23)),
+    );
+
     _nearbyPeers = [
       NearbyBlePeer(
         peripheralId: 'sim-mint-ble',
@@ -345,6 +358,8 @@ class DrimController extends ChangeNotifier {
     await _reloadConversation(groupCreds.groupId, isGroup: true);
     _membersByGroup[groupCreds.groupId.toLowerCase()] =
         await _db.getGroupMembers(groupCreds.groupId);
+    _groupReadCountsByGroup[groupCreds.groupId.toLowerCase()] =
+        await _db.getGroupReadCounts(groupCreds.groupId);
     final mint = await _db.getPeerById(peerId);
     final grp = await _db.getGroupById(groupCreds.groupId);
     return (peer: mint!, group: grp!);
@@ -699,6 +714,8 @@ class DrimController extends ChangeNotifier {
         await _db.getMessagesForConversation(id, isGroup: isGroup);
     if (isGroup) {
       _membersByGroup[id.toLowerCase()] = await _db.getGroupMembers(id);
+      _groupReadCountsByGroup[id.toLowerCase()] =
+          await _db.getGroupReadCounts(id);
       if (_bleReceiveEnabled) {
         unawaited(_ble.syncConnectedPeers());
         final grp = await _db.getGroupById(id);
@@ -708,6 +725,68 @@ class DrimController extends ChangeNotifier {
       }
     }
     await _refreshLists();
+    unawaited(_sendReadReceiptIfNeeded(id, isGroup: isGroup));
+  }
+
+  /// Coalesced low-TTL read receipt sender: emits at most 1 tiny packet referencing
+  /// the latest incoming message ID (never queued in Data Mule custody).
+  Future<void> _sendReadReceiptIfNeeded(
+    String id, {
+    required bool isGroup,
+  }) async {
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled) return;
+    final key = _convKey(id, isGroup: isGroup);
+    final msgs = _messagesByConv[key] ?? const [];
+
+    ChatMessage? latestIncoming;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      final m = msgs[i];
+      if (!m.isOutgoing &&
+          m.kind != RichMessageKind.system &&
+          m.kind != RichMessageKind.profile &&
+          m.kind != RichMessageKind.groupHello &&
+          m.kind != RichMessageKind.readReceipt &&
+          m.status != ChatMessageStatus.recalled) {
+        latestIncoming = m;
+        break;
+      }
+    }
+    if (latestIncoming == null) return;
+    if (_lastReadSentByConv[key] == latestIncoming.msgId.toLowerCase()) return;
+
+    final env = RichPayloadEnvelope(
+      kind: RichMessageKind.readReceipt,
+      text: latestIncoming.msgId.toLowerCase(),
+      senderName: me.nickname,
+    );
+
+    try {
+      if (isGroup) {
+        final grp = await _db.getGroupById(id);
+        if (grp == null) return;
+        _lastReadSentByConv[key] = latestIncoming.msgId.toLowerCase();
+        await _router.sendGroupEnvelope(
+          groupId: grp.groupId,
+          groupSecretKeyBytes: grp.secretKeyBytes,
+          envelope: env,
+          ttlOverride: 2,
+        );
+      } else {
+        final peer = await _db.getPeerById(id);
+        if (peer == null) return;
+        _lastReadSentByConv[key] = latestIncoming.msgId.toLowerCase();
+        await _router.sendDirectEnvelope(
+          recipientUserId: peer.userId,
+          recipientPublicKeyBytes: peer.publicKeyBytes,
+          envelope: env,
+          ttlOverride: 2,
+        );
+      }
+    } catch (_) {
+      // Best-effort ephemeral receipt; allow retry next time user opens chat
+      _lastReadSentByConv.remove(key);
+    }
   }
 
   void closeConversation(String id, {required bool isGroup}) {
@@ -721,6 +800,7 @@ class DrimController extends ChangeNotifier {
     final id = peerUserId.toLowerCase();
     await _db.deletePeerAndHistory(id);
     _messagesByConv.remove(_convKey(id, isGroup: false));
+    _lastReadSentByConv.remove(_convKey(id, isGroup: false));
     await _refreshLists();
   }
 
@@ -729,6 +809,8 @@ class DrimController extends ChangeNotifier {
     await _db.deleteGroupAndHistory(id);
     _messagesByConv.remove(_convKey(id, isGroup: true));
     _membersByGroup.remove(id);
+    _groupReadCountsByGroup.remove(id);
+    _lastReadSentByConv.remove(_convKey(id, isGroup: true));
     await _refreshLists();
   }
 
@@ -1056,6 +1138,31 @@ class DrimController extends ChangeNotifier {
       return;
     }
 
+    // Handle ephemeral Read Receipt control packet
+    if (env.kind == RichMessageKind.readReceipt) {
+      final targetId = env.text.trim().toLowerCase();
+      if (targetId.isNotEmpty) {
+        if (isGroup) {
+          await _db.recordGroupReadReceipt(
+            groupId: convId,
+            upToMsgId: targetId,
+            readerUserId: senderId,
+            readAt: incoming.receivedAt,
+          );
+          _groupReadCountsByGroup[convId] =
+              await _db.getGroupReadCounts(convId);
+          notifyListeners();
+        } else {
+          await _db.markPeerMessagesReadUpTo(
+            peerUserId: senderId,
+            upToMsgId: targetId,
+          );
+          await _reloadConversation(senderId, isGroup: false);
+        }
+      }
+      return;
+    }
+
     // Handle silent group member hello
     if (env.kind == RichMessageKind.groupHello && isGroup) {
       notifyListeners();
@@ -1130,6 +1237,11 @@ class DrimController extends ChangeNotifier {
       await _db.incrementUnread(convId, isGroup: isGroup);
     }
     await _reloadConversation(convId, isGroup: isGroup);
+
+    final inForeground = await _ble.nativePlatform.isAppInForeground();
+    if (_activeConversationKey == key && inForeground) {
+      unawaited(_sendReadReceiptIfNeeded(convId, isGroup: isGroup));
+    }
 
     GroupRoom? grp;
     if (isGroup) {
