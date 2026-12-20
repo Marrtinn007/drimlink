@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -372,6 +373,89 @@ class DrimDatabase {
       await txn.delete('custody_packets');
       await txn.delete('app_prefs');
     });
+    try {
+      await _requireDb.execute('VACUUM');
+    } catch (_) {}
+  }
+
+  /// Measures on-device SQLite storage broken down by photos, voice notes, and relay custody.
+  Future<DrimStorageStats> getStorageStats() async {
+    var dbFileBytes = 0;
+    try {
+      final dbFolder = await getDatabasesPath();
+      final f = File(p.join(dbFolder, _dbName));
+      if (await f.exists()) {
+        dbFileBytes = await f.length();
+      }
+    } catch (_) {}
+
+    final msgRows = await _requireDb.rawQuery('''
+      SELECT
+        COUNT(*) AS msg_cnt,
+        COALESCE(SUM(CASE WHEN image_bytes IS NOT NULL THEN 1 ELSE 0 END), 0) AS img_cnt,
+        COALESCE(SUM(CASE WHEN image_bytes IS NOT NULL THEN LENGTH(image_bytes) ELSE 0 END), 0) AS img_bytes,
+        COALESCE(SUM(CASE WHEN audio_bytes IS NOT NULL THEN 1 ELSE 0 END), 0) AS aud_cnt,
+        COALESCE(SUM(CASE WHEN audio_bytes IS NOT NULL THEN LENGTH(audio_bytes) ELSE 0 END), 0) AS aud_bytes
+      FROM messages
+    ''');
+
+    final custody = await getCustodyStats();
+    if (msgRows.isEmpty) {
+      return DrimStorageStats(
+        dbFileBytes: dbFileBytes,
+        custodyBytes: custody.totalBytes,
+        custodyCount: custody.count,
+      );
+    }
+    final r = msgRows.first;
+    return DrimStorageStats(
+      dbFileBytes: dbFileBytes,
+      messageCount: (r['msg_cnt'] as int?) ?? 0,
+      photoCount: (r['img_cnt'] as int?) ?? 0,
+      photoBytes: (r['img_bytes'] as int?) ?? 0,
+      voiceCount: (r['aud_cnt'] as int?) ?? 0,
+      voiceBytes: (r['aud_bytes'] as int?) ?? 0,
+      custodyBytes: custody.totalBytes,
+      custodyCount: custody.count,
+    );
+  }
+
+  /// Deletes messages (and embedded photos/voice notes) older than [retentionDays] and compacts SQLite.
+  Future<int> pruneExpiredMessages({required int retentionDays}) async {
+    if (retentionDays <= 0) return 0;
+    final cutoffMs = DateTime.now()
+        .subtract(Duration(days: retentionDays))
+        .millisecondsSinceEpoch;
+    final deleted = await _requireDb.delete(
+      'messages',
+      where: 'created_at < ?',
+      whereArgs: [cutoffMs],
+    );
+    await _requireDb.delete(
+      'message_reads',
+      where: 'read_at < ?',
+      whereArgs: [cutoffMs],
+    );
+    if (deleted > 0) {
+      try {
+        await _requireDb.execute('VACUUM');
+      } catch (_) {}
+    }
+    return deleted;
+  }
+
+  /// Removes all stored photos & voice notes while preserving friends, groups, and text chats.
+  Future<int> clearAllMediaBlobs() async {
+    final deleted = await _requireDb.delete(
+      'messages',
+      where: 'image_bytes IS NOT NULL OR audio_bytes IS NOT NULL',
+    );
+    if (deleted > 0) {
+      try {
+        await _requireDb.execute('VACUUM');
+      } catch (_) {}
+    }
+    return deleted;
   }
 
   Future<void> updatePeerProfile({

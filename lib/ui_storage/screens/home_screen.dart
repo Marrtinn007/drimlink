@@ -18,6 +18,7 @@ import 'friends_screen.dart';
 import 'guide_info_screen.dart';
 import 'public_mesh_screen.dart';
 import 'qr_pair_screen.dart';
+import 'storage_screen.dart';
 
 /// DrimLink v3 Clean Matte OLED 3-tab shell:
 /// - Tab 0: Chats (borderless inbox, NO Notes row, NO hex IDs/dBm)
@@ -1589,6 +1590,21 @@ class _HomeScreenState extends State<HomeScreen> {
                         trailingText: _currentLanguageLabel(l10n),
                         onTap: () => _showLanguagePicker(context),
                       ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.storage_rounded,
+                        title: l10n.settingStorage,
+                        trailingText:
+                            '${DrimStorageStats.formatBytes(controller.storageStats.dbFileBytes)} · ${l10n.retentionShort(controller.retentionDays)}',
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  StorageScreen(controller: controller),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -1647,7 +1663,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 22),
 
-                // Privacy & Security
+                // Privacy & Security (with integrated Panic Wipe row)
                 DrimSectionHeader(title: l10n.sectionPrivacy),
                 Container(
                   decoration: BoxDecoration(
@@ -1679,68 +1695,61 @@ class _HomeScreenState extends State<HomeScreen> {
                         value: controller.hideScreenInAppSwitcher,
                         onChanged: controller.setHideScreenInAppSwitcher,
                       ),
+                      const DrimDivider(indent: 52),
+                      InkWell(
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(DrimTokens.radiusCard),
+                        ),
+                        onTap: () => _confirmPanicWipe(context),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 30,
+                                height: 30,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: DrimColors.danger.withAlpha(32),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: const Icon(
+                                  Icons.delete_forever_rounded,
+                                  size: 17,
+                                  color: DrimColors.danger,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l10n.panicWipeTitle,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: DrimColors.danger,
+                                      ),
+                                    ),
+                                    Text(
+                                      l10n.panicWipeSub,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: DrimColors.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-
-                // Danger Zone (Panic Wipe)
-                DrimSectionHeader(title: l10n.sectionDanger),
-                Container(
-                  decoration: BoxDecoration(
-                    color: DrimColors.surface,
-                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-                    onTap: () => _confirmPanicWipe(context),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 14,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 30,
-                            height: 30,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: DrimColors.danger.withAlpha(32),
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: const Icon(
-                              Icons.delete_forever_rounded,
-                              size: 17,
-                              color: DrimColors.danger,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  l10n.panicWipeTitle,
-                                  style: const TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: DrimColors.danger,
-                                  ),
-                                ),
-                                Text(
-                                  l10n.panicWipeSub,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: DrimColors.inkMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ),
                 ],

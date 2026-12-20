@@ -39,6 +39,7 @@ class DrimController extends ChangeNotifier {
   static const _kPrefHidePreviews = 'hide_notification_previews_v1';
   static const _kPrefHideSwitcher = 'hide_app_switcher_v1';
   static const _kPrefWifiBurst = 'wifi_burst_enabled_v1';
+  static const _kPrefRetentionDays = 'message_retention_days_v1';
 
   /// Fixed deterministic room ID & key for Nearby public `#mesh` broadcast chat.
   static const String publicMeshGroupId = '0000000000000001';
@@ -65,6 +66,8 @@ class DrimController extends ChangeNotifier {
   bool _hideNotificationPreviews = false;
   bool _hideScreenInAppSwitcher = false;
   String _appLanguage = 'system'; // 'system' | 'en' | 'th'
+  int _retentionDays = 30; // 0 = never, 1 = 24h, 7 = 7d, 30 = 30d
+  DrimStorageStats _storageStats = const DrimStorageStats();
   bool _reduceTransparency = false;
   bool _reduceMotion = false;
   int _relayedCount = 0;
@@ -152,6 +155,8 @@ class DrimController extends ChangeNotifier {
   bool get hideNotificationPreviews => _hideNotificationPreviews;
   bool get hideScreenInAppSwitcher => _hideScreenInAppSwitcher;
   String get appLanguage => _appLanguage;
+  int get retentionDays => _retentionDays;
+  DrimStorageStats get storageStats => _storageStats;
   ui.Locale? get localeOverride {
     if (_appLanguage == 'th') return const ui.Locale('th');
     if (_appLanguage == 'en') return const ui.Locale('en');
@@ -505,6 +510,17 @@ class DrimController extends ChangeNotifier {
         _appLanguage = 'system';
       }
 
+      final retRaw = int.tryParse((await _db.getPref(_kPrefRetentionDays)) ?? '');
+      if (retRaw == 0 || retRaw == 1 || retRaw == 7 || retRaw == 30) {
+        _retentionDays = retRaw!;
+      } else {
+        _retentionDays = 30;
+      }
+      if (_retentionDays > 0) {
+        await _db.pruneExpiredMessages(retentionDays: _retentionDays);
+      }
+      _storageStats = await _db.getStorageStats();
+
       _relayedCount =
           int.tryParse((await _db.getPref(_kPrefRelayed)) ?? '') ?? 0;
       _sparkBalance =
@@ -613,6 +629,33 @@ class DrimController extends ChangeNotifier {
     _appLanguage = code;
     notifyListeners();
     await _db.setPref(_kPrefLanguage, code);
+  }
+
+  Future<void> refreshStorageStats() async {
+    _storageStats = await _db.getStorageStats();
+    notifyListeners();
+  }
+
+  Future<int> setRetentionDays(int days) async {
+    if (days != 0 && days != 1 && days != 7 && days != 30) return 0;
+    _retentionDays = days;
+    await _db.setPref(_kPrefRetentionDays, '$days');
+    var pruned = 0;
+    if (days > 0) {
+      pruned = await _db.pruneExpiredMessages(retentionDays: days);
+    }
+    _messagesByConv.clear();
+    _storageStats = await _db.getStorageStats();
+    await _refreshLists();
+    return pruned;
+  }
+
+  Future<int> clearStoredMedia() async {
+    final removed = await _db.clearAllMediaBlobs();
+    _messagesByConv.clear();
+    _storageStats = await _db.getStorageStats();
+    await _refreshLists();
+    return removed;
   }
 
   Future<void> blockPeer(String userId) async {
@@ -731,6 +774,8 @@ class DrimController extends ChangeNotifier {
     _hideNotificationPreviews = false;
     _hideScreenInAppSwitcher = false;
     _appLanguage = 'system';
+    _retentionDays = 30;
+    _storageStats = const DrimStorageStats();
     _relayedCount = 0;
     _sparkBalance = 25;
     _activeConversationKey = null;

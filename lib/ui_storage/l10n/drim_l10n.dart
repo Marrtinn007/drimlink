@@ -161,6 +161,8 @@ class DrimL10n {
   String get spotDialogMeetupTitle => t('Meetup spot', 'หมุดนัดพบ');
   String get spotDialogSosTitle => t('SOS alert', 'แจ้งฉุกเฉิน SOS');
   String get spotNoteHint => t('Note (optional)', 'หมายเหตุ (ไม่บังคับ)');
+  String get spotLocationHint =>
+      t('Spot or zone (e.g. Gate B)', 'ตำแหน่งหรือโซน (เช่น หน้าเวที)');
   String get spotEmergencyFallback => t('Emergency', 'แจ้งฉุกเฉิน');
   String get spotMeetupFallback => t('Meetup', 'จุดนัดพบ');
   String get copyMessage => t('Copy message', 'คัดลอกข้อความ');
@@ -182,8 +184,12 @@ class DrimL10n {
       );
   String get cancelShort => t('Cancel', 'ยกเลิก');
   String get statusSending => t('Sending…', 'กำลังส่ง…');
-  String get statusQueued => t('Waiting for signal', 'รอสัญญาณ');
-  String get statusFailed => t('Tap to retry', 'แตะเพื่อส่งใหม่');
+  String get statusQueued =>
+      t('Waiting · recipient offline', 'รอส่ง · อีกฝ่ายออฟไลน์');
+  String get statusSentAwaitingDelivery =>
+      t('Sent · awaiting delivery', 'ส่งออกแล้ว · รอถึงปลายทาง');
+  String get statusSentGroup => t('Sent to mesh', 'ส่งเข้าเมชแล้ว');
+  String get statusFailed => t('Failed · tap to retry', 'ส่งไม่สำเร็จ · แตะลองใหม่');
   String get statusRead => t('Read', 'อ่านแล้ว');
   String statusReadBy(int count) =>
       isThai ? 'อ่านแล้ว $count' : 'Read by $count';
@@ -366,10 +372,70 @@ class DrimL10n {
   // ---- Settings Sections & New Controls ----
   String get segmentSettings => t('Settings', 'ตั้งค่า');
   String get segmentInfo => t('Info', 'คู่มือ');
-  String get sectionPeople => t('People & language', 'เพื่อนและภาษา');
+  String get sectionPeople => t('Contacts & general', 'เพื่อนและทั่วไป');
   String get sectionRadio => t('Radio & transport', 'วิทยุและการรับส่ง');
   String get sectionPrivacy => t('Privacy & security', 'ความเป็นส่วนตัวและความปลอดภัย');
   String get sectionDanger => t('Reset & wipe', 'ล้างข้อมูลฉุกเฉิน');
+
+  // ---- Storage & Auto-Delete ----
+  String get settingStorage => t('Storage & auto-delete', 'พื้นที่จัดเก็บ & วันหมดอายุ');
+  String get storageScreenTitle => t('Storage & auto-delete', 'พื้นที่จัดเก็บข้อมูล');
+  String get storageUsedTotal => t('App data on this device', 'พื้นที่แอปบนเครื่องนี้');
+  String get storageWhereNote => t(
+        'All messages, photos, and voice notes stay encrypted inside this device only — never uploaded to any server or saved to Photos unless you tap Save.',
+        'ข้อความ รูปภาพ และเสียงทั้งหมดเก็บเข้ารหัสไว้ในเครื่องนี้เท่านั้น ไม่มีการส่งขึ้นเซิร์ฟเวอร์ และไม่บันทึกลงคลังภาพจนกว่าคุณจะกดบันทึก',
+      );
+  String get storagePhotosLabel => t('Photos', 'รูปภาพ');
+  String get storageVoiceLabel => t('Voice notes', 'ข้อความเสียง');
+  String get storageChatsRelayLabel => t('Chats & relay buffer', 'ข้อความและแคชส่งต่อ');
+  String get storageAutoDeleteTitle =>
+      t('Auto-delete old messages', 'ลบข้อความและสื่ออัตโนมัติ');
+  String get storageAutoDeleteSub => t(
+        'Automatically removes expired messages, photos, and voice notes to keep app size small.',
+        'ลบข้อความ รูปภาพ และเสียงที่ครบกำหนดอัตโนมัติเพื่อไม่ให้กินพื้นที่เครื่อง',
+      );
+  String retentionOption(int days) {
+    switch (days) {
+      case 1:
+        return t('24 hours', '24 ชั่วโมง');
+      case 7:
+        return t('7 days', '7 วัน');
+      case 30:
+        return t('30 days', '30 วัน');
+      default:
+        return t('Never', 'เก็บตลอด');
+    }
+  }
+
+  String retentionShort(int days) {
+    switch (days) {
+      case 1:
+        return t('24h', '1 วัน');
+      case 7:
+        return t('7d', '7 วัน');
+      case 30:
+        return t('30d', '30 วัน');
+      default:
+        return t('Off', 'ไม่ลบ');
+    }
+  }
+
+  String get clearMediaTitle =>
+      t('Clear photos & voice notes', 'ล้างรูปภาพและข้อความเสียง');
+  String get clearMediaSub => t(
+        'Frees space immediately while keeping your friends, groups, and text chats.',
+        'คืนพื้นที่ทันทีโดยยังเก็บรายชื่อเพื่อน กลุ่ม และข้อความตัวอักษรไว้',
+      );
+  String get clearMediaConfirmTitle =>
+      t('Clear all photos & voice notes?', 'ล้างรูปภาพและเสียงทั้งหมด?');
+  String get clearMediaConfirmBody => t(
+        'Removes all stored photos and voice clips from DrimLink on this device. Your friends and text messages stay intact.',
+        'ลบรูปภาพและข้อความเสียงทั้งหมดออกจาก DrimLink บนเครื่องนี้ รายชื่อเพื่อนและข้อความตัวอักษรยังอยู่ครบ',
+      );
+  String clearMediaDone(int count) => t(
+        'Cleared $count media items',
+        'ล้างไฟล์สื่อแล้ว $count รายการ',
+      );
 
   String get settingWifiBurst => t('P2P Wi-Fi Burst', 'เร่งความเร็ว Wi-Fi P2P');
   String settingWifiBurstSub(int peers, int bursts) => t(
@@ -477,8 +543,8 @@ class DrimL10n {
       );
   String get infoGuideGesturesTitle => t('Chat gestures', 'ท่าทางใช้งานในแชท');
   String get infoGuideGesturesBody => t(
-        'Swipe left on bubbles to peek send times. Swipe right on a bubble to reply. Swipe from the left edge to go back.',
-        'ปัดซ้ายค้างที่แชทเพื่อดูเวลาส่ง · ปัดขวาที่ข้อความเพื่อตอบกลับ · ปัดจากขอบซ้ายสุดเพื่อย้อนกลับ',
+        'Swipe right on incoming bubbles or left on your own bubble to reply. Swipe left on empty space to peek send times. Swipe from the left edge to go back.',
+        'ปัดขวาที่ข้อความเพื่อน หรือปัดซ้ายที่ข้อความตัวเองเพื่อตอบกลับ · ปัดซ้ายพื้นที่ว่างเพื่อดูเวลาส่ง · ปัดขอบซ้ายเพื่อย้อนกลับ',
       );
 
   String get infoPrivacyE2eeTitle => t('End-to-end encrypted', 'เข้ารหัสต้นทางถึงปลายทาง');

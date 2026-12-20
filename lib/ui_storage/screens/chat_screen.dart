@@ -740,6 +740,20 @@ class _ChatScreenState extends State<ChatScreen>
           for (var i = 0; i < messages.length; i++)
             messages[i].msgId: messages.length - 1 - i,
         };
+        final messageById = <String, ChatMessage>{
+          for (final m in messages) m.msgId.toLowerCase(): m,
+        };
+        final livePeerAvatarBytes = widget.peer != null
+            ? (widget.controller.findContact(widget.peer!.userId)?.avatarBytes ??
+                widget.peer?.avatarBytes)
+            : null;
+        final groupMemberById = widget.isGroup
+            ? <String, GroupMember>{
+                for (final m in widget.controller
+                    .membersForGroup(widget.group!.groupId))
+                  m.userId.toLowerCase(): m,
+              }
+            : const <String, GroupMember>{};
 
         // Precompute swipeable image viewer list
         final imageMessages = messages
@@ -918,6 +932,16 @@ class _ChatScreenState extends State<ChatScreen>
                                     itemBuilder: (context, index) {
                                     final msgIndex = messages.length - 1 - index;
                                     final msg = messages[msgIndex];
+                                    final replyTarget = msg.replyToMsgId != null
+                                        ? messageById[
+                                            msg.replyToMsgId!.toLowerCase()]
+                                        : null;
+                                    final replyImageProvider = (replyTarget !=
+                                                null &&
+                                            replyTarget.status !=
+                                                ChatMessageStatus.recalled)
+                                        ? _imageProviderFor(replyTarget)
+                                        : null;
                                     final prev = msgIndex > 0
                                         ? messages[msgIndex - 1]
                                         : null;
@@ -930,6 +954,13 @@ class _ChatScreenState extends State<ChatScreen>
                                       current: msg.createdAt,
                                       l10n: l10n,
                                     );
+                                    final nextSeparator = next != null
+                                        ? _computeTimeSeparator(
+                                            previous: msg.createdAt,
+                                            current: next.createdAt,
+                                            l10n: l10n,
+                                          )
+                                        : null;
 
                                     final groupedWithPrev = prev != null &&
                                         separator == null &&
@@ -942,6 +973,7 @@ class _ChatScreenState extends State<ChatScreen>
                                             3;
 
                                     final groupedWithNext = next != null &&
+                                        nextSeparator == null &&
                                         next.kind != RichMessageKind.system &&
                                         next.isOutgoing == msg.isOutgoing &&
                                         next.senderUserId == msg.senderUserId &&
@@ -957,6 +989,24 @@ class _ChatScreenState extends State<ChatScreen>
                                                 msg.senderUserId ||
                                             separator != null);
 
+                                    final senderKey =
+                                        msg.senderUserId?.toLowerCase();
+                                    final incomingAvatarBytes = !msg.isOutgoing
+                                        ? (widget.isGroup
+                                            ? (senderKey != null
+                                                ? (groupMemberById[senderKey]
+                                                        ?.avatarBytes ??
+                                                    widget.controller
+                                                        .findContact(senderKey)
+                                                        ?.avatarBytes)
+                                                : null)
+                                            : livePeerAvatarBytes)
+                                        : null;
+                                    final incomingAvatarLabel =
+                                        msg.senderName ?? widget.displayName;
+                                    final showIncomingAvatar =
+                                        !msg.isOutgoing && !groupedWithNext;
+
                                       return Column(
                                         key: ValueKey<String>(msg.msgId),
                                         crossAxisAlignment:
@@ -966,6 +1016,103 @@ class _ChatScreenState extends State<ChatScreen>
                                             _TimeSeparatorHeader(info: separator),
                                           if (msg.kind == RichMessageKind.system)
                                             _SystemEventPill(text: msg.body)
+                                          else if (msg.isOutgoing)
+                                            _SwipeRevealMessageRow(
+                                              message: msg,
+                                              finish: finish,
+                                              l10n: l10n,
+                                              myNickname: widget.controller
+                                                  .identity?.nickname,
+                                              peerFallbackName:
+                                                  widget.displayName,
+                                              highlighted:
+                                                  _highlightedMsgId ==
+                                                      msg.msgId.toLowerCase(),
+                                              imageProvider:
+                                                  _imageProviderFor(msg),
+                                              replyImageProvider:
+                                                  replyImageProvider,
+                                              canSwipeReplySelf: msg.status !=
+                                                  ChatMessageStatus.recalled,
+                                              reduceMotion: widget
+                                                  .controller.reduceMotion,
+                                              onSwipeReplySelf: () =>
+                                                  _startReply(msg),
+                                              revealOffset: _revealOffset,
+                                              maxRevealWidth: _maxRevealWidth,
+                                              groupedWithPrev: groupedWithPrev,
+                                              tightBottom: groupedWithNext,
+                                              showGroupAuthor: showAuthor,
+                                              isLatestOutgoing:
+                                                  msg.msgId == lastOutgoingId,
+                                              groupReadCount: widget.isGroup
+                                                  ? widget.controller
+                                                      .groupReadCountFor(
+                                                      widget.group!.groupId,
+                                                      msg.msgId,
+                                                    )
+                                                  : 0,
+                                              onTapReplyQuote: (targetId) =>
+                                                  _onTapReplyQuote(
+                                                targetId,
+                                                messages,
+                                              ),
+                                              onTapImage: (msg.status !=
+                                                          ChatMessageStatus
+                                                              .recalled &&
+                                                      msg.imageBytes != null &&
+                                                      msg.imageBytes!
+                                                          .isNotEmpty)
+                                                  ? () => _openIgPhotoViewer(
+                                                        context,
+                                                        imageMessages,
+                                                        msg.msgId,
+                                                      )
+                                                  : null,
+                                              isPlayingVoice: widget.controller
+                                                      .playingVoiceMsgId ==
+                                                  msg.msgId.toLowerCase(),
+                                              onToggleVoice: (msg.status !=
+                                                          ChatMessageStatus
+                                                              .recalled &&
+                                                      msg.audioBytes != null &&
+                                                      msg.audioBytes!
+                                                          .isNotEmpty)
+                                                  ? () => widget.controller
+                                                      .togglePlayVoice(
+                                                        msg.msgId,
+                                                        msg.audioBytes!,
+                                                      )
+                                                  : null,
+                                              onLongPress: () =>
+                                                  _showMessageActions(
+                                                      context, msg),
+                                              onCancelPending: (msg
+                                                          .isOutgoing &&
+                                                      (msg.status ==
+                                                              ChatMessageStatus
+                                                                  .sending ||
+                                                          msg.status ==
+                                                              ChatMessageStatus
+                                                                  .queued))
+                                                  ? () => widget.controller
+                                                      .cancelOrUnsendMessage(
+                                                          msg)
+                                                  : null,
+                                              onRetry: (msg.status ==
+                                                          ChatMessageStatus
+                                                              .failed ||
+                                                      msg.status ==
+                                                          ChatMessageStatus
+                                                              .queued ||
+                                                      (!msg.isGroup &&
+                                                          msg.status ==
+                                                              ChatMessageStatus
+                                                                  .sent))
+                                                  ? () => widget.controller
+                                                      .retryMessage(msg)
+                                                  : null,
+                                            )
                                           else
                                             _SwipeableMessageItem(
                                               canReply: msg.status !=
@@ -993,6 +1140,14 @@ class _ChatScreenState extends State<ChatScreen>
                                                         msg.msgId.toLowerCase(),
                                                 imageProvider:
                                                     _imageProviderFor(msg),
+                                                replyImageProvider:
+                                                    replyImageProvider,
+                                                showIncomingAvatar:
+                                                    showIncomingAvatar,
+                                                incomingAvatarLabel:
+                                                    incomingAvatarLabel,
+                                                incomingAvatarBytes:
+                                                    incomingAvatarBytes,
                                                 revealOffset: _revealOffset,
                                                 maxRevealWidth: _maxRevealWidth,
                                                 groupedWithPrev:
@@ -1046,18 +1201,7 @@ class _ChatScreenState extends State<ChatScreen>
                                                 onLongPress: () =>
                                                     _showMessageActions(
                                                         context, msg),
-                                                onCancelPending: (msg
-                                                            .isOutgoing &&
-                                                        (msg.status ==
-                                                                ChatMessageStatus
-                                                                    .sending ||
-                                                            msg.status ==
-                                                                ChatMessageStatus
-                                                                    .queued))
-                                                    ? () => widget.controller
-                                                        .cancelOrUnsendMessage(
-                                                            msg)
-                                                    : null,
+                                                onCancelPending: null,
                                                 onRetry: (msg.status ==
                                                             ChatMessageStatus
                                                                 .failed ||
@@ -1128,6 +1272,8 @@ class _ChatScreenState extends State<ChatScreen>
                                             _replyingTo!,
                                             l10n,
                                           ),
+                                          thumbnailProvider:
+                                              _imageProviderFor(_replyingTo!),
                                           accent: finish.accent,
                                           gutter: gutter,
                                           onCancel: _clearReply,
@@ -2413,6 +2559,7 @@ class _SwipeableMessageItemState extends State<_SwipeableMessageItem>
 class _ComposerReplyBar extends StatelessWidget {
   final String title;
   final String preview;
+  final ImageProvider? thumbnailProvider;
   final Color accent;
   final double gutter;
   final VoidCallback onCancel;
@@ -2420,6 +2567,7 @@ class _ComposerReplyBar extends StatelessWidget {
   const _ComposerReplyBar({
     required this.title,
     required this.preview,
+    this.thumbnailProvider,
     required this.accent,
     required this.gutter,
     required this.onCancel,
@@ -2437,12 +2585,25 @@ class _ComposerReplyBar extends StatelessWidget {
         children: [
           Container(
             width: 2.5,
-            height: 32,
+            height: 36,
             decoration: BoxDecoration(
               color: accent,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
+          if (thumbnailProvider != null) ...[
+            const SizedBox(width: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image(
+                image: thumbnailProvider!,
+                width: 36,
+                height: 36,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+              ),
+            ),
+          ],
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -2495,6 +2656,13 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final String peerFallbackName;
   final bool highlighted;
   final ImageProvider? imageProvider;
+  final ImageProvider? replyImageProvider;
+  final bool showIncomingAvatar;
+  final String? incomingAvatarLabel;
+  final Uint8List? incomingAvatarBytes;
+  final bool canSwipeReplySelf;
+  final bool reduceMotion;
+  final VoidCallback? onSwipeReplySelf;
   final double revealOffset;
   final double maxRevealWidth;
   final bool groupedWithPrev;
@@ -2518,6 +2686,13 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     required this.peerFallbackName,
     this.highlighted = false,
     this.imageProvider,
+    this.replyImageProvider,
+    this.showIncomingAvatar = false,
+    this.incomingAvatarLabel,
+    this.incomingAvatarBytes,
+    this.canSwipeReplySelf = false,
+    this.reduceMotion = false,
+    this.onSwipeReplySelf,
     required this.revealOffset,
     required this.maxRevealWidth,
     required this.groupedWithPrev,
@@ -2563,6 +2738,54 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     final hasReply = message.replyToMsgId != null &&
         message.replyToMsgId!.isNotEmpty &&
         message.status != ChatMessageStatus.recalled;
+    const double incomingLane = 36.0; // 28px avatar + 8px gap
+
+    Widget bubbleCore = GestureDetector(
+      onLongPress: onLongPress,
+      child: _CleanBubbleBody(
+        message: message,
+        finish: finish,
+        l10n: l10n,
+        imageProvider: imageProvider,
+        groupedWithPrev: hasReply ? false : groupedWithPrev,
+        groupedWithNext: tightBottom,
+        onTapImage: onTapImage,
+        isPlayingVoice: isPlayingVoice,
+        onToggleVoice: onToggleVoice,
+        onRetry: onRetry,
+      ),
+    );
+
+    if (isMe && canSwipeReplySelf && onSwipeReplySelf != null) {
+      bubbleCore = _OutgoingBubbleSwipeReply(
+        reduceMotion: reduceMotion,
+        onSwipeReply: onSwipeReplySelf!,
+        child: bubbleCore,
+      );
+    }
+
+    final Widget alignedBubble = isMe
+        ? bubbleCore
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: showIncomingAvatar
+                    ? DrimAvatar(
+                        label: incomingAvatarLabel ?? peerFallbackName,
+                        avatarBytes: incomingAvatarBytes,
+                        size: 28,
+                        finish: finish,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 8),
+              Flexible(child: bubbleCore),
+            ],
+          );
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
@@ -2582,7 +2805,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         children: [
           if (showGroupAuthor && message.senderName != null && !hasReply)
             Padding(
-              padding: const EdgeInsets.only(left: 14, bottom: 3),
+              padding: const EdgeInsets.only(left: incomingLane + 10, bottom: 3),
               child: Text(
                 message.senderName!,
                 style: const TextStyle(
@@ -2597,7 +2820,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
               offset: Offset(bubbleShift, 0),
               child: Padding(
                 padding: EdgeInsets.only(
-                  left: isMe ? 0 : 6,
+                  left: isMe ? 0 : incomingLane + 2,
                   right: isMe ? 6 : 0,
                   bottom: 4,
                 ),
@@ -2623,61 +2846,117 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                       onTap: onTapReplyQuote != null
                           ? () => onTapReplyQuote!(message.replyToMsgId!)
                           : null,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          if (!isMe) ...[
-                            Container(
-                              width: 2.5,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withAlpha(55),
-                                borderRadius: BorderRadius.circular(2),
+                      child: replyImageProvider != null
+                          ? IntrinsicHeight(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (!isMe) ...[
+                                    Container(
+                                      width: 3,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withAlpha(65),
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 68,
+                                        minHeight: 68,
+                                        maxWidth: 112,
+                                        maxHeight: 152,
+                                      ),
+                                      child: Stack(
+                                        fit: StackFit.passthrough,
+                                        children: [
+                                          Image(
+                                            image: replyImageProvider!,
+                                            fit: BoxFit.cover,
+                                            gaplessPlayback: true,
+                                          ),
+                                          Positioned.fill(
+                                            child: ColoredBox(
+                                              color:
+                                                  Colors.black.withAlpha(78),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (isMe) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      width: 3,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withAlpha(65),
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth:
-                                  MediaQuery.sizeOf(context).width * 0.62,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF16161C),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Text(
-                                (message.replyToPreview ?? '').isNotEmpty
-                                    ? message.replyToPreview!
-                                    : l10n.previewEmptyChat,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: DrimColors.inkSecondary,
+                            )
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                if (!isMe) ...[
+                                  Container(
+                                    width: 2.5,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withAlpha(55),
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth:
+                                        MediaQuery.sizeOf(context).width * 0.60,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 7,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF16161C),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: Text(
+                                      (message.replyToPreview ?? '').isNotEmpty
+                                          ? message.replyToPreview!
+                                          : l10n.previewEmptyChat,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: DrimColors.inkSecondary,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                if (isMe) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    width: 2.5,
+                                    height: 26,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withAlpha(55),
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                          ),
-                          if (isMe) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 2.5,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withAlpha(55),
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
                     ),
                   ],
                 ),
@@ -2712,26 +2991,12 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                   ),
                 ),
 
-              // Clean timestamp-free bubble with organic grouped corners
+              // Clean timestamp-free bubble with organic grouped corners & last-in-group avatar
               Align(
                 alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                 child: Transform.translate(
                   offset: Offset(bubbleShift, 0),
-                  child: GestureDetector(
-                    onLongPress: onLongPress,
-                    child: _CleanBubbleBody(
-                      message: message,
-                      finish: finish,
-                      l10n: l10n,
-                      imageProvider: imageProvider,
-                      groupedWithPrev: hasReply ? false : groupedWithPrev,
-                      groupedWithNext: tightBottom,
-                      onTapImage: onTapImage,
-                      isPlayingVoice: isPlayingVoice,
-                      onToggleVoice: onToggleVoice,
-                      onRetry: onRetry,
-                    ),
-                  ),
+                  child: alignedBubble,
                 ),
               ),
             ],
@@ -2748,9 +3013,21 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                       statusNote,
                       style: TextStyle(
                         fontSize: 11,
-                        color: message.status == ChatMessageStatus.failed
-                            ? DrimColors.danger
-                            : DrimColors.inkMuted,
+                        fontWeight: (message.status ==
+                                    ChatMessageStatus.delivered ||
+                                message.status == ChatMessageStatus.read ||
+                                message.status == ChatMessageStatus.queued)
+                            ? FontWeight.w500
+                            : FontWeight.w400,
+                        color: switch (message.status) {
+                          ChatMessageStatus.failed => DrimColors.danger,
+                          ChatMessageStatus.queued => DrimColors.warning,
+                          ChatMessageStatus.delivered ||
+                          ChatMessageStatus.read =>
+                            DrimColors.signalLive,
+                          ChatMessageStatus.sent => DrimColors.inkSecondary,
+                          _ => DrimColors.inkMuted,
+                        },
                       ),
                     ),
                   ),
@@ -2782,6 +3059,9 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     if (message.status == ChatMessageStatus.sending) return l10n.statusSending;
     if (message.status == ChatMessageStatus.queued) return l10n.statusQueued;
     if (message.status == ChatMessageStatus.failed) return l10n.statusFailed;
+    if (!message.isGroup && message.status == ChatMessageStatus.sent) {
+      return l10n.statusSentAwaitingDelivery;
+    }
     if (isLatestOutgoing &&
         !message.isGroup &&
         message.status == ChatMessageStatus.read) {
@@ -2794,6 +3074,11 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       return message.hopCount > 1
           ? l10n.statusDeliveredHops(message.hopCount)
           : l10n.statusDelivered;
+    }
+    if (isLatestOutgoing &&
+        message.isGroup &&
+        message.status == ChatMessageStatus.sent) {
+      return l10n.statusSentGroup;
     }
     return null;
   }
@@ -3315,6 +3600,147 @@ class _ChatRecordingInline extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Captures leftward drags directly on an outgoing bubble to trigger reply-to-self,
+/// while letting drags on empty space or incoming rows fall through to timestamp reveal.
+class _OutgoingBubbleSwipeReply extends StatefulWidget {
+  final bool reduceMotion;
+  final VoidCallback onSwipeReply;
+  final Widget child;
+
+  const _OutgoingBubbleSwipeReply({
+    required this.reduceMotion,
+    required this.onSwipeReply,
+    required this.child,
+  });
+
+  @override
+  State<_OutgoingBubbleSwipeReply> createState() =>
+      _OutgoingBubbleSwipeReplyState();
+}
+
+class _OutgoingBubbleSwipeReplyState extends State<_OutgoingBubbleSwipeReply>
+    with SingleTickerProviderStateMixin {
+  static const double _replyTrigger = 46.0;
+  static const double _maxShift = 64.0;
+
+  late final AnimationController _snapBackCtrl;
+  double _accum = 0.0;
+  double _shift = 0.0;
+  double _snapStart = 0.0;
+  bool _crossedHaptic = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapBackCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+    )..addListener(() {
+        final t = DrimTokens.curveOut.transform(_snapBackCtrl.value);
+        setState(() => _shift = _snapStart * (1.0 - t));
+      });
+  }
+
+  @override
+  void dispose() {
+    _snapBackCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _snapBackCtrl.stop();
+    _accum = _shift;
+    _crossedHaptic = false;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    // Only pull left (delta.dx < 0)
+    _accum = (_accum - details.delta.dx).clamp(0.0, 140.0);
+    final damped =
+        (_maxShift * (1.0 - math.exp(-_accum / 52.0))).clamp(0.0, _maxShift);
+    if (damped >= _replyTrigger && !_crossedHaptic) {
+      _crossedHaptic = true;
+      HapticFeedback.mediumImpact();
+    } else if (damped < _replyTrigger - 6 && _crossedHaptic) {
+      _crossedHaptic = false;
+    }
+    setState(() => _shift = damped);
+  }
+
+  void _onDragEnd([DragEndDetails? _]) {
+    final triggered = _shift >= _replyTrigger;
+    if (triggered) {
+      widget.onSwipeReply();
+    }
+    if (widget.reduceMotion || _shift <= 0.5) {
+      setState(() => _shift = 0.0);
+    } else {
+      _snapStart = _shift;
+      _snapBackCtrl.forward(from: 0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (_shift / _replyTrigger).clamp(0.0, 1.0);
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: <Type, GestureRecognizerFactory>{
+        _EdgeSafeHorizontalDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+                _EdgeSafeHorizontalDragRecognizer>(
+          () => _EdgeSafeHorizontalDragRecognizer(leftEdgeExclusion: 36.0),
+          (instance) {
+            instance
+              ..onStart = _onDragStart
+              ..onUpdate = _onDragUpdate
+              ..onEnd = _onDragEnd
+              ..onCancel = () => _onDragEnd();
+          },
+        ),
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.centerRight,
+        children: [
+          if (_shift > 2)
+            Positioned(
+              right: 2,
+              child: Opacity(
+                opacity: progress,
+                child: Transform.scale(
+                  scale: 0.65 + (0.35 * progress),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: progress >= 1.0
+                          ? DrimColors.surfaceHover
+                          : DrimColors.surface,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.reply_rounded,
+                      size: 17,
+                      color: progress >= 1.0
+                          ? DrimColors.inkPrimary
+                          : DrimColors.inkSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Transform.translate(
+            offset: Offset(-_shift, 0),
+            child: widget.child,
           ),
         ],
       ),

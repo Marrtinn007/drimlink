@@ -4,6 +4,7 @@ import 'package:drimlink/mesh_router/data_mule_service.dart';
 import 'package:drimlink/mesh_router/mesh_packet.dart';
 import 'package:drimlink/mesh_router/mesh_router_service.dart';
 import 'package:drimlink/ui_storage/controller/notification_policy.dart';
+import 'package:drimlink/ui_storage/storage/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 MeshPacket _makeDummyPacket({
@@ -481,6 +482,22 @@ void main() {
       expect(hiddenSos!.title, 'DrimLink');
       expect(hiddenSos.body, 'แจ้งเตือนฉุกเฉิน SOS');
       expect(hiddenSos.isSos, isTrue);
+    });
+
+    test('DrimStorageStats formats byte sizes and clamps otherBytes safely', () {
+      expect(DrimStorageStats.formatBytes(0), '0 KB');
+      expect(DrimStorageStats.formatBytes(2048), '2 KB');
+      expect(DrimStorageStats.formatBytes(1572864), '1.5 MB');
+      expect(DrimStorageStats.formatBytes(12 * 1024 * 1024), '12 MB');
+
+      const stats = DrimStorageStats(
+        dbFileBytes: 1000,
+        photoBytes: 600,
+        voiceBytes: 500,
+        custodyBytes: 200,
+      );
+      expect(stats.mediaBytes, 1100);
+      expect(stats.otherBytes, 0);
     });
   });
 }

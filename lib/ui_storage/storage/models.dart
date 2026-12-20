@@ -220,3 +220,39 @@ class PublicMeshMessage {
     required this.createdAt,
   });
 }
+
+/// Breakdown of local on-device SQLite storage consumed by DrimLink.
+class DrimStorageStats {
+  final int dbFileBytes;
+  final int photoBytes;
+  final int photoCount;
+  final int voiceBytes;
+  final int voiceCount;
+  final int custodyBytes;
+  final int custodyCount;
+  final int messageCount;
+
+  const DrimStorageStats({
+    this.dbFileBytes = 0,
+    this.photoBytes = 0,
+    this.photoCount = 0,
+    this.voiceBytes = 0,
+    this.voiceCount = 0,
+    this.custodyBytes = 0,
+    this.custodyCount = 0,
+    this.messageCount = 0,
+  });
+
+  int get mediaBytes => photoBytes + voiceBytes;
+  int get otherBytes => (dbFileBytes - mediaBytes - custodyBytes).clamp(0, dbFileBytes);
+
+  static String formatBytes(int bytes) {
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) {
+      final kb = (bytes / 1024).ceil();
+      return '$kb KB';
+    }
+    final mb = bytes / (1024 * 1024);
+    return '${mb.toStringAsFixed(mb >= 10 ? 0 : 1)} MB';
+  }
+}
