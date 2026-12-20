@@ -78,6 +78,14 @@ class _ChatScreenState extends State<ChatScreen>
   ChatMessage? _replyingTo;
   String? _highlightedMsgId;
   Timer? _highlightTimer;
+  // Cache MemoryImage per msgId so SQLite reloads never allocate fresh cache keys or flash photos.
+  final Map<String, MemoryImage> _imageProviderCache = {};
+
+  MemoryImage? _imageProviderFor(ChatMessage msg) {
+    final bytes = msg.imageBytes;
+    if (bytes == null || bytes.isEmpty) return null;
+    return _imageProviderCache.putIfAbsent(msg.msgId, () => MemoryImage(bytes));
+  }
 
   @override
   void initState() {
@@ -240,6 +248,7 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   void dispose() {
     _highlightTimer?.cancel();
+    _imageProviderCache.clear();
     _scrollCtrl.removeListener(_onScrollChanged);
     _inputFocusNode.removeListener(_onInputFocusChanged);
     _inputFocusNode.dispose();
@@ -570,7 +579,9 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollCtrl.hasClients) return;
+      if (!mounted || !_scrollCtrl.hasClients || _scrollCtrl.offset <= 2.0) {
+        return;
+      }
       final reduceMotion = MediaQuery.disableAnimationsOf(context);
       if (reduceMotion) {
         _scrollCtrl.jumpTo(0.0);
@@ -643,6 +654,12 @@ class _ChatScreenState extends State<ChatScreen>
                 : (anyMeshNodes > 0 && widget.controller.multiHopEnabled
                     ? l10n.meshRange
                     : l10n.offline));
+
+        // Precompute stable key -> reverse index map so reverse ListView never reuses shifted Elements.
+        final reverseIndexById = <String, int>{
+          for (var i = 0; i < messages.length; i++)
+            messages[i].msgId: messages.length - 1 - i,
+        };
 
         // Precompute swipeable image viewer list
         final imageMessages = messages
@@ -798,8 +815,14 @@ class _ChatScreenState extends State<ChatScreen>
                                       horizontal: gutter,
                                       vertical: 14,
                                     ),
-                                  itemCount: messages.length,
-                                  itemBuilder: (context, index) {
+                                    itemCount: messages.length,
+                                    findChildIndexCallback: (Key key) {
+                                      if (key is ValueKey<String>) {
+                                        return reverseIndexById[key.value];
+                                      }
+                                      return null;
+                                    },
+                                    itemBuilder: (context, index) {
                                     final msgIndex = messages.length - 1 - index;
                                     final msg = messages[msgIndex];
                                     final prev = msgIndex > 0
@@ -842,6 +865,7 @@ class _ChatScreenState extends State<ChatScreen>
                                             separator != null);
 
                                     return Column(
+                                      key: ValueKey<String>(msg.msgId),
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
@@ -873,6 +897,8 @@ class _ChatScreenState extends State<ChatScreen>
                                                   widget.displayName,
                                               highlighted: _highlightedMsgId ==
                                                   msg.msgId.toLowerCase(),
+                                              imageProvider:
+                                                  _imageProviderFor(msg),
                                               revealOffset: _revealOffset,
                                               maxRevealWidth: _maxRevealWidth,
                                               groupedWithPrev: groupedWithPrev,
@@ -2171,6 +2197,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final String? myNickname;
   final String peerFallbackName;
   final bool highlighted;
+  final ImageProvider? imageProvider;
   final double revealOffset;
   final double maxRevealWidth;
   final bool groupedWithPrev;
@@ -2191,6 +2218,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.myNickname,
     required this.peerFallbackName,
     this.highlighted = false,
+    this.imageProvider,
     required this.revealOffset,
     required this.maxRevealWidth,
     required this.groupedWithPrev,
@@ -2394,6 +2422,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                       message: message,
                       finish: finish,
                       l10n: l10n,
+                      imageProvider: imageProvider,
                       groupedWithPrev: hasReply ? false : groupedWithPrev,
                       groupedWithNext: tightBottom,
                       onTapImage: onTapImage,
@@ -2471,6 +2500,7 @@ class _CleanBubbleBody extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
   final DrimL10n l10n;
+  final ImageProvider? imageProvider;
   final bool groupedWithPrev;
   final bool groupedWithNext;
   final VoidCallback? onTapImage;
@@ -2480,6 +2510,7 @@ class _CleanBubbleBody extends StatelessWidget {
     required this.message,
     required this.finish,
     required this.l10n,
+    this.imageProvider,
     required this.groupedWithPrev,
     required this.groupedWithNext,
     this.onTapImage,
@@ -2547,8 +2578,8 @@ class _CleanBubbleBody extends StatelessWidget {
                 maxWidth: MediaQuery.sizeOf(context).width * 0.66,
                 maxHeight: 250,
               ),
-              child: Image.memory(
-                message.imageBytes!,
+              child: Image(
+                image: imageProvider ?? MemoryImage(message.imageBytes!),
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
               ),
@@ -2719,8 +2750,8 @@ class _CleanBubbleBody extends StatelessWidget {
                   borderRadius: BorderRadius.circular(14),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
-                    child: Image.memory(
-                      message.imageBytes!,
+                    child: Image(
+                      image: imageProvider ?? MemoryImage(message.imageBytes!),
                       fit: BoxFit.cover,
                       gaplessPlayback: true,
                     ),
