@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
+import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
