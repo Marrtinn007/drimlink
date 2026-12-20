@@ -1016,11 +1016,14 @@ public class DrimLinkBlePlugin: NSObject,
     }
 
     if peripheral.state == .connected,
-       discoveredIngressChars[peripheralId] != nil
+       let cachedIngress = discoveredIngressChars[peripheralId],
+       cachedIngress.service != nil
     {
       completion(.success(buildPreparedPayload(for: peripheral)))
       return
     }
+    // Drop stale GATT cache (remote app relaunched & re-added its service)
+    discoveredIngressChars.removeValue(forKey: peripheralId)
 
     var callbacks = pendingPrepares[peripheralId] ?? []
     let isFirst = callbacks.isEmpty
@@ -1125,6 +1128,17 @@ public class DrimLinkBlePlugin: NSObject,
         peripheralId: pId,
         result: .failure(error ?? makeError("Disconnected before GATT setup finished"))
       )
+    }
+  }
+
+  /// Remote DrimLink was relaunched / swiped away: its GATT service changed, so invalidate
+  /// cached characteristics and rediscover immediately instead of writing to dead handles.
+  public func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+    let pId = peripheral.identifier.uuidString
+    discoveredIngressChars.removeValue(forKey: pId)
+    discoveredIdentityChars.removeValue(forKey: pId)
+    if peripheral.state == .connected, let sUUID = serviceUUID {
+      peripheral.discoverServices([sUUID])
     }
   }
 

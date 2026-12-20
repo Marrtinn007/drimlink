@@ -83,6 +83,9 @@ class DrimController extends ChangeNotifier {
   final List<PublicMeshMessage> _publicMeshMessages = [];
   final Map<String, List<DateTime>> _publicMeshRateBySender = {};
   final Map<String, DateTime> _lastMutualPingAt = {};
+  final Map<String, int> _unackedResendCount = {};
+  final Map<String, DateTime> _lastResendAt = {};
+  bool _flushRequested = false;
   Set<String> _lastKnownNearbyIds = const {};
   DrimBleStateEvent _bleState = const DrimBleStateEvent(
     centralState: 'idle',
@@ -527,6 +530,7 @@ class DrimController extends ChangeNotifier {
           int.tryParse((await _db.getPref(_kPrefSparks)) ?? '') ?? 25;
 
       _identity = await _crypto.initialize();
+      await _db.requeueStaleSendingMessages();
       _contacts = await _db.getPeersWithLatestMessage();
       _blockedContacts = await _db.getBlockedPeers();
       _blockedIds = _blockedContacts.map((b) => b.userId.toLowerCase()).toSet();
@@ -880,9 +884,12 @@ class DrimController extends ChangeNotifier {
       _nearbyPeers = list;
       notifyListeners();
       if (hasNewPeer && list.isNotEmpty) {
-        unawaited(_router.onNearbyPeersChanged(list));
-        unawaited(_flushQueuedOutbox());
-        unawaited(_pingNonMutualNearbyPeers());
+        // Priority: deliver the user's waiting outbox FIRST, then relay custody & handshakes
+        unawaited(() async {
+          await _flushQueuedOutbox();
+          await _router.onNearbyPeersChanged(list);
+          await _pingNonMutualNearbyPeers();
+        }());
       }
     });
     _wifiPeersSub ??= _ble.wifiPeersStream.listen((_) {
@@ -914,12 +921,14 @@ class DrimController extends ChangeNotifier {
       notifyListeners();
     });
     _outboxTimer ??= Timer.periodic(
-      const Duration(seconds: 5),
+      const Duration(seconds: 3),
       (_) {
         if (!_bleReceiveEnabled) return;
-        unawaited(_ble.syncConnectedPeers());
-        unawaited(_router.onNearbyPeersChanged(_nearbyPeers));
-        unawaited(_flushQueuedOutbox());
+        unawaited(() async {
+          await _ble.syncConnectedPeers();
+          await _flushQueuedOutbox();
+          await _router.onNearbyPeersChanged(_nearbyPeers);
+        }());
       },
     );
 
@@ -1435,6 +1444,16 @@ class DrimController extends ChangeNotifier {
       replyToSenderName: message.replyToSenderName,
     );
 
+    // Fast path: recipient not reachable -> mark "waiting" instantly instead of a slow BLE timeout
+    final reachable = _bleReceiveEnabled &&
+        (_ble.isUserNearby(peer.userId) ||
+            (_multiHopEnabled && _ble.hasAnyNearbyPeers));
+    if (!reachable) {
+      await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
+      await _reloadConversation(peer.userId, isGroup: false);
+      return;
+    }
+
     try {
       _activeTransferProgress =
           (message.imageBytes != null || message.audioBytes != null) ? 0.05 : null;
@@ -1490,6 +1509,12 @@ class DrimController extends ChangeNotifier {
       replyToSenderName: message.replyToSenderName,
     );
 
+    if (!_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) {
+      await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
+      await _reloadConversation(group.groupId, isGroup: true);
+      return;
+    }
+
     try {
       _activeTransferProgress =
           (message.imageBytes != null || message.audioBytes != null) ? 0.05 : null;
@@ -1514,28 +1539,58 @@ class DrimController extends ChangeNotifier {
   }
 
   Future<void> _flushQueuedOutbox() async {
-    if (_flushingOutbox || !_bleReceiveEnabled || _nearbyPeers.isEmpty) return;
+    if (!_bleReceiveEnabled || _nearbyPeers.isEmpty) return;
+    if (_flushingOutbox) {
+      _flushRequested = true;
+      return;
+    }
     _flushingOutbox = true;
     try {
-      final pending = await _db.getQueuedOutgoingMessages();
-      for (final msg in pending) {
-        if (_nearbyPeers.isEmpty || !_bleReceiveEnabled) break;
-        if (_cancelledMsgIds.contains(msg.msgId.toLowerCase())) continue;
-        if (msg.isGroup) {
-          final grp = await _db.getGroupById(msg.conversationId);
-          if (grp != null) {
-            await _transmitGroupMessage(group: grp, message: msg);
+      do {
+        _flushRequested = false;
+        final pending = await _db.getPendingOutgoingMessages();
+        // Directly reachable friends first so a returning friend gets messages instantly
+        pending.sort((a, b) {
+          final an = !a.isGroup && _ble.isUserNearby(a.conversationId) ? 0 : 1;
+          final bn = !b.isGroup && _ble.isUserNearby(b.conversationId) ? 0 : 1;
+          if (an != bn) return an - bn;
+          return a.createdAt.compareTo(b.createdAt);
+        });
+        final now = DateTime.now();
+        for (final msg in pending) {
+          if (_nearbyPeers.isEmpty || !_bleReceiveEnabled) break;
+          final id = msg.msgId.toLowerCase();
+          if (_cancelledMsgIds.contains(id)) continue;
+
+          if (msg.status == ChatMessageStatus.sent) {
+            // Unacknowledged 1-to-1: re-send directly (max 3x, every 20s) once friend is in range
+            if (!_ble.isUserNearby(msg.conversationId)) continue;
+            final count = _unackedResendCount[id] ?? 0;
+            final last = _lastResendAt[id];
+            if (count >= 3) continue;
+            if (last != null && now.difference(last) < const Duration(seconds: 20)) {
+              continue;
+            }
+            _unackedResendCount[id] = count + 1;
+            _lastResendAt[id] = now;
           }
-        } else {
-          final canSend = _ble.isUserNearby(msg.conversationId) ||
-              (_multiHopEnabled && _ble.hasAnyNearbyPeers);
-          if (!canSend) continue;
-          final peer = await _db.getPeerById(msg.conversationId);
-          if (peer != null) {
-            await _transmitPeerMessage(peer: peer, message: msg);
+
+          if (msg.isGroup) {
+            final grp = await _db.getGroupById(msg.conversationId);
+            if (grp != null) {
+              await _transmitGroupMessage(group: grp, message: msg);
+            }
+          } else {
+            final canSend = _ble.isUserNearby(msg.conversationId) ||
+                (_multiHopEnabled && _ble.hasAnyNearbyPeers);
+            if (!canSend) continue;
+            final peer = await _db.getPeerById(msg.conversationId);
+            if (peer != null) {
+              await _transmitPeerMessage(peer: peer, message: msg);
+            }
           }
         }
-      }
+      } while (_flushRequested && _bleReceiveEnabled && _nearbyPeers.isNotEmpty);
     } finally {
       _flushingOutbox = false;
     }
@@ -1744,6 +1799,10 @@ class DrimController extends ChangeNotifier {
       status: ChatMessageStatus.delivered,
     );
 
+    // Ignore duplicate re-sends (sender retries until it receives our delivery ACK)
+    if (await _db.getMessageById(incoming.msgId) != null) {
+      return;
+    }
     await _db.insertMessage(chatMsg);
     final key = _convKey(convId, isGroup: isGroup);
     if (_activeConversationKey != key) {
@@ -1804,6 +1863,8 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _handleDeliveryReceipt(DeliveryReceiptEvent receipt) async {
     final peerId = receipt.fromUserId.toLowerCase();
+    _unackedResendCount.remove(receipt.acknowledgedMsgId.toLowerCase());
+    _lastResendAt.remove(receipt.acknowledgedMsgId.toLowerCase());
     await _db.updateMessageStatus(
       receipt.acknowledgedMsgId,
       ChatMessageStatus.delivered,

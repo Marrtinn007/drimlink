@@ -818,6 +818,40 @@ class DrimDatabase {
     return rows.map(_rowToMessage).toList();
   }
 
+  /// Queued messages plus recent unacknowledged 1-to-1 `sent` messages (eligible for direct re-send).
+  Future<List<ChatMessage>> getPendingOutgoingMessages({
+    Duration unackedGrace = const Duration(seconds: 8),
+  }) async {
+    final now = DateTime.now();
+    final graceCutoff = now.subtract(unackedGrace).millisecondsSinceEpoch;
+    final freshCutoff =
+        now.subtract(const Duration(hours: 24)).millisecondsSinceEpoch;
+    final rows = await _requireDb.query(
+      'messages',
+      where:
+          'is_outgoing = 1 AND (status = ? OR (status = ? AND is_group = 0 AND created_at < ? AND created_at > ?))',
+      whereArgs: [
+        ChatMessageStatus.queued.name,
+        ChatMessageStatus.sent.name,
+        graceCutoff,
+        freshCutoff,
+      ],
+      orderBy: 'created_at ASC',
+      limit: 40,
+    );
+    return rows.map(_rowToMessage).toList();
+  }
+
+  /// Messages left in `sending` after the app was killed mid-transfer go back to the outbox.
+  Future<int> requeueStaleSendingMessages() async {
+    return _requireDb.update(
+      'messages',
+      {'status': ChatMessageStatus.queued.name},
+      where: 'is_outgoing = 1 AND status = ?',
+      whereArgs: [ChatMessageStatus.sending.name],
+    );
+  }
+
   ChatMessage _rowToMessage(Map<String, Object?> r) {
     return ChatMessage(
       msgId: r['msg_id'] as String,

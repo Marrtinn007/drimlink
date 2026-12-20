@@ -283,6 +283,13 @@ class BleTransportService {
 
     Object? lastErr;
     for (var attempt = 0; attempt < 2; attempt++) {
+      // Fail fast: never burn a 2nd slow attempt when the peer is clearly out of range
+      if (attempt > 0 &&
+          findNearbyPeer(targetUserId) == null &&
+          !_sortedActivePeers()
+              .any((p) => p.userId == null || p.userId!.isEmpty)) {
+        break;
+      }
       if (attempt > 0) {
         // Randomized backoff jitter (160..340ms) mitigates 2.4 GHz crowd collisions
         await Future<void>.delayed(
@@ -324,7 +331,7 @@ class BleTransportService {
       try {
         final prepared = await _nativeBle
             .connectAndPrepare(peripheralId: candidate.peripheralId)
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 5));
         final resolvedId = prepared.userId?.toLowerCase();
         if (resolvedId != null && resolvedId.isNotEmpty) {
           _nearbyByPeripheral[candidate.peripheralId] = candidate.copyWith(
@@ -355,7 +362,7 @@ class BleTransportService {
   }) async {
     final prepared = await _nativeBle
         .connectAndPrepare(peripheralId: peripheralId)
-        .timeout(const Duration(seconds: 10));
+        .timeout(const Duration(seconds: 6));
 
     if (prepared.userId != null && prepared.userId!.isNotEmpty) {
       final existing = _nearbyByPeripheral[peripheralId];
