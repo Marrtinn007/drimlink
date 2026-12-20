@@ -79,6 +79,9 @@ class _ChatScreenState extends State<ChatScreen>
   ChatMessage? _replyingTo;
   String? _highlightedMsgId;
   Timer? _highlightTimer;
+  bool _isRecordingVoice = false;
+  int _recordSeconds = 0;
+  Timer? _recordTimer;
   // Cache MemoryImage per msgId so SQLite reloads never allocate fresh cache keys or flash photos.
   final Map<String, MemoryImage> _imageProviderCache = {};
 
@@ -248,6 +251,10 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
+    if (_isRecordingVoice) {
+      unawaited(widget.controller.nativePlatform.cancelVoiceRecord());
+    }
     _highlightTimer?.cancel();
     _imageProviderCache.clear();
     _scrollCtrl.removeListener(_onScrollChanged);
@@ -329,6 +336,8 @@ class _ChatScreenState extends State<ChatScreen>
       raw = msg.body.trim().replaceAll('\n', ' ');
     } else if (msg.kind == RichMessageKind.image) {
       raw = l10n.previewPhoto;
+    } else if (msg.kind == RichMessageKind.voice) {
+      raw = l10n.voiceMessageLabel;
     } else if (msg.kind == RichMessageKind.pin) {
       raw = '${l10n.previewMeetup} · ${msg.spotLabel ?? l10n.spotMeetupFallback}';
     } else if (msg.kind == RichMessageKind.sos) {
@@ -357,6 +366,8 @@ class _ChatScreenState extends State<ChatScreen>
     required RichMessageKind kind,
     String text = '',
     Uint8List? imageBytes,
+    Uint8List? audioBytes,
+    int? audioDurationMs,
     String? spotLabel,
   }) async {
     final l10n = DrimL10n.of(context);
@@ -377,6 +388,8 @@ class _ChatScreenState extends State<ChatScreen>
         kind: kind,
         text: text,
         imageBytes: imageBytes,
+        audioBytes: audioBytes,
+        audioDurationMs: audioDurationMs,
         spotLabel: spotLabel,
         replyToMsgId: replyId,
         replyToPreview: replyPreview,
@@ -388,6 +401,8 @@ class _ChatScreenState extends State<ChatScreen>
         kind: kind,
         text: text,
         imageBytes: imageBytes,
+        audioBytes: audioBytes,
+        audioDurationMs: audioDurationMs,
         spotLabel: spotLabel,
         replyToMsgId: replyId,
         replyToPreview: replyPreview,
@@ -395,6 +410,70 @@ class _ChatScreenState extends State<ChatScreen>
       );
     }
     _scrollToBottom();
+  }
+
+  Future<void> _startVoiceRecord() async {
+    final l10n = DrimL10n.of(context);
+    FocusManager.instance.primaryFocus?.unfocus();
+    final ok = await widget.controller.nativePlatform.startVoiceRecord();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.voicePermissionDenied)),
+        );
+      }
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _isRecordingVoice = true;
+      _recordSeconds = 0;
+      _attachmentMenuOpen = false;
+    });
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || !_isRecordingVoice) {
+        t.cancel();
+        return;
+      }
+      setState(() => _recordSeconds++);
+      if (_recordSeconds >= 20) {
+        t.cancel();
+        unawaited(_finishAndSendVoice());
+      }
+    });
+  }
+
+  Future<void> _cancelVoiceRecord() async {
+    _recordTimer?.cancel();
+    setState(() {
+      _isRecordingVoice = false;
+      _recordSeconds = 0;
+    });
+    await widget.controller.nativePlatform.cancelVoiceRecord();
+  }
+
+  Future<void> _finishAndSendVoice() async {
+    _recordTimer?.cancel();
+    setState(() {
+      _isRecordingVoice = false;
+      _recordSeconds = 0;
+    });
+    final res = await widget.controller.nativePlatform.stopVoiceRecord();
+    if (res == null || res.bytes.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(DrimL10n.of(context).voiceTooShort)),
+        );
+      }
+      return;
+    }
+    HapticFeedback.lightImpact();
+    await _dispatchPayload(
+      kind: RichMessageKind.voice,
+      audioBytes: res.bytes,
+      audioDurationMs: res.durationMs,
+    );
   }
 
   Future<void> _pickAndSendMultiplePhotos(DrimFinish finish) async {
@@ -423,9 +502,9 @@ class _ChatScreenState extends State<ChatScreen>
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 82,
+        maxWidth: 520,
+        maxHeight: 520,
+        imageQuality: 52,
         requestFullMetadata: false,
       );
       if (picked == null) return;
@@ -947,6 +1026,23 @@ class _ChatScreenState extends State<ChatScreen>
                                                           msg.msgId,
                                                         )
                                                     : null,
+                                                isPlayingVoice: widget
+                                                        .controller
+                                                        .playingVoiceMsgId ==
+                                                    msg.msgId.toLowerCase(),
+                                                onToggleVoice: (msg.status !=
+                                                            ChatMessageStatus
+                                                                .recalled &&
+                                                        msg.audioBytes !=
+                                                            null &&
+                                                        msg.audioBytes!
+                                                            .isNotEmpty)
+                                                    ? () => widget.controller
+                                                        .togglePlayVoice(
+                                                          msg.msgId,
+                                                          msg.audioBytes!,
+                                                        )
+                                                    : null,
                                                 onLongPress: () =>
                                                     _showMessageActions(
                                                         context, msg),
@@ -1084,62 +1180,96 @@ class _ChatScreenState extends State<ChatScreen>
                                           child: Row(
                                             crossAxisAlignment: CrossAxisAlignment.end,
                                             children: [
-                                              Expanded(
-                                                child: TextField(
-                                                  controller: _inputCtrl,
-                                                  focusNode: _inputFocusNode,
-                                                  minLines: 1,
-                                                  maxLines: 4,
-                                                  maxLength: 400,
-                                                  onChanged: (_) => setState(() {}),
-                                                  textInputAction: TextInputAction.send,
-                                                  onSubmitted: (_) => _sendText(),
-                                                  style: const TextStyle(
-                                                    fontSize: 15,
-                                                    color: DrimColors.inkPrimary,
+                                              if (_isRecordingVoice)
+                                                Expanded(
+                                                  child: _ChatRecordingInline(
+                                                    seconds: _recordSeconds,
+                                                    label:
+                                                        l10n.voiceRecordingHint,
+                                                    accent: finish.accent,
+                                                    accentInk: finish.accentInk,
+                                                    onCancel: _cancelVoiceRecord,
+                                                    onSend: _finishAndSendVoice,
                                                   ),
-                                                  decoration: InputDecoration(
-                                                    hintText: l10n.messageHint,
-                                                    counterText: '',
-                                                    filled: false,
-                                                    isDense: true,
-                                                    contentPadding:
-                                                        const EdgeInsets.fromLTRB(
-                                                      16,
-                                                      11,
-                                                      8,
-                                                      11,
+                                                )
+                                              else ...[
+                                                Expanded(
+                                                  child: TextField(
+                                                    controller: _inputCtrl,
+                                                    focusNode: _inputFocusNode,
+                                                    minLines: 1,
+                                                    maxLines: 4,
+                                                    maxLength: 400,
+                                                    onChanged: (_) => setState(() {}),
+                                                    textInputAction: TextInputAction.send,
+                                                    onSubmitted: (_) => _sendText(),
+                                                    style: const TextStyle(
+                                                      fontSize: 15,
+                                                      color: DrimColors.inkPrimary,
                                                     ),
-                                                    border: InputBorder.none,
-                                                    enabledBorder: InputBorder.none,
-                                                    focusedBorder: InputBorder.none,
+                                                    decoration: InputDecoration(
+                                                      hintText: l10n.messageHint,
+                                                      counterText: '',
+                                                      filled: false,
+                                                      isDense: true,
+                                                      contentPadding:
+                                                          const EdgeInsets.fromLTRB(
+                                                        16,
+                                                        11,
+                                                        8,
+                                                        11,
+                                                      ),
+                                                      border: InputBorder.none,
+                                                      enabledBorder: InputBorder.none,
+                                                      focusedBorder: InputBorder.none,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                              if (_inputCtrl.text.trim().isNotEmpty)
                                                 Padding(
                                                   padding: const EdgeInsets.only(
                                                     right: 4,
                                                     bottom: 4,
                                                   ),
-                                                  child: GestureDetector(
-                                                    onTap: _sendText,
-                                                    child: Container(
-                                                      width: 32,
-                                                      height: 32,
-                                                      alignment: Alignment.center,
-                                                      decoration: BoxDecoration(
-                                                        color: finish.accent,
-                                                        shape: BoxShape.circle,
-                                                      ),
-                                                      child: Icon(
-                                                        Icons.arrow_upward_rounded,
-                                                        size: 18,
-                                                        color: finish.accentInk,
-                                                      ),
-                                                    ),
-                                                  ),
+                                                  child: _inputCtrl.text
+                                                          .trim()
+                                                          .isNotEmpty
+                                                      ? GestureDetector(
+                                                          onTap: _sendText,
+                                                          child: Container(
+                                                            width: 32,
+                                                            height: 32,
+                                                            alignment: Alignment.center,
+                                                            decoration: BoxDecoration(
+                                                              color: finish.accent,
+                                                              shape: BoxShape.circle,
+                                                            ),
+                                                            child: Icon(
+                                                              Icons.arrow_upward_rounded,
+                                                              size: 18,
+                                                              color: finish.accentInk,
+                                                            ),
+                                                          ),
+                                                        )
+                                                      : GestureDetector(
+                                                          onTap: _startVoiceRecord,
+                                                          child: Container(
+                                                            width: 32,
+                                                            height: 32,
+                                                            alignment: Alignment.center,
+                                                            decoration:
+                                                                const BoxDecoration(
+                                                              color: Color(0xFF23232A),
+                                                              shape: BoxShape.circle,
+                                                            ),
+                                                            child: const Icon(
+                                                              Icons.mic_none_rounded,
+                                                              size: 18,
+                                                              color: DrimColors.inkPrimary,
+                                                            ),
+                                                          ),
+                                                        ),
                                                 ),
+                                              ],
                                             ],
                                           ),
                                         ),
@@ -1773,6 +1903,12 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _showDetailsSheet(BuildContext context, DrimFinish finish) {
     final l10n = DrimL10n.of(context);
+    final livePeer = widget.peer != null
+        ? (widget.controller.findContact(widget.peer!.userId) ?? widget.peer!)
+        : null;
+    final online = livePeer != null &&
+        widget.controller.nearbyStatusFor(livePeer.userId) != null;
+
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surfaceRaised,
@@ -1780,26 +1916,141 @@ class _ChatScreenState extends State<ChatScreen>
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
       ),
-      builder: (_) => SafeArea(
+      builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                widget.displayName,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: DrimColors.inkPrimary,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.displayName,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: DrimColors.inkPrimary,
+                      ),
+                    ),
+                  ),
+                  if (livePeer != null && livePeer.isMutual)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DrimColors.signalLive.withAlpha(32),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.verified_rounded,
+                            size: 13,
+                            color: DrimColors.signalLive,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            l10n.mutualBadgeShort,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: DrimColors.signalLive,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(height: 6),
+              if (livePeer != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${online ? l10n.online : l10n.offline} · ${livePeer.isMutual ? l10n.mutualVerified : l10n.waitingTheirScan}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: online ? DrimColors.signalLive : DrimColors.inkMuted,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               Text(
                 l10n.detailsE2eeNote,
                 style: DrimType.meta,
               ),
+              if (livePeer != null) ...[
+                const SizedBox(height: 18),
+                const Divider(height: 1, color: DrimColors.hairline),
+                const SizedBox(height: 6),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.block_rounded,
+                    color: DrimColors.danger,
+                  ),
+                  title: Text(
+                    l10n.blockUser,
+                    style: const TextStyle(
+                      color: DrimColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        backgroundColor: DrimColors.surfaceRaised,
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusCard),
+                        ),
+                        title: Text(
+                          l10n.blockConfirmTitle(livePeer.nickname),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        content:
+                            Text(l10n.blockConfirmBody, style: DrimType.meta),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop(false),
+                            child: Text(
+                              l10n.cancel,
+                              style: const TextStyle(
+                                color: DrimColors.inkSecondary,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop(true),
+                            child: Text(
+                              l10n.blockUser,
+                              style: const TextStyle(
+                                color: DrimColors.danger,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm == true && context.mounted) {
+                      HapticFeedback.mediumImpact();
+                      await widget.controller.blockPeer(livePeer.userId);
+                      if (context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    }
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -2253,6 +2504,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final int groupReadCount;
   final ValueChanged<String>? onTapReplyQuote;
   final VoidCallback? onTapImage;
+  final bool isPlayingVoice;
+  final VoidCallback? onToggleVoice;
   final VoidCallback? onLongPress;
   final VoidCallback? onCancelPending;
   final VoidCallback? onRetry;
@@ -2274,6 +2527,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.groupReadCount = 0,
     this.onTapReplyQuote,
     this.onTapImage,
+    this.isPlayingVoice = false,
+    this.onToggleVoice,
     this.onLongPress,
     this.onCancelPending,
     this.onRetry,
@@ -2472,6 +2727,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                       groupedWithPrev: hasReply ? false : groupedWithPrev,
                       groupedWithNext: tightBottom,
                       onTapImage: onTapImage,
+                      isPlayingVoice: isPlayingVoice,
+                      onToggleVoice: onToggleVoice,
                       onRetry: onRetry,
                     ),
                   ),
@@ -2550,6 +2807,8 @@ class _CleanBubbleBody extends StatelessWidget {
   final bool groupedWithPrev;
   final bool groupedWithNext;
   final VoidCallback? onTapImage;
+  final bool isPlayingVoice;
+  final VoidCallback? onToggleVoice;
   final VoidCallback? onRetry;
 
   const _CleanBubbleBody({
@@ -2560,6 +2819,8 @@ class _CleanBubbleBody extends StatelessWidget {
     required this.groupedWithPrev,
     required this.groupedWithNext,
     this.onTapImage,
+    this.isPlayingVoice = false,
+    this.onToggleVoice,
     this.onRetry,
   });
 
@@ -2608,8 +2869,79 @@ class _CleanBubbleBody extends StatelessWidget {
 
     final isSos = message.kind == RichMessageKind.sos;
     final isPin = message.kind == RichMessageKind.pin;
+    final isVoice = message.kind == RichMessageKind.voice;
     final hasImage =
         message.imageBytes != null && message.imageBytes!.isNotEmpty;
+
+    // Offline Voice Note bubble
+    if (isVoice) {
+      final secs = message.audioDurationMs != null && message.audioDurationMs! > 0
+          ? (message.audioDurationMs! / 1000).round().clamp(1, 59)
+          : 1;
+      final fg = isMe ? finish.accentInk : DrimColors.inkPrimary;
+      return GestureDetector(
+        onTap: onToggleVoice,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isMe ? finish.accent : DrimColors.surfaceRaised,
+            borderRadius: radius,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: fg.withAlpha(32),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  isPlayingVoice ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                  size: 19,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(width: 9),
+              for (final h in const [
+                6.0,
+                12.0,
+                18.0,
+                10.0,
+                16.0,
+                8.0,
+                19.0,
+                12.0,
+                7.0,
+                14.0,
+                9.0,
+              ])
+                Container(
+                  width: 2.5,
+                  height: h,
+                  margin: const EdgeInsets.only(right: 2.5),
+                  decoration: BoxDecoration(
+                    color: fg.withAlpha(isPlayingVoice ? 245 : 155),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              const SizedBox(width: 7),
+              Text(
+                '0:${secs.toString().padLeft(2, '0')}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                  fontFeatures: DrimType.tabular,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     // Pure photo without text renders edge-to-edge like Instagram DM
     if (hasImage && message.body.isEmpty && !isSos && !isPin) {
@@ -2904,6 +3236,87 @@ class _FloatingMenuRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ChatRecordingInline extends StatelessWidget {
+  final int seconds;
+  final String label;
+  final Color accent;
+  final Color accentInk;
+  final VoidCallback onCancel;
+  final VoidCallback onSend;
+
+  const _ChatRecordingInline({
+    required this.seconds,
+    required this.label,
+    required this.accent,
+    required this.accentInk,
+    required this.onCancel,
+    required this.onSend,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 19,
+              color: DrimColors.inkSecondary,
+            ),
+            onPressed: onCancel,
+          ),
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(
+              color: DrimColors.danger,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '$label  0:${seconds.toString().padLeft(2, '0')} / 0:20',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+                fontFeatures: DrimType.tabular,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: GestureDetector(
+              onTap: onSend,
+              child: Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.arrow_upward_rounded,
+                  size: 18,
+                  color: accentInk,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

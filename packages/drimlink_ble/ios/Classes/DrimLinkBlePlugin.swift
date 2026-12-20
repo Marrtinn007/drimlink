@@ -4,6 +4,8 @@ import CoreBluetooth
 import UserNotifications
 import Photos
 import CoreImage
+import MultipeerConnectivity
+import AVFoundation
 
 /// Active high-speed batch transfer job using CoreBluetooth hardware flow control
 /// (.withoutResponse burst window + periodic .withResponse GATT barrier ACK).
@@ -28,7 +30,11 @@ public class DrimLinkBlePlugin: NSObject,
   CBCentralManagerDelegate,
   CBPeripheralManagerDelegate,
   CBPeripheralDelegate,
-  UNUserNotificationCenterDelegate
+  UNUserNotificationCenterDelegate,
+  MCSessionDelegate,
+  MCNearbyServiceAdvertiserDelegate,
+  MCNearbyServiceBrowserDelegate,
+  AVAudioPlayerDelegate
 {
   private static let kCentralRestoreId = "com.drimlink.ble.central"
   private static let kPeripheralRestoreId = "com.drimlink.ble.peripheral"
@@ -38,6 +44,7 @@ public class DrimLinkBlePlugin: NSObject,
   private static let kDefaultsIdentityUuid = "drimlink_ble_identity_uuid"
   private static let kDefaultsShouldRun = "drimlink_ble_should_run"
   private static let kManufacturerCompanyId: [UInt8] = [0x1A, 0xD7] // 0xD71A little-endian
+  private static let kMcServiceType = "drimlink"
 
   private var eventSink: FlutterEventSink?
 
@@ -60,6 +67,7 @@ public class DrimLinkBlePlugin: NSObject,
   // Central discovered peripherals & GATT cache
   private var peripherals: [String: CBPeripheral] = [:]
   private var discoveredIngressChars: [String: CBCharacteristic] = [:]
+  private var discoveredIdentityChars: [String: CBCharacteristic] = [:]
   private var discoveredPeerUserIds: [String: String] = [:]
   private var lastDiscoveryEmitAt: [String: TimeInterval] = [:]
   private var centralConnectedIds: Set<String> = []
@@ -72,6 +80,20 @@ public class DrimLinkBlePlugin: NSObject,
 
   // Heartbeat timer keeps connected peers alive & recovers advertising in background
   private var heartbeatTimer: Timer?
+
+  // P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
+  private var mcPeerId: MCPeerID?
+  private var mcSession: MCSession?
+  private var mcAdvertiser: MCNearbyServiceAdvertiser?
+  private var mcBrowser: MCNearbyServiceBrowser?
+  private var wifiBurstActive: Bool = false
+
+  // Offline Voice Messages (AVFoundation)
+  private var audioRecorder: AVAudioRecorder?
+  private var audioRecordUrl: URL?
+  private var audioRecordStartedAt: Date?
+  private var audioPlayer: AVAudioPlayer?
+  private var playingVoiceMsgId: String?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let methodChannel = FlutterMethodChannel(
@@ -91,6 +113,28 @@ public class DrimLinkBlePlugin: NSObject,
   public override init() {
     super.init()
     restorePersistedConfig()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleAppWillTerminate),
+      name: UIApplication.willTerminateNotification,
+      object: nil
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  @objc private func handleAppWillTerminate() {
+    stopHeartbeat()
+    peripheralManager?.stopAdvertising()
+    peripheralManager?.removeAllServices()
+    gattServiceAdded = false
+    stopWifiBurstInternal()
+    centralManager?.stopScan()
+    for (_, p) in peripherals where p.state == .connected || p.state == .connecting {
+      centralManager?.cancelPeripheralConnection(p)
+    }
   }
 
   // MARK: - Persistence for CoreBluetooth State Restoration
@@ -181,15 +225,13 @@ public class DrimLinkBlePlugin: NSObject,
         let pId = p.identifier.uuidString
         peripherals[pId] = p
         p.delegate = self
-        let knownUid = discoveredPeerUserIds[pId]
-        emitEvent([
-          "type": "peerDiscovered",
-          "peripheralId": pId,
-          "userId": knownUid as Any,
-          "advName": p.name ?? "",
-          "rssi": -55
-        ])
-        if knownUid == nil && pendingPrepares[pId] == nil {
+        if activeBatchJobs[pId] != nil {
+          continue
+        }
+        // Perform a LIVE GATT liveness ping instead of blindly trusting iOS Continuity ACL cache
+        if p.state == .connected, let idChar = discoveredIdentityChars[pId] {
+          p.readValue(for: idChar)
+        } else if pendingPrepares[pId] == nil {
           connectAndPreparePeripheral(peripheralId: pId) { _ in }
         }
       }
@@ -253,10 +295,13 @@ public class DrimLinkBlePlugin: NSObject,
       stopHeartbeat()
       centralManager?.stopScan()
       peripheralManager?.stopAdvertising()
+      peripheralManager?.removeAllServices()
+      gattServiceAdded = false
       for (_, p) in peripherals where p.state == .connected || p.state == .connecting {
         centralManager?.cancelPeripheralConnection(p)
       }
       discoveredIngressChars.removeAll()
+      discoveredIdentityChars.removeAll()
       activeBatchJobs.removeAll()
       emitAdapterState()
       result(true)
@@ -553,6 +598,59 @@ public class DrimLinkBlePlugin: NSObject,
         "reduceTransparency": UIAccessibility.isReduceTransparencyEnabled,
         "reduceMotion": UIAccessibility.isReduceMotionEnabled,
       ])
+
+    // MARK: - P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
+
+    case "startWifiBurst":
+      guard let args = call.arguments as? [String: Any],
+            let userId = (args["userId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            !userId.isEmpty
+      else {
+        result(false)
+        return
+      }
+      startWifiBurstInternal(userId: userId)
+      result(true)
+
+    case "stopWifiBurst":
+      stopWifiBurstInternal()
+      result(true)
+
+    case "sendWifiBurst":
+      guard let args = call.arguments as? [String: Any],
+            let targetUserId = (args["targetUserId"] as? String)?.lowercased(),
+            let typed = args["bytes"] as? FlutterStandardTypedData
+      else {
+        result(false)
+        return
+      }
+      result(sendWifiBurstInternal(targetUserId: targetUserId, data: typed.data))
+
+    // MARK: - Offline Voice Messages (AVFoundation)
+
+    case "startVoiceRecord":
+      startVoiceRecordInternal(result: result)
+
+    case "stopVoiceRecord":
+      stopVoiceRecordInternal(result: result)
+
+    case "cancelVoiceRecord":
+      cancelVoiceRecordInternal()
+      result(true)
+
+    case "playVoiceBytes":
+      guard let args = call.arguments as? [String: Any],
+            let typed = args["bytes"] as? FlutterStandardTypedData
+      else {
+        result(false)
+        return
+      }
+      let msgId = (args["msgId"] as? String)?.lowercased() ?? ""
+      result(playVoiceBytesInternal(data: typed.data, msgId: msgId))
+
+    case "stopVoicePlayback":
+      stopVoicePlaybackInternal(emitEnded: true)
+      result(true)
 
     default:
       result(FlutterMethodNotImplemented)
@@ -869,7 +967,7 @@ public class DrimLinkBlePlugin: NSObject,
       ])
     }
 
-    if knownUserId == nil && peripheral.state == .disconnected && pendingPrepares[pId] == nil {
+    if knownUserId == nil && pendingPrepares[pId] == nil {
       connectAndPreparePeripheral(peripheralId: pId) { _ in }
     }
   }
@@ -992,6 +1090,7 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
+    discoveredIdentityChars.removeValue(forKey: pId)
     let knownUid = discoveredPeerUserIds[pId]
     emitEvent([
       "type": "peerLost",
@@ -1008,6 +1107,7 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     centralConnectedIds.remove(pId)
     discoveredIngressChars.removeValue(forKey: pId)
+    discoveredIdentityChars.removeValue(forKey: pId)
     let knownUid = discoveredPeerUserIds[pId]
     emitEvent([
       "type": "peerLost",
@@ -1037,6 +1137,16 @@ public class DrimLinkBlePlugin: NSObject,
     guard let services = peripheral.services,
           let targetService = services.first(where: { $0.uuid == serviceUUID })
     else {
+      // Remote DrimLink app was closed/swiped away while iOS kept Continuity ACL alive
+      let knownUid = discoveredPeerUserIds[pId]
+      discoveredIngressChars.removeValue(forKey: pId)
+      discoveredIdentityChars.removeValue(forKey: pId)
+      emitEvent([
+        "type": "peerLost",
+        "peripheralId": pId,
+        "userId": knownUid as Any
+      ])
+      centralManager?.cancelPeripheralConnection(peripheral)
       finishPrepare(peripheralId: pId, result: .failure(makeError("DrimLink BLE service not found on peer")))
       return
     }
@@ -1066,10 +1176,20 @@ public class DrimLinkBlePlugin: NSObject,
         foundIngress = true
       } else if c.uuid == identityCharUUID {
         identityChar = c
+        discoveredIdentityChars[pId] = c
       }
     }
 
     if !foundIngress {
+      let knownUid = discoveredPeerUserIds[pId]
+      discoveredIngressChars.removeValue(forKey: pId)
+      discoveredIdentityChars.removeValue(forKey: pId)
+      emitEvent([
+        "type": "peerLost",
+        "peripheralId": pId,
+        "userId": knownUid as Any
+      ])
+      centralManager?.cancelPeripheralConnection(peripheral)
       finishPrepare(peripheralId: pId, result: .failure(makeError("DrimLink ingress characteristic missing")))
       return
     }
@@ -1083,20 +1203,35 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
     let pId = peripheral.identifier.uuidString
-    if characteristic.uuid == identityCharUUID,
-       error == nil,
-       let val = characteristic.value,
-       let text = String(data: val, encoding: .utf8),
-       let parsed = parseUserId(fromAdvName: text)
-    {
-      discoveredPeerUserIds[pId] = parsed
-      emitEvent([
-        "type": "peerDiscovered",
-        "peripheralId": pId,
-        "userId": parsed,
-        "advName": text,
-        "rssi": -55
-      ])
+    if characteristic.uuid == identityCharUUID {
+      if error != nil {
+        let knownUid = discoveredPeerUserIds[pId]
+        discoveredIngressChars.removeValue(forKey: pId)
+        discoveredIdentityChars.removeValue(forKey: pId)
+        emitEvent([
+          "type": "peerLost",
+          "peripheralId": pId,
+          "userId": knownUid as Any
+        ])
+        centralManager?.cancelPeripheralConnection(peripheral)
+        if pendingPrepares[pId] != nil {
+          finishPrepare(peripheralId: pId, result: .failure(error ?? makeError("Peer liveness read failed")))
+        }
+        return
+      }
+      if let val = characteristic.value,
+         let text = String(data: val, encoding: .utf8),
+         let parsed = parseUserId(fromAdvName: text)
+      {
+        discoveredPeerUserIds[pId] = parsed
+        emitEvent([
+          "type": "peerDiscovered",
+          "peripheralId": pId,
+          "userId": parsed,
+          "advName": text,
+          "rssi": -55
+        ])
+      }
     }
     if pendingPrepares[pId] != nil {
       finishPrepare(peripheralId: pId, result: .success(buildPreparedPayload(for: peripheral)))
@@ -1225,6 +1360,283 @@ public class DrimLinkBlePlugin: NSObject,
         pumpBatchJob(peripheral: peripheral)
       }
     }
+  }
+
+  // MARK: - P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
+
+  private func startWifiBurstInternal(userId: String) {
+    stopWifiBurstInternal()
+    let peer = MCPeerID(displayName: userId)
+    let session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .none)
+    session.delegate = self
+    let advertiser = MCNearbyServiceAdvertiser(
+      peer: peer,
+      discoveryInfo: nil,
+      serviceType: Self.kMcServiceType
+    )
+    advertiser.delegate = self
+    let browser = MCNearbyServiceBrowser(
+      peer: peer,
+      serviceType: Self.kMcServiceType
+    )
+    browser.delegate = self
+
+    mcPeerId = peer
+    mcSession = session
+    mcAdvertiser = advertiser
+    mcBrowser = browser
+    wifiBurstActive = true
+
+    advertiser.startAdvertisingPeer()
+    browser.startBrowsingForPeers()
+  }
+
+  private func stopWifiBurstInternal() {
+    wifiBurstActive = false
+    mcAdvertiser?.stopAdvertisingPeer()
+    mcAdvertiser?.delegate = nil
+    mcAdvertiser = nil
+    mcBrowser?.stopBrowsingForPeers()
+    mcBrowser?.delegate = nil
+    mcBrowser = nil
+    mcSession?.disconnect()
+    mcSession?.delegate = nil
+    mcSession = nil
+    mcPeerId = nil
+    emitEvent([
+      "type": "wifiPeersChanged",
+      "peerUserIds": [String](),
+    ])
+  }
+
+  private func sendWifiBurstInternal(targetUserId: String, data: Data) -> Bool {
+    guard let session = mcSession else { return false }
+    guard let targetPeer = session.connectedPeers.first(where: {
+      $0.displayName.lowercased() == targetUserId
+    }) else {
+      return false
+    }
+    do {
+      try session.send(data, toPeers: [targetPeer], with: .reliable)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func emitWifiPeers() {
+    let ids = (mcSession?.connectedPeers ?? []).map { $0.displayName.lowercased() }
+    emitEvent([
+      "type": "wifiPeersChanged",
+      "peerUserIds": ids,
+    ])
+  }
+
+  public func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
+    emitWifiPeers()
+  }
+
+  public func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
+    emitEvent([
+      "type": "wifiPacketReceived",
+      "userId": peerID.displayName.lowercased(),
+      "bytes": FlutterStandardTypedData(bytes: data),
+    ])
+  }
+
+  public func session(
+    _ session: MCSession,
+    didReceive stream: InputStream,
+    withName streamName: String,
+    fromPeer peerID: MCPeerID
+  ) {}
+
+  public func session(
+    _ session: MCSession,
+    didStartReceivingResourceWithName resourceName: String,
+    fromPeer peerID: MCPeerID,
+    with progress: Progress
+  ) {}
+
+  public func session(
+    _ session: MCSession,
+    didFinishReceivingResourceWithName resourceName: String,
+    fromPeer peerID: MCPeerID,
+    at localURL: URL?,
+    withError error: Error?
+  ) {}
+
+  public func advertiser(
+    _ advertiser: MCNearbyServiceAdvertiser,
+    didReceiveInvitationFromPeer peerID: MCPeerID,
+    withContext context: Data?,
+    invitationHandler: @escaping (Bool, MCSession?) -> Void
+  ) {
+    if wifiBurstActive, let session = mcSession {
+      invitationHandler(true, session)
+    } else {
+      invitationHandler(false, nil)
+    }
+  }
+
+  public func advertiser(
+    _ advertiser: MCNearbyServiceAdvertiser,
+    didNotStartAdvertisingPeer error: Error
+  ) {}
+
+  public func browser(
+    _ browser: MCNearbyServiceBrowser,
+    foundPeer peerID: MCPeerID,
+    withDiscoveryInfo info: [String: String]?
+  ) {
+    guard wifiBurstActive, let myPeer = mcPeerId, let session = mcSession else { return }
+    // Deterministic tie-breaker avoids dual-invite collisions
+    if myPeer.displayName.lowercased() < peerID.displayName.lowercased() {
+      browser.invitePeer(peerID, to: session, withContext: nil, timeout: 10)
+    }
+  }
+
+  public func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
+    emitWifiPeers()
+  }
+
+  public func browser(
+    _ browser: MCNearbyServiceBrowser,
+    didNotStartBrowsingForPeers error: Error
+  ) {}
+
+  // MARK: - Offline Voice Messages (AVFoundation)
+
+  private func startVoiceRecordInternal(result: @escaping FlutterResult) {
+    stopVoicePlaybackInternal(emitEnded: true)
+    cancelVoiceRecordInternal()
+
+    let session = AVAudioSession.sharedInstance()
+    session.requestRecordPermission { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self = self else {
+          result(false)
+          return
+        }
+        guard granted else {
+          result(false)
+          return
+        }
+        do {
+          try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.defaultToSpeaker, .allowBluetooth]
+          )
+          try session.setActive(true)
+
+          let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("drim_voice_\(UUID().uuidString).m4a")
+          let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 16000,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+          ]
+          let recorder = try AVAudioRecorder(url: url, settings: settings)
+          recorder.prepareToRecord()
+          let started = recorder.record(forDuration: 20.0)
+          if started {
+            self.audioRecorder = recorder
+            self.audioRecordUrl = url
+            self.audioRecordStartedAt = Date()
+            result(true)
+          } else {
+            try? FileManager.default.removeItem(at: url)
+            result(false)
+          }
+        } catch {
+          result(false)
+        }
+      }
+    }
+  }
+
+  private func stopVoiceRecordInternal(result: @escaping FlutterResult) {
+    guard let recorder = audioRecorder, let url = audioRecordUrl else {
+      result(nil)
+      return
+    }
+    let elapsedMs = Int((Date().timeIntervalSince(audioRecordStartedAt ?? Date())) * 1000)
+    recorder.stop()
+    audioRecorder = nil
+    audioRecordUrl = nil
+    audioRecordStartedAt = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+
+    defer { try? FileManager.default.removeItem(at: url) }
+    guard elapsedMs >= 350, let data = try? Data(contentsOf: url), !data.isEmpty else {
+      result(nil)
+      return
+    }
+    result([
+      "bytes": FlutterStandardTypedData(bytes: data),
+      "durationMs": min(elapsedMs, 20000),
+    ])
+  }
+
+  private func cancelVoiceRecordInternal() {
+    if let recorder = audioRecorder {
+      recorder.stop()
+      audioRecorder = nil
+    }
+    if let url = audioRecordUrl {
+      try? FileManager.default.removeItem(at: url)
+      audioRecordUrl = nil
+    }
+    audioRecordStartedAt = nil
+  }
+
+  private func playVoiceBytesInternal(data: Data, msgId: String) -> Bool {
+    stopVoicePlaybackInternal(emitEnded: true)
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playback, mode: .default)
+      try session.setActive(true)
+      let player = try AVAudioPlayer(data: data)
+      player.delegate = self
+      player.prepareToPlay()
+      let ok = player.play()
+      if ok {
+        audioPlayer = player
+        playingVoiceMsgId = msgId
+      }
+      return ok
+    } catch {
+      return false
+    }
+  }
+
+  private func stopVoicePlaybackInternal(emitEnded: Bool) {
+    let prevId = playingVoiceMsgId
+    playingVoiceMsgId = nil
+    if let player = audioPlayer {
+      player.delegate = nil
+      player.stop()
+      audioPlayer = nil
+    }
+    if emitEnded, let id = prevId, !id.isEmpty {
+      emitEvent([
+        "type": "voicePlaybackEnded",
+        "msgId": id,
+      ])
+    }
+  }
+
+  public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    let finishedId = playingVoiceMsgId ?? ""
+    playingVoiceMsgId = nil
+    audioPlayer = nil
+    emitEvent([
+      "type": "voicePlaybackEnded",
+      "msgId": finishedId,
+    ])
   }
 
   // MARK: - Helpers

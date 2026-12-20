@@ -37,6 +37,7 @@ class NotificationDecisionEngine {
     String? groupName,
     bool isRelayedForStranger = false,
     bool isThai = true,
+    bool hidePreviews = false,
   }) {
     if (!bleReceiveEnabled) return null;
     if (isRelayedForStranger) return null;
@@ -53,6 +54,7 @@ class NotificationDecisionEngine {
 
       case RichMessageKind.text:
       case RichMessageKind.image:
+      case RichMessageKind.voice:
       case RichMessageKind.pin:
       case RichMessageKind.sos:
       case RichMessageKind.groupJoin:
@@ -63,6 +65,19 @@ class NotificationDecisionEngine {
     final isGroup = incoming.groupId != null;
     final convId = (incoming.groupId ?? incoming.senderUserId).toLowerCase();
     final isSos = env.kind == RichMessageKind.sos;
+
+    if (hidePreviews) {
+      return LocalNotificationPayload(
+        id: incoming.msgId,
+        title: 'DrimLink',
+        body: isSos
+            ? (isThai ? 'แจ้งเตือนฉุกเฉิน SOS' : 'Emergency SOS alert')
+            : (isThai ? 'คุณได้รับข้อความใหม่' : 'New encrypted message'),
+        conversationId: convId,
+        isGroup: isGroup,
+        isSos: isSos,
+      );
+    }
 
     final String title;
     if (isGroup && groupName != null && groupName.trim().isNotEmpty) {
@@ -77,6 +92,12 @@ class NotificationDecisionEngine {
       case RichMessageKind.image:
         final label = isThai ? 'ส่งรูปภาพ' : 'Sent a photo';
         body = env.text.isNotEmpty ? '$prefix$label · ${env.text}' : '$prefix$label';
+      case RichMessageKind.voice:
+        final secs = env.audioDurationMs != null && env.audioDurationMs! > 0
+            ? ' 0:${((env.audioDurationMs! / 1000).round().clamp(1, 59)).toString().padLeft(2, '0')}'
+            : '';
+        final label = isThai ? 'ส่งข้อความเสียง$secs' : 'Sent a voice message$secs';
+        body = '$prefix$label';
       case RichMessageKind.pin:
         final spot = env.spotLabel ?? (isThai ? 'จุดนัดพบ' : 'Meetup');
         final label = isThai ? 'หมุดนัดพบ' : 'Meetup pin';

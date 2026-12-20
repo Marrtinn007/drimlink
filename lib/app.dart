@@ -33,6 +33,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   PeerContact? _tourPeer;
   GroupRoom? _tourGroup;
   bool _tourReady = false;
+  bool _appObscured = false;
 
   @override
   void initState() {
@@ -44,6 +45,10 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final obscured = state != AppLifecycleState.resumed;
+    if (obscured != _appObscured && mounted) {
+      setState(() => _appObscured = obscured);
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_controller.refreshUiPreferences());
     }
@@ -101,6 +106,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           title: 'DrimLink',
           debugShowCheckedModeBanner: false,
           theme: DrimTheme.build(finish),
+          locale: _controller.localeOverride,
           supportedLocales: const [Locale('en'), Locale('th')],
           localizationsDelegates: const [
             DrimL10n.delegate,
@@ -109,11 +115,53 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
             GlobalCupertinoLocalizations.delegate,
           ],
           localeResolutionCallback: (deviceLocale, supportedLocales) {
+            if (_controller.localeOverride != null) {
+              return _controller.localeOverride;
+            }
             if (deviceLocale != null &&
                 deviceLocale.languageCode.toLowerCase() == 'th') {
               return const Locale('th');
             }
             return const Locale('en');
+          },
+          builder: (context, child) {
+            final showShield = _controller.hideScreenInAppSwitcher &&
+                _appObscured &&
+                !_kScreenshotTourMode;
+            if (!showShield) return child ?? const SizedBox.shrink();
+            return Stack(
+              children: [
+                child ?? const SizedBox.shrink(),
+                const Positioned.fill(
+                  child: ColoredBox(
+                    color: DrimColors.canvas,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.lock_outline_rounded,
+                            size: 38,
+                            color: DrimColors.inkSecondary,
+                          ),
+                          SizedBox(height: 12),
+                          Text(
+                            'DrimLink',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: DrimColors.inkPrimary,
+                              decoration: TextDecoration.none,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
           },
           home: _kScreenshotTourMode ? _buildTourRoot(finish) : _buildRoot(finish),
         );

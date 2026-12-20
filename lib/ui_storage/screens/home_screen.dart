@@ -12,7 +12,11 @@ import '../widgets/avatar_crop_screen.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
 import 'chat_screen.dart';
+import 'blocked_users_screen.dart';
 import 'crowd_sim_screen.dart';
+import 'friends_screen.dart';
+import 'guide_info_screen.dart';
+import 'public_mesh_screen.dart';
 import 'qr_pair_screen.dart';
 
 /// DrimLink v3 Clean Matte OLED 3-tab shell:
@@ -38,6 +42,7 @@ enum _InboxFilter { all, unread, groups }
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tabIndex = 0;
+  int _profileSegment = 0; // 0 = Settings, 1 = Info / Guide
   _InboxFilter _filter = _InboxFilter.all;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
@@ -249,27 +254,50 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-          child: ListTile(
-            leading: const Icon(
-              Icons.delete_outline_rounded,
-              color: DrimColors.danger,
-            ),
-            title: Text(
-              l10n.isThai ? 'ลบ "$name"' : 'Delete "$name"',
-              style: const TextStyle(
-                color: DrimColors.danger,
-                fontWeight: FontWeight.w600,
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (item.peer != null)
+                ListTile(
+                  leading: const Icon(
+                    Icons.block_rounded,
+                    color: DrimColors.danger,
+                  ),
+                  title: Text(
+                    l10n.blockUser,
+                    style: const TextStyle(
+                      color: DrimColors.inkPrimary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    await controller.blockPeer(item.peer!.userId);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: DrimColors.danger,
+                ),
+                title: Text(
+                  l10n.isThai ? 'ลบ "$name"' : 'Delete "$name"',
+                  style: const TextStyle(
+                    color: DrimColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  if (item.group != null) {
+                    await controller.deleteGroup(item.group!.groupId);
+                  } else {
+                    await controller.deleteFriend(item.peer!.userId);
+                  }
+                },
               ),
-            ),
-            onTap: () async {
-              Navigator.of(ctx).pop();
-              if (item.group != null) {
-                await controller.deleteGroup(item.group!.groupId);
-              } else {
-                await controller.deleteFriend(item.peer!.userId);
-              }
-            },
+            ],
           ),
         ),
       ),
@@ -285,7 +313,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final finish = controller.activeFinish;
         final contacts = controller.contacts;
         final groups = controller.groups;
-        final nearbyAll = controller.nearbyPeers;
+        final nearbyAll = controller.nearbyPeers
+            .where((p) =>
+                p.userId == null ||
+                !controller.blockedIds.contains(p.userId!.toLowerCase()))
+            .toList();
         final ble = controller.bleState;
         final gutter = DrimTokens.pageGutter(context);
 
@@ -734,6 +766,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     _HeaderCircleButton(
+                      icon: Icons.people_outline_rounded,
+                      tooltip: l10n.friendsTitle,
+                      onTap: () {
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => FriendsScreen(controller: controller),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 10),
+                    _HeaderCircleButton(
                       icon: Icons.refresh_rounded,
                       tooltip: l10n.nearbyRefresh,
                       onTap: () {
@@ -855,7 +899,78 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
+
+                // Public Nearby #mesh Broadcast Room entry card
+                DrimTouchable(
+                  haptic: true,
+                  onTap: () {
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            PublicMeshScreen(controller: controller),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DrimColors.surface,
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: finish.accentMuted,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(
+                            Icons.tag_rounded,
+                            size: 20,
+                            color: finish.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.publicMeshTitle,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                              Text(
+                                l10n.publicMeshCardSub(nearbyAll.length),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: DrimColors.inkSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                          color: DrimColors.inkMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
 
                 if (nearbyAll.isEmpty)
                   Container(
@@ -1056,7 +1171,111 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // ---- TAB 2: PROFILE (SPARK + LIVE FINISH CARDS + INSET SETTINGS) ----
+  void _showLanguagePicker(BuildContext context) {
+    final l10n = DrimL10n.of(context);
+    final current = controller.appLanguage;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DrimColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final opt in [
+                (code: 'system', label: l10n.langSystem),
+                (code: 'en', label: l10n.langEnglish),
+                (code: 'th', label: l10n.langThai),
+              ])
+                ListTile(
+                  title: Text(
+                    opt.label,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  trailing: current == opt.code
+                      ? Icon(
+                          Icons.check_rounded,
+                          color: controller.activeFinish.accent,
+                        )
+                      : null,
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    HapticFeedback.selectionClick();
+                    await controller.setAppLanguage(opt.code);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmPanicWipe(BuildContext context) async {
+    final l10n = DrimL10n.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        title: Text(
+          l10n.panicWipeConfirmTitle,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.danger,
+          ),
+        ),
+        content: Text(l10n.panicWipeConfirmBody, style: DrimType.meta),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              l10n.panicWipeConfirmCta,
+              style: const TextStyle(
+                color: DrimColors.danger,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      HapticFeedback.heavyImpact();
+      await controller.panicWipe();
+    }
+  }
+
+  String _currentLanguageLabel(DrimL10n l10n) {
+    switch (controller.appLanguage) {
+      case 'en':
+        return l10n.langEnglish;
+      case 'th':
+        return l10n.langThai;
+      default:
+        return l10n.langSystem;
+    }
+  }
+
+  // ---- TAB 2: PROFILE (SETTINGS | INFO SEGMENTED SWITCH) ----
   Widget _buildProfileTab(
     BuildContext context, {
     required DrimFinish finish,
@@ -1065,6 +1284,9 @@ class _HomeScreenState extends State<HomeScreen> {
     required double bottomSafe,
   }) {
     final l10n = DrimL10n.of(context);
+    final mutualCount = controller.mutualFriends.length;
+    final totalFriends = controller.contacts.length;
+    final blockedCount = controller.blockedContacts.length;
 
     return SafeArea(
       bottom: false,
@@ -1072,10 +1294,40 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(gutter, 22, gutter, bottomSafe + 114),
+            padding: EdgeInsets.fromLTRB(gutter, 14, gutter, bottomSafe + 114),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Settings | Info segmented pill (inspired by bitchat mesh)
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: DrimColors.surface,
+                      borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ProfileSegmentBtn(
+                          label: l10n.segmentSettings,
+                          active: _profileSegment == 0,
+                          onTap: () => setState(() => _profileSegment = 0),
+                        ),
+                        _ProfileSegmentBtn(
+                          label: l10n.segmentInfo,
+                          active: _profileSegment == 1,
+                          onTap: () => setState(() => _profileSegment = 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                if (_profileSegment == 1)
+                  DrimGuideInfoBody(finish: finish)
+                else ...[
                 // Centered profile hero
                 Center(
                   child: Column(
@@ -1293,8 +1545,57 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Apple Inset-Grouped Settings
-                DrimSectionHeader(title: l10n.settingsTitle),
+                // People & Language
+                DrimSectionHeader(title: l10n.sectionPeople),
+                Container(
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                  ),
+                  child: Column(
+                    children: [
+                      _SettingNavRow(
+                        icon: Icons.people_outline_rounded,
+                        title: l10n.friendsTitle,
+                        trailingText:
+                            l10n.friendsCountLabel(mutualCount, totalFriends),
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  FriendsScreen(controller: controller),
+                            ),
+                          );
+                        },
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.block_rounded,
+                        title: l10n.blockedUsersTitle,
+                        trailingText: l10n.blockedCountLabel(blockedCount),
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  BlockedUsersScreen(controller: controller),
+                            ),
+                          );
+                        },
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.language_rounded,
+                        title: l10n.settingLanguage,
+                        trailingText: _currentLanguageLabel(l10n),
+                        onTap: () => _showLanguagePicker(context),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // Radio & Transport
+                DrimSectionHeader(title: l10n.sectionRadio),
                 Container(
                   decoration: BoxDecoration(
                     color: DrimColors.surface,
@@ -1318,77 +1619,260 @@ class _HomeScreenState extends State<HomeScreen> {
                         onChanged: controller.setMultiHopEnabled,
                       ),
                       const DrimDivider(indent: 52),
-                      InkWell(
-                        borderRadius: const BorderRadius.vertical(
-                          bottom: Radius.circular(DrimTokens.radiusCard),
+                      _SettingToggleRow(
+                        icon: Icons.wifi_tethering_rounded,
+                        title: l10n.settingWifiBurst,
+                        subtitle: l10n.settingWifiBurstSub(
+                          controller.connectedWifiPeerCount,
+                          controller.wifiBurstCount,
                         ),
+                        value: controller.wifiBurstEnabled,
+                        onChanged: controller.setWifiBurstEnabled,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.grain_rounded,
+                        title: l10n.settingCrowdSim,
+                        subtitle: l10n.settingCrowdSimSub,
                         onTap: () {
-                          HapticFeedback.selectionClick();
                           Navigator.of(context).push<void>(
                             MaterialPageRoute(
                               builder: (_) => CrowdSimScreen(finish: finish),
                             ),
                           );
                         },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 14,
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 30,
-                                height: 30,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: DrimColors.surfaceRaised,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: const Icon(
-                                  Icons.grain_rounded,
-                                  size: 17,
-                                  color: DrimColors.inkPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      l10n.settingCrowdSim,
-                                      style: const TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: DrimColors.inkPrimary,
-                                      ),
-                                    ),
-                                    Text(
-                                      l10n.settingCrowdSimSub,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: DrimColors.inkMuted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Icon(
-                                Icons.chevron_right_rounded,
-                                size: 20,
-                                color: DrimColors.inkMuted,
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 22),
+
+                // Privacy & Security
+                DrimSectionHeader(title: l10n.sectionPrivacy),
+                Container(
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                  ),
+                  child: Column(
+                    children: [
+                      _SettingToggleRow(
+                        icon: Icons.done_all_rounded,
+                        title: l10n.settingReadReceipts,
+                        subtitle: l10n.settingReadReceiptsSub,
+                        value: controller.sendReadReceiptsEnabled,
+                        onChanged: controller.setSendReadReceiptsEnabled,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingToggleRow(
+                        icon: Icons.notifications_off_outlined,
+                        title: l10n.settingHidePreviews,
+                        subtitle: l10n.settingHidePreviewsSub,
+                        value: controller.hideNotificationPreviews,
+                        onChanged: controller.setHideNotificationPreviews,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingToggleRow(
+                        icon: Icons.visibility_off_outlined,
+                        title: l10n.settingHideSwitcher,
+                        subtitle: l10n.settingHideSwitcherSub,
+                        value: controller.hideScreenInAppSwitcher,
+                        onChanged: controller.setHideScreenInAppSwitcher,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // Danger Zone (Panic Wipe)
+                DrimSectionHeader(title: l10n.sectionDanger),
+                Container(
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    onTap: () => _confirmPanicWipe(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: DrimColors.danger.withAlpha(32),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: const Icon(
+                              Icons.delete_forever_rounded,
+                              size: 17,
+                              color: DrimColors.danger,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.panicWipeTitle,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: DrimColors.danger,
+                                  ),
+                                ),
+                                Text(
+                                  l10n.panicWipeSub,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: DrimColors.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                ],
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileSegmentBtn extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _ProfileSegmentBtn({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: DrimTokens.microFast,
+        curve: DrimTokens.curveOut,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? DrimColors.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: active ? DrimColors.inkPrimary : DrimColors.inkSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingNavRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final String? trailingText;
+  final VoidCallback onTap;
+
+  const _SettingNavRow({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailingText,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: DrimColors.surfaceRaised,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 17, color: DrimColors.inkPrimary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: DrimColors.inkMuted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (trailingText != null) ...[
+              Flexible(
+                child: Text(
+                  trailingText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: DrimColors.inkSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: DrimColors.inkMuted,
+            ),
+          ],
         ),
       ),
     );

@@ -34,6 +34,18 @@ class DrimController extends ChangeNotifier {
   static const _kPrefBleReceive = 'ble_receive_enabled_v1';
   static const _kPrefRelayed = 'mesh_relayed_count_v1';
   static const _kPrefSparks = 'drim_sparks_balance_v1';
+  static const _kPrefLanguage = 'app_language_v1';
+  static const _kPrefReadReceipts = 'send_read_receipts_v1';
+  static const _kPrefHidePreviews = 'hide_notification_previews_v1';
+  static const _kPrefHideSwitcher = 'hide_app_switcher_v1';
+  static const _kPrefWifiBurst = 'wifi_burst_enabled_v1';
+
+  /// Fixed deterministic room ID & key for Nearby public `#mesh` broadcast chat.
+  static const String publicMeshGroupId = '0000000000000001';
+  static final Uint8List publicMeshKeyBytes = Uint8List.fromList(
+    List<int>.generate(32, (i) => (i * 37 + 0x5A) & 0xFF),
+  );
+  static const int _maxPublicMeshMessages = 150;
 
   final DrimDatabase _db;
   final CryptoService _crypto;
@@ -48,15 +60,26 @@ class DrimController extends ChangeNotifier {
 
   bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
+  bool _wifiBurstEnabled = true;
+  bool _sendReadReceiptsEnabled = true;
+  bool _hideNotificationPreviews = false;
+  bool _hideScreenInAppSwitcher = false;
+  String _appLanguage = 'system'; // 'system' | 'en' | 'th'
   bool _reduceTransparency = false;
   bool _reduceMotion = false;
   int _relayedCount = 0;
   int _sparkBalance = 25;
   double? _activeTransferProgress;
+  String? _playingVoiceMsgId;
 
   List<PeerContact> _contacts = const [];
+  List<PeerContact> _blockedContacts = const [];
+  Set<String> _blockedIds = const {};
   List<GroupRoom> _groups = const [];
   List<NearbyBlePeer> _nearbyPeers = const [];
+  final List<PublicMeshMessage> _publicMeshMessages = [];
+  final Map<String, List<DateTime>> _publicMeshRateBySender = {};
+  final Map<String, DateTime> _lastMutualPingAt = {};
   Set<String> _lastKnownNearbyIds = const {};
   DrimBleStateEvent _bleState = const DrimBleStateEvent(
     centralState: 'idle',
@@ -82,6 +105,8 @@ class DrimController extends ChangeNotifier {
   StreamSubscription<DeliveryReceiptEvent>? _ackSub;
   StreamSubscription<int>? _relayRewardSub;
   StreamSubscription<double>? _progressSub;
+  StreamSubscription<Set<String>>? _wifiPeersSub;
+  StreamSubscription<String>? _voiceEndedSub;
   Timer? _outboxTimer;
 
   DrimController({
@@ -98,8 +123,16 @@ class DrimController extends ChangeNotifier {
     _router = MeshRouterService(
       crypto: _crypto,
       transport: _ble,
-      peerKeyLookup: _db.getPeerPublicKey,
-      groupKeyLookup: _db.getGroupSecretKey,
+      peerKeyLookup: (uid) async {
+        if (await _db.isPeerBlocked(uid)) return null;
+        return _db.getPeerPublicKey(uid);
+      },
+      groupKeyLookup: (gid) async {
+        if (gid.toLowerCase() == publicMeshGroupId) {
+          return publicMeshKeyBytes;
+        }
+        return _db.getGroupSecretKey(gid);
+      },
       dataMule: _dataMule,
       enableMultiHopRelay: true,
       defaultTtl: 6,
@@ -114,6 +147,20 @@ class DrimController extends ChangeNotifier {
   DrimFinish get activeFinish => _activeFinish;
   bool get bleReceiveEnabled => _bleReceiveEnabled;
   bool get multiHopEnabled => _multiHopEnabled;
+  bool get wifiBurstEnabled => _wifiBurstEnabled;
+  bool get sendReadReceiptsEnabled => _sendReadReceiptsEnabled;
+  bool get hideNotificationPreviews => _hideNotificationPreviews;
+  bool get hideScreenInAppSwitcher => _hideScreenInAppSwitcher;
+  String get appLanguage => _appLanguage;
+  ui.Locale? get localeOverride {
+    if (_appLanguage == 'th') return const ui.Locale('th');
+    if (_appLanguage == 'en') return const ui.Locale('en');
+    return null;
+  }
+  int get connectedWifiPeerCount => _ble.connectedWifiPeerIds.length;
+  int get wifiBurstCount => _ble.wifiBurstCount;
+  bool get isWifiBurstActive => _bleReceiveEnabled && _wifiBurstEnabled;
+  String? get playingVoiceMsgId => _playingVoiceMsgId;
   bool get reduceTransparency => _reduceTransparency;
   bool get reduceMotion => _reduceMotion;
   int get defaultTtl => _router.defaultTtl;
@@ -125,8 +172,14 @@ class DrimController extends ChangeNotifier {
   Stream<String> get groupDisbandedStream => _groupDisbandedController.stream;
 
   List<PeerContact> get contacts => _contacts;
+  List<PeerContact> get mutualFriends =>
+      _contacts.where((c) => c.isMutual).toList();
+  List<PeerContact> get blockedContacts => _blockedContacts;
+  Set<String> get blockedIds => _blockedIds;
   List<GroupRoom> get groups => _groups;
   List<NearbyBlePeer> get nearbyPeers => _nearbyPeers;
+  List<PublicMeshMessage> get publicMeshMessages =>
+      List.unmodifiable(_publicMeshMessages);
   DrimBleStateEvent get bleState => _bleState;
 
   static String _convKey(String id, {required bool isGroup}) =>
@@ -225,6 +278,7 @@ class DrimController extends ChangeNotifier {
       nickname: 'Mint',
       publicKeyBytes: fakePeerKey,
     );
+    await _db.markPeerMutual(peerId);
 
     const peer2Id = '41d9b02377a5c811';
     await _db.upsertPeer(
@@ -431,6 +485,26 @@ class DrimController extends ChangeNotifier {
       _dataMule.enabled = _multiHopEnabled;
       await _dataMule.refreshCount();
 
+      final wifiRaw = await _db.getPref(_kPrefWifiBurst);
+      _wifiBurstEnabled = wifiRaw == null ? true : wifiRaw == '1';
+      await _ble.setWifiBurstEnabled(_wifiBurstEnabled);
+
+      final rrRaw = await _db.getPref(_kPrefReadReceipts);
+      _sendReadReceiptsEnabled = rrRaw == null ? true : rrRaw == '1';
+
+      final hpRaw = await _db.getPref(_kPrefHidePreviews);
+      _hideNotificationPreviews = hpRaw == '1';
+
+      final hsRaw = await _db.getPref(_kPrefHideSwitcher);
+      _hideScreenInAppSwitcher = hsRaw == '1';
+
+      final langRaw = await _db.getPref(_kPrefLanguage);
+      if (langRaw == 'en' || langRaw == 'th' || langRaw == 'system') {
+        _appLanguage = langRaw!;
+      } else {
+        _appLanguage = 'system';
+      }
+
       _relayedCount =
           int.tryParse((await _db.getPref(_kPrefRelayed)) ?? '') ?? 0;
       _sparkBalance =
@@ -438,6 +512,8 @@ class DrimController extends ChangeNotifier {
 
       _identity = await _crypto.initialize();
       _contacts = await _db.getPeersWithLatestMessage();
+      _blockedContacts = await _db.getBlockedPeers();
+      _blockedIds = _blockedContacts.map((b) => b.userId.toLowerCase()).toSet();
       _groups = await _db.getGroupsWithLatestMessage();
       final me = _identity;
       for (final g in _groups) {
@@ -505,6 +581,176 @@ class DrimController extends ChangeNotifier {
     _dataMule.enabled = value;
     notifyListeners();
     await _db.setPref(_kPrefMultiHop, value ? '1' : '0');
+  }
+
+  Future<void> setWifiBurstEnabled(bool value) async {
+    _wifiBurstEnabled = value;
+    notifyListeners();
+    await _db.setPref(_kPrefWifiBurst, value ? '1' : '0');
+    await _ble.setWifiBurstEnabled(value);
+  }
+
+  Future<void> setSendReadReceiptsEnabled(bool value) async {
+    _sendReadReceiptsEnabled = value;
+    notifyListeners();
+    await _db.setPref(_kPrefReadReceipts, value ? '1' : '0');
+  }
+
+  Future<void> setHideNotificationPreviews(bool value) async {
+    _hideNotificationPreviews = value;
+    notifyListeners();
+    await _db.setPref(_kPrefHidePreviews, value ? '1' : '0');
+  }
+
+  Future<void> setHideScreenInAppSwitcher(bool value) async {
+    _hideScreenInAppSwitcher = value;
+    notifyListeners();
+    await _db.setPref(_kPrefHideSwitcher, value ? '1' : '0');
+  }
+
+  Future<void> setAppLanguage(String code) async {
+    if (code != 'system' && code != 'en' && code != 'th') return;
+    _appLanguage = code;
+    notifyListeners();
+    await _db.setPref(_kPrefLanguage, code);
+  }
+
+  Future<void> blockPeer(String userId) async {
+    final id = userId.toLowerCase();
+    await _db.setPeerBlocked(id, blocked: true);
+    _publicMeshMessages.removeWhere((m) => m.senderUserId.toLowerCase() == id);
+    await _refreshLists();
+  }
+
+  Future<void> unblockPeer(String userId) async {
+    final id = userId.toLowerCase();
+    await _db.setPeerBlocked(id, blocked: false);
+    await _refreshLists();
+  }
+
+  Future<void> togglePlayVoice(String msgId, Uint8List bytes) async {
+    final id = msgId.toLowerCase();
+    if (_playingVoiceMsgId == id) {
+      await stopVoicePlayback();
+      return;
+    }
+    _playingVoiceMsgId = id;
+    notifyListeners();
+    final ok = await _ble.nativePlatform.playVoiceBytes(bytes: bytes, msgId: id);
+    if (!ok && _playingVoiceMsgId == id) {
+      _playingVoiceMsgId = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopVoicePlayback() async {
+    _playingVoiceMsgId = null;
+    notifyListeners();
+    await _ble.nativePlatform.stopVoicePlayback();
+  }
+
+  void clearPublicMeshMessages() {
+    _publicMeshMessages.clear();
+    notifyListeners();
+  }
+
+  Future<void> sendPublicMeshMessage({
+    RichMessageKind kind = RichMessageKind.text,
+    String text = '',
+    Uint8List? audioBytes,
+    int? audioDurationMs,
+    String? spotLabel,
+  }) async {
+    final me = _identity;
+    if (me == null) return;
+    final cleanText = text.trim();
+    if (kind == RichMessageKind.text && cleanText.isEmpty) return;
+
+    final msgId = ByteCodec.toHex(MeshPacket.generateRandomMsgId());
+    final env = RichPayloadEnvelope(
+      kind: kind,
+      text: cleanText,
+      senderName: me.nickname,
+      audioBytes: audioBytes,
+      audioDurationMs: audioDurationMs,
+      spotLabel: spotLabel,
+    );
+
+    _appendPublicMeshMessage(
+      PublicMeshMessage(
+        msgId: msgId,
+        senderUserId: me.userId,
+        senderName: me.nickname,
+        isOutgoing: true,
+        kind: kind,
+        body: cleanText,
+        audioBytes: audioBytes,
+        audioDurationMs: audioDurationMs,
+        spotLabel: spotLabel,
+        hopCount: 1,
+        createdAt: DateTime.now(),
+      ),
+    );
+    notifyListeners();
+
+    await _router.sendGroupEnvelope(
+      groupId: publicMeshGroupId,
+      groupSecretKeyBytes: publicMeshKeyBytes,
+      envelope: env,
+      existingMsgIdHex: msgId,
+      ttlOverride: 4,
+    );
+  }
+
+  void _appendPublicMeshMessage(PublicMeshMessage msg) {
+    _publicMeshMessages.add(msg);
+    if (_publicMeshMessages.length > _maxPublicMeshMessages) {
+      _publicMeshMessages.removeRange(
+        0,
+        _publicMeshMessages.length - _maxPublicMeshMessages,
+      );
+    }
+  }
+
+  /// Irreversibly wipes all local chats, friends, groups, custody packets, prefs, and identity keys.
+  Future<void> panicWipe() async {
+    await stopVoicePlayback();
+    _outboxTimer?.cancel();
+    _outboxTimer = null;
+    await _ble.stop();
+    await _db.wipeAllData();
+    await _crypto.clearIdentity();
+
+    _identity = null;
+    _localAvatarBytes = null;
+    _activeFinish = DrimFinish.voltField;
+    _bleReceiveEnabled = true;
+    _multiHopEnabled = true;
+    _wifiBurstEnabled = true;
+    _sendReadReceiptsEnabled = true;
+    _hideNotificationPreviews = false;
+    _hideScreenInAppSwitcher = false;
+    _appLanguage = 'system';
+    _relayedCount = 0;
+    _sparkBalance = 25;
+    _activeConversationKey = null;
+    _contacts = const [];
+    _blockedContacts = const [];
+    _blockedIds = const {};
+    _groups = const [];
+    _nearbyPeers = const [];
+    _lastKnownNearbyIds = const {};
+    _messagesByConv.clear();
+    _membersByGroup.clear();
+    _groupReadCountsByGroup.clear();
+    _lastReadSentByConv.clear();
+    _cancelledMsgIds.clear();
+    _lastGroupHelloAt.clear();
+    _lastMutualPingAt.clear();
+    _publicMeshMessages.clear();
+    _publicMeshRateBySender.clear();
+    await _dataMule.refreshCount();
+    notifyListeners();
   }
 
   Future<void> completeOnboarding(
@@ -591,6 +837,17 @@ class DrimController extends ChangeNotifier {
       if (hasNewPeer && list.isNotEmpty) {
         unawaited(_router.onNearbyPeersChanged(list));
         unawaited(_flushQueuedOutbox());
+        unawaited(_pingNonMutualNearbyPeers());
+      }
+    });
+    _wifiPeersSub ??= _ble.wifiPeersStream.listen((_) {
+      notifyListeners();
+    });
+    _voiceEndedSub ??= _ble.voicePlaybackEndedStream.listen((msgId) {
+      if (_playingVoiceMsgId != null &&
+          (msgId.isEmpty || _playingVoiceMsgId == msgId.toLowerCase())) {
+        _playingVoiceMsgId = null;
+        notifyListeners();
       }
     });
     _stateSub ??= _ble.stateStream.listen((st) {
@@ -735,16 +992,49 @@ class DrimController extends ChangeNotifier {
     }
     if (_bleReceiveEnabled) {
       unawaited(_ble.refreshDiscovery());
-      if (_localAvatarBytes != null && _ble.isUserNearby(peer.userId)) {
-        unawaited(_broadcastProfileSyncToNearbyFriends());
+      if (_ble.isUserNearby(peer.userId)) {
+        unawaited(_sendMutualProfileHandshake(peer));
       }
     }
     return QrScanOutcome.peer(peer);
   }
 
-  Future<void> _announceGroupJoin(GroupRoom group) async {
+  Future<void> _sendMutualProfileHandshake(PeerContact peer) async {
     final me = _identity;
     if (me == null || !_bleReceiveEnabled) return;
+    if (_blockedIds.contains(peer.userId.toLowerCase())) return;
+    try {
+      await _router.sendDirectEnvelope(
+        recipientUserId: peer.userId,
+        recipientPublicKeyBytes: peer.publicKeyBytes,
+        envelope: RichPayloadEnvelope(
+          kind: RichMessageKind.profile,
+          senderName: me.nickname,
+          avatarBytes: _localAvatarBytes,
+        ),
+        ttlOverride: 2,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _pingNonMutualNearbyPeers() async {
+    final now = DateTime.now();
+    for (final friend in _contacts) {
+      if (friend.isMutual || friend.isBlocked) continue;
+      if (!_ble.isUserNearby(friend.userId)) continue;
+      final id = friend.userId.toLowerCase();
+      final last = _lastMutualPingAt[id];
+      if (last != null && now.difference(last) < const Duration(seconds: 15)) {
+        continue;
+      }
+      _lastMutualPingAt[id] = now;
+      await _sendMutualProfileHandshake(friend);
+    }
+  }
+
+  Future<void> _announceGroupJoin(GroupRoom group) async {
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
     try {
       await _ble.refreshDiscovery();
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -765,7 +1055,7 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _sendGroupHelloThrottled(GroupRoom group) async {
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled) return;
+    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
     final key = group.groupId.toLowerCase();
     final last = _lastGroupHelloAt[key];
     if (last != null &&
@@ -826,7 +1116,7 @@ class DrimController extends ChangeNotifier {
     required bool isGroup,
   }) async {
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled) return;
+    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
     final key = _convKey(id, isGroup: isGroup);
     final msgs = _messagesByConv[key] ?? const [];
 
@@ -934,6 +1224,8 @@ class DrimController extends ChangeNotifier {
     RichMessageKind kind = RichMessageKind.text,
     String text = '',
     Uint8List? imageBytes,
+    Uint8List? audioBytes,
+    int? audioDurationMs,
     String? spotLabel,
     String? replyToMsgId,
     String? replyToPreview,
@@ -950,6 +1242,8 @@ class DrimController extends ChangeNotifier {
       kind: kind,
       body: text.trim(),
       imageBytes: imageBytes,
+      audioBytes: audioBytes,
+      audioDurationMs: audioDurationMs,
       spotLabel: spotLabel,
       senderUserId: me.userId,
       senderName: me.nickname,
@@ -970,6 +1264,8 @@ class DrimController extends ChangeNotifier {
     RichMessageKind kind = RichMessageKind.text,
     String text = '',
     Uint8List? imageBytes,
+    Uint8List? audioBytes,
+    int? audioDurationMs,
     String? spotLabel,
     String? replyToMsgId,
     String? replyToPreview,
@@ -986,6 +1282,8 @@ class DrimController extends ChangeNotifier {
       kind: kind,
       body: text.trim(),
       imageBytes: imageBytes,
+      audioBytes: audioBytes,
+      audioDurationMs: audioDurationMs,
       spotLabel: spotLabel,
       senderUserId: me.userId,
       senderName: me.nickname,
@@ -1039,7 +1337,7 @@ class DrimController extends ChangeNotifier {
     await _reloadConversation(message.conversationId, isGroup: message.isGroup);
 
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled) return;
+    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
 
     final env = RichPayloadEnvelope(
       kind: RichMessageKind.unsend,
@@ -1084,6 +1382,8 @@ class DrimController extends ChangeNotifier {
       text: message.body,
       senderName: me.nickname,
       imageBytes: message.imageBytes,
+      audioBytes: message.audioBytes,
+      audioDurationMs: message.audioDurationMs,
       spotLabel: message.spotLabel,
       replyToMsgId: message.replyToMsgId,
       replyToPreview: message.replyToPreview,
@@ -1091,7 +1391,8 @@ class DrimController extends ChangeNotifier {
     );
 
     try {
-      _activeTransferProgress = message.imageBytes != null ? 0.05 : null;
+      _activeTransferProgress =
+          (message.imageBytes != null || message.audioBytes != null) ? 0.05 : null;
       notifyListeners();
 
       await _router.sendDirectEnvelope(
@@ -1136,6 +1437,8 @@ class DrimController extends ChangeNotifier {
       text: message.body,
       senderName: me.nickname,
       imageBytes: message.imageBytes,
+      audioBytes: message.audioBytes,
+      audioDurationMs: message.audioDurationMs,
       spotLabel: message.spotLabel,
       replyToMsgId: message.replyToMsgId,
       replyToPreview: message.replyToPreview,
@@ -1143,7 +1446,8 @@ class DrimController extends ChangeNotifier {
     );
 
     try {
-      _activeTransferProgress = message.imageBytes != null ? 0.05 : null;
+      _activeTransferProgress =
+          (message.imageBytes != null || message.audioBytes != null) ? 0.05 : null;
       notifyListeners();
 
       await _router.sendGroupEnvelope(
@@ -1197,6 +1501,56 @@ class DrimController extends ChangeNotifier {
   Future<void> _handleIncomingMessage(IncomingDecryptedMessage incoming) async {
     final env = incoming.envelope;
     final senderId = incoming.senderUserId.toLowerCase();
+
+    // Drop ALL packets from blocked senders silently
+    if (_blockedIds.contains(senderId) || await _db.isPeerBlocked(senderId)) {
+      return;
+    }
+
+    // Public Nearby `#mesh` ephemeral broadcast channel (never stored in SQLite)
+    if (incoming.groupId?.toLowerCase() == publicMeshGroupId) {
+      if (env.kind == RichMessageKind.profile ||
+          env.kind == RichMessageKind.groupHello ||
+          env.kind == RichMessageKind.unsend ||
+          env.kind == RichMessageKind.readReceipt ||
+          env.kind == RichMessageKind.groupDisband ||
+          env.kind == RichMessageKind.groupJoin ||
+          env.kind == RichMessageKind.system) {
+        return;
+      }
+      final now = DateTime.now();
+      final recent = _publicMeshRateBySender.putIfAbsent(senderId, () => [])
+        ..removeWhere((t) => now.difference(t) > const Duration(seconds: 10));
+      if (recent.length >= 5) return; // Spam protection
+      recent.add(now);
+
+      final known = findContact(senderId);
+      final name = env.senderName?.trim().isNotEmpty == true
+          ? env.senderName!.trim()
+          : (known?.nickname ?? '#${senderId.substring(0, 6).toUpperCase()}');
+      _appendPublicMeshMessage(
+        PublicMeshMessage(
+          msgId: incoming.msgId,
+          senderUserId: senderId,
+          senderName: name,
+          isOutgoing: false,
+          kind: env.kind,
+          body: env.text,
+          audioBytes: env.audioBytes,
+          audioDurationMs: env.audioDurationMs,
+          spotLabel: env.spotLabel,
+          hopCount: incoming.hopCount,
+          createdAt: incoming.receivedAt,
+        ),
+      );
+      notifyListeners();
+      return;
+    }
+
+    // Mutual QR cryptographic proof: any validly decrypted 1-to-1 packet proves the peer also scanned our QR
+    if (incoming.groupId == null) {
+      await _db.markPeerMutual(senderId);
+    }
 
     // Sync peer avatar/nickname whenever present
     if (env.avatarBytes != null ||
@@ -1332,6 +1686,8 @@ class DrimController extends ChangeNotifier {
       kind: env.kind,
       body: env.text,
       imageBytes: env.imageBytes,
+      audioBytes: env.audioBytes,
+      audioDurationMs: env.audioDurationMs,
       spotLabel: env.spotLabel,
       senderUserId: senderId,
       senderName: resolvedName,
@@ -1372,9 +1728,13 @@ class DrimController extends ChangeNotifier {
     String? groupName,
   }) async {
     final inForeground = await _ble.nativePlatform.isAppInForeground();
-    final isThai =
-        ui.PlatformDispatcher.instance.locale.languageCode.toLowerCase() ==
-            'th';
+    final isThai = _appLanguage == 'th'
+        ? true
+        : (_appLanguage == 'en'
+            ? false
+            : ui.PlatformDispatcher.instance.locale.languageCode
+                    .toLowerCase() ==
+                'th');
     final payload = NotificationDecisionEngine.evaluate(
       bleReceiveEnabled: _bleReceiveEnabled,
       isAppInForeground: inForeground,
@@ -1384,6 +1744,7 @@ class DrimController extends ChangeNotifier {
       groupName: groupName,
       isRelayedForStranger: false,
       isThai: isThai,
+      hidePreviews: _hideNotificationPreviews,
     );
     if (payload == null) return;
     await _ble.nativePlatform.showLocalNotification(
@@ -1417,6 +1778,8 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _refreshLists() async {
     _contacts = await _db.getPeersWithLatestMessage();
+    _blockedContacts = await _db.getBlockedPeers();
+    _blockedIds = _blockedContacts.map((b) => b.userId.toLowerCase()).toSet();
     _groups = await _db.getGroupsWithLatestMessage();
     notifyListeners();
   }
@@ -1430,6 +1793,8 @@ class DrimController extends ChangeNotifier {
     _ackSub?.cancel();
     _relayRewardSub?.cancel();
     _progressSub?.cancel();
+    _wifiPeersSub?.cancel();
+    _voiceEndedSub?.cancel();
     _groupDisbandedController.close();
     _router.dispose();
     _ble.dispose();

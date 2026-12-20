@@ -82,6 +82,28 @@ class DrimBleErrorEvent extends DrimBleEvent {
   });
 }
 
+class DrimBleWifiPeersEvent extends DrimBleEvent {
+  final List<String> peerUserIds;
+
+  const DrimBleWifiPeersEvent({required this.peerUserIds});
+}
+
+class DrimBleWifiPacketEvent extends DrimBleEvent {
+  final String userId;
+  final Uint8List bytes;
+
+  const DrimBleWifiPacketEvent({
+    required this.userId,
+    required this.bytes,
+  });
+}
+
+class DrimVoicePlaybackEndedEvent extends DrimBleEvent {
+  final String msgId;
+
+  const DrimVoicePlaybackEndedEvent({required this.msgId});
+}
+
 class DrimPreparedConnection {
   final String peripheralId;
   final String? userId;
@@ -168,6 +190,23 @@ class DrimLinkBle {
         return DrimBleErrorEvent(
           source: (raw['source'] as String?) ?? 'ble',
           message: (raw['message'] as String?) ?? 'Unknown BLE error',
+        );
+      case 'wifiPeersChanged':
+        final list = raw['peerUserIds'];
+        final peers = list is List
+            ? list.map((e) => e.toString().toLowerCase()).where((e) => e.isNotEmpty).toList()
+            : const <String>[];
+        return DrimBleWifiPeersEvent(peerUserIds: peers);
+      case 'wifiPacketReceived':
+        final bytes = raw['bytes'];
+        if (bytes is! Uint8List) return null;
+        return DrimBleWifiPacketEvent(
+          userId: ((raw['userId'] as String?) ?? '').toLowerCase(),
+          bytes: bytes,
+        );
+      case 'voicePlaybackEnded':
+        return DrimVoicePlaybackEndedEvent(
+          msgId: ((raw['msgId'] as String?) ?? '').toLowerCase(),
         );
       default:
         return null;
@@ -418,5 +457,90 @@ class DrimLinkBle {
     } catch (_) {
       return (reduceTransparency: false, reduceMotion: false);
     }
+  }
+
+  // MARK: - P2P Wi-Fi Burst (iOS MultipeerConnectivity AWDL)
+
+  Future<bool> startWifiBurst({required String userId}) async {
+    try {
+      return (await _methods.invokeMethod<bool>('startWifiBurst', {
+            'userId': userId.toLowerCase(),
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopWifiBurst() async {
+    try {
+      await _methods.invokeMethod<bool>('stopWifiBurst');
+    } catch (_) {}
+  }
+
+  Future<bool> sendWifiBurst({
+    required String targetUserId,
+    required Uint8List bytes,
+  }) async {
+    try {
+      return (await _methods.invokeMethod<bool>('sendWifiBurst', {
+            'targetUserId': targetUserId.toLowerCase(),
+            'bytes': bytes,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // MARK: - Offline Voice Messages (AVFoundation / MediaRecorder)
+
+  Future<bool> startVoiceRecord() async {
+    try {
+      return (await _methods.invokeMethod<bool>('startVoiceRecord')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<({Uint8List bytes, int durationMs})?> stopVoiceRecord() async {
+    try {
+      final raw = await _methods
+          .invokeMethod<Map<Object?, Object?>>('stopVoiceRecord');
+      if (raw == null) return null;
+      final bytes = raw['bytes'];
+      final durationMs = (raw['durationMs'] as num?)?.toInt() ?? 0;
+      if (bytes is! Uint8List || bytes.isEmpty) return null;
+      return (bytes: bytes, durationMs: durationMs);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> cancelVoiceRecord() async {
+    try {
+      await _methods.invokeMethod<bool>('cancelVoiceRecord');
+    } catch (_) {}
+  }
+
+  Future<bool> playVoiceBytes({
+    required Uint8List bytes,
+    String? msgId,
+  }) async {
+    try {
+      return (await _methods.invokeMethod<bool>('playVoiceBytes', {
+            'bytes': bytes,
+            if (msgId != null) 'msgId': msgId.toLowerCase(),
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopVoicePlayback() async {
+    try {
+      await _methods.invokeMethod<bool>('stopVoicePlayback');
+    } catch (_) {}
   }
 }

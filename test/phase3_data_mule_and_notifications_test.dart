@@ -381,5 +381,106 @@ void main() {
       expect(decodedReply.replyToPreview, 'Meet at Sound Booth');
       expect(decodedReply.replyToSenderName, 'Mint');
     });
+
+    test('RichPayloadEnvelope round-trips voice note bytes and duration', () {
+      final sampleAudio = Uint8List.fromList([0, 1, 2, 3, 4, 5, 6, 7]);
+      final env = RichPayloadEnvelope(
+        kind: RichMessageKind.voice,
+        senderName: 'Mint',
+        audioBytes: sampleAudio,
+        audioDurationMs: 4200,
+      );
+      final decoded =
+          RichPayloadEnvelope.decodeFromPlaintext(env.encodeToPlaintext());
+      expect(decoded.kind, RichMessageKind.voice);
+      expect(decoded.senderName, 'Mint');
+      expect(decoded.audioDurationMs, 4200);
+      expect(decoded.audioBytes, orderedEquals(sampleAudio));
+    });
+
+    test('NotificationDecisionEngine formats voice notes and redacts when hidePreviews is true', () {
+      final voiceMsg = IncomingDecryptedMessage(
+        msgId: 'ff11ee22dd33cc44',
+        senderUserId: '8f2c1a9044b1e7c2',
+        envelope: RichPayloadEnvelope(
+          kind: RichMessageKind.voice,
+          senderName: 'Mint',
+          audioBytes: Uint8List.fromList([1, 2, 3]),
+          audioDurationMs: 7000,
+        ),
+        hopCount: 1,
+        receivedAt: DateTime(2026, 12, 20, 21, 0),
+      );
+      final voiceTh = NotificationDecisionEngine.evaluate(
+        bleReceiveEnabled: true,
+        isAppInForeground: false,
+        activeConversationKey: null,
+        incoming: voiceMsg,
+        resolvedSenderName: 'Mint',
+        isThai: true,
+      );
+      expect(voiceTh, isNotNull);
+      expect(voiceTh!.body, contains('ส่งข้อความเสียง'));
+      expect(voiceTh.body, contains('0:07'));
+
+      final voiceEn = NotificationDecisionEngine.evaluate(
+        bleReceiveEnabled: true,
+        isAppInForeground: false,
+        activeConversationKey: null,
+        incoming: voiceMsg,
+        resolvedSenderName: 'Mint',
+        isThai: false,
+      );
+      expect(voiceEn, isNotNull);
+      expect(voiceEn!.body, contains('Sent a voice message'));
+      expect(voiceEn.body, contains('0:07'));
+
+      final hidden = NotificationDecisionEngine.evaluate(
+        bleReceiveEnabled: true,
+        isAppInForeground: false,
+        activeConversationKey: null,
+        incoming: IncomingDecryptedMessage(
+          msgId: '1122334455667788',
+          senderUserId: '8f2c1a9044b1e7c2',
+          envelope: const RichPayloadEnvelope(
+            kind: RichMessageKind.text,
+            text: 'Top secret message',
+            senderName: 'Mint',
+          ),
+          hopCount: 1,
+          receivedAt: DateTime(2026, 12, 20, 21, 0),
+        ),
+        resolvedSenderName: 'Mint',
+        isThai: false,
+        hidePreviews: true,
+      );
+      expect(hidden, isNotNull);
+      expect(hidden!.title, 'DrimLink');
+      expect(hidden.body, 'New encrypted message');
+
+      final hiddenSos = NotificationDecisionEngine.evaluate(
+        bleReceiveEnabled: true,
+        isAppInForeground: false,
+        activeConversationKey: null,
+        incoming: IncomingDecryptedMessage(
+          msgId: '9988776655443322',
+          senderUserId: '8f2c1a9044b1e7c2',
+          envelope: const RichPayloadEnvelope(
+            kind: RichMessageKind.sos,
+            spotLabel: 'Gate B',
+            senderName: 'Mint',
+          ),
+          hopCount: 1,
+          receivedAt: DateTime(2026, 12, 20, 21, 0),
+        ),
+        resolvedSenderName: 'Mint',
+        isThai: true,
+        hidePreviews: true,
+      );
+      expect(hiddenSos, isNotNull);
+      expect(hiddenSos!.title, 'DrimLink');
+      expect(hiddenSos.body, 'แจ้งเตือนฉุกเฉิน SOS');
+      expect(hiddenSos.isSos, isTrue);
+    });
   });
 }

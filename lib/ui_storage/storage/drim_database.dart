@@ -5,11 +5,12 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v6: paired friends + avatars, E2EE groups + members,
-/// rich media messages, outbox queue, Data Mule custody buffer, read receipts, and replies.
+/// Local SQLite storage v7: paired friends + avatars + mutual QR + block list,
+/// E2EE groups + members, rich media (image/voice) messages, outbox queue,
+/// Data Mule custody buffer, read receipts, and replies.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 6;
+  static const _dbVersion = 7;
 
   Database? _db;
 
@@ -29,7 +30,9 @@ class DrimDatabase {
             public_key BLOB NOT NULL,
             avatar_bytes BLOB,
             added_at INTEGER NOT NULL,
-            unread_count INTEGER NOT NULL DEFAULT 0
+            unread_count INTEGER NOT NULL DEFAULT 0,
+            is_mutual INTEGER NOT NULL DEFAULT 0,
+            is_blocked INTEGER NOT NULL DEFAULT 0
           )
         ''');
 
@@ -47,6 +50,8 @@ class DrimDatabase {
             msg_kind TEXT NOT NULL DEFAULT 'text',
             body TEXT NOT NULL,
             image_bytes BLOB,
+            audio_bytes BLOB,
+            audio_duration_ms INTEGER,
             spot_label TEXT,
             sender_id TEXT,
             sender_name TEXT,
@@ -122,6 +127,24 @@ class DrimDatabase {
           await _tryAlter(
             db,
             'ALTER TABLE messages ADD COLUMN reply_to_sender_name TEXT',
+          );
+        }
+        if (oldVersion < 7) {
+          await _tryAlter(
+            db,
+            'ALTER TABLE peers ADD COLUMN is_mutual INTEGER NOT NULL DEFAULT 0',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE peers ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN audio_bytes BLOB',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN audio_duration_ms INTEGER',
           );
         }
       },
@@ -249,7 +272,7 @@ class DrimDatabase {
     final cleanId = userId.toLowerCase();
     final existing = await db.query(
       'peers',
-      columns: ['added_at', 'unread_count', 'avatar_bytes'],
+      columns: ['added_at', 'unread_count', 'avatar_bytes', 'is_mutual', 'is_blocked'],
       where: 'user_id = ?',
       whereArgs: [cleanId],
       limit: 1,
@@ -263,6 +286,12 @@ class DrimDatabase {
         : 0;
     final preservedAvatar = avatarBytes ??
         (existing.isNotEmpty ? _asBytes(existing.first['avatar_bytes']) : null);
+    final isMutual = existing.isNotEmpty
+        ? ((existing.first['is_mutual'] as int?) ?? 0)
+        : 0;
+    final isBlocked = existing.isNotEmpty
+        ? ((existing.first['is_blocked'] as int?) ?? 0)
+        : 0;
 
     await db.insert(
       'peers',
@@ -273,9 +302,76 @@ class DrimDatabase {
         'avatar_bytes': preservedAvatar,
         'added_at': addedAt,
         'unread_count': unread,
+        'is_mutual': isMutual,
+        'is_blocked': isBlocked,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> markPeerMutual(String userId) async {
+    await _requireDb.update(
+      'peers',
+      {'is_mutual': 1},
+      where: 'user_id = ? AND is_mutual = 0',
+      whereArgs: [userId.toLowerCase()],
+    );
+  }
+
+  Future<void> setPeerBlocked(String userId, {required bool blocked}) async {
+    await _requireDb.update(
+      'peers',
+      {
+        'is_blocked': blocked ? 1 : 0,
+        if (blocked) 'unread_count': 0,
+      },
+      where: 'user_id = ?',
+      whereArgs: [userId.toLowerCase()],
+    );
+  }
+
+  Future<bool> isPeerBlocked(String userId) async {
+    final rows = await _requireDb.query(
+      'peers',
+      columns: ['is_blocked'],
+      where: 'user_id = ?',
+      whereArgs: [userId.toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    return ((rows.first['is_blocked'] as int?) ?? 0) == 1;
+  }
+
+  Future<List<PeerContact>> getBlockedPeers() async {
+    final rows = await _requireDb.query(
+      'peers',
+      where: 'is_blocked = 1',
+      orderBy: 'nickname ASC',
+    );
+    return rows.map((r) {
+      return PeerContact(
+        userId: r['user_id'] as String,
+        nickname: r['nickname'] as String,
+        publicKeyBytes: _asBytes(r['public_key'])!,
+        avatarBytes: _asBytes(r['avatar_bytes']),
+        addedAt: DateTime.fromMillisecondsSinceEpoch(r['added_at'] as int),
+        unreadCount: (r['unread_count'] as int?) ?? 0,
+        isMutual: ((r['is_mutual'] as int?) ?? 0) == 1,
+        isBlocked: true,
+      );
+    }).toList();
+  }
+
+  Future<void> wipeAllData() async {
+    await _requireDb.transaction((txn) async {
+      await txn.delete('messages');
+      await txn.delete('message_reads');
+      await txn.delete('group_members');
+      await txn.delete('groups');
+      await txn.delete('peers');
+      await txn.delete('custody_packets');
+      await txn.delete('app_prefs');
+    });
   }
 
   Future<void> updatePeerProfile({
@@ -312,7 +408,7 @@ class DrimDatabase {
   }
 
   Future<PeerContact?> getPeerById(String userId) async {
-    final all = await getPeersWithLatestMessage();
+    final all = await getPeersWithLatestMessage(includeBlocked: true);
     final target = userId.toLowerCase();
     for (final peer in all) {
       if (peer.userId == target) return peer;
@@ -320,7 +416,10 @@ class DrimDatabase {
     return null;
   }
 
-  Future<List<PeerContact>> getPeersWithLatestMessage() async {
+  Future<List<PeerContact>> getPeersWithLatestMessage({
+    bool includeBlocked = false,
+  }) async {
+    final whereClause = includeBlocked ? '' : 'WHERE p.is_blocked = 0';
     final rows = await _requireDb.rawQuery('''
       SELECT
         p.user_id,
@@ -329,10 +428,13 @@ class DrimDatabase {
         p.avatar_bytes,
         p.added_at,
         p.unread_count,
+        p.is_mutual,
+        p.is_blocked,
         (
           SELECT CASE
             WHEN m.status = 'recalled' THEN 'ยกเลิกข้อความแล้ว'
             WHEN m.msg_kind = 'image' THEN CASE WHEN m.body != '' THEN '[รูปภาพ] ' || m.body ELSE '[รูปภาพ]' END
+            WHEN m.msg_kind = 'voice' THEN '[ข้อความเสียง]'
             WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
             WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
             ELSE m.body
@@ -352,6 +454,7 @@ class DrimDatabase {
           LIMIT 1
         ) AS last_time
       FROM peers p
+      $whereClause
       ORDER BY COALESCE(last_time, p.added_at) DESC
     ''');
 
@@ -370,6 +473,8 @@ class DrimDatabase {
         lastMessageAt: lastTimeMs != null
             ? DateTime.fromMillisecondsSinceEpoch(lastTimeMs)
             : null,
+        isMutual: ((r['is_mutual'] as int?) ?? 0) == 1,
+        isBlocked: ((r['is_blocked'] as int?) ?? 0) == 1,
       );
     }).toList();
   }
@@ -452,6 +557,7 @@ class DrimDatabase {
             WHEN m.status = 'recalled' THEN COALESCE(m.sender_name || ': ', '') || 'ยกเลิกข้อความแล้ว'
             ELSE COALESCE(m.sender_name || ': ', '') || CASE
               WHEN m.msg_kind = 'image' THEN '[รูปภาพ]'
+              WHEN m.msg_kind = 'voice' THEN '[ข้อความเสียง]'
               WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
               WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
               ELSE m.body
@@ -570,6 +676,8 @@ class DrimDatabase {
         'msg_kind': msg.kind.name,
         'body': msg.body,
         'image_bytes': msg.imageBytes,
+        'audio_bytes': msg.audioBytes,
+        'audio_duration_ms': msg.audioDurationMs,
         'spot_label': msg.spotLabel,
         'sender_id': msg.senderUserId,
         'sender_name': msg.senderName,
@@ -635,6 +743,8 @@ class DrimDatabase {
       kind: RichMessageKind.fromWire(r['msg_kind'] as String?),
       body: r['body'] as String,
       imageBytes: _asBytes(r['image_bytes']),
+      audioBytes: _asBytes(r['audio_bytes']),
+      audioDurationMs: r['audio_duration_ms'] as int?,
       spotLabel: r['spot_label'] as String?,
       senderUserId: r['sender_id'] as String?,
       senderName: r['sender_name'] as String?,
@@ -705,6 +815,8 @@ class DrimDatabase {
         'status': ChatMessageStatus.recalled.name,
         'body': '',
         'image_bytes': null,
+        'audio_bytes': null,
+        'audio_duration_ms': null,
       },
       where: 'msg_id = ?',
       whereArgs: [msgId.toLowerCase()],

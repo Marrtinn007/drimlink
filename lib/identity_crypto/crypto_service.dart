@@ -84,6 +84,14 @@ class CryptoService {
     return updated;
   }
 
+  /// Wipes local cryptographic identity and cached session keys (used by Panic Wipe).
+  Future<void> clearIdentity() async {
+    _localIdentity = null;
+    _cachedKeyPair = null;
+    _sessionKeyCache.clear();
+    await _keyStorage.deleteIdentity();
+  }
+
   /// Generates a fresh 8-byte Group ID and 256-bit Symmetric Group Key for an offline room.
   GroupQrInvite generateGroupCredentials({
     required String groupName,

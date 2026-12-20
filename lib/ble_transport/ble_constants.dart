@@ -24,9 +24,9 @@ class BleConstants {
   /// Maximum single-chunk payload capped at 236 bytes so `8 + 236 = 244 <= 248` ATT limit.
   static const int maxSingleChunkPayload = 236;
 
-  /// How long a discovered BLE peer remains marked "Nearby" without new advertisements.
-  static const Duration peerStaleTimeout = Duration(seconds: 8);
+  /// How long a discovered BLE peer remains marked "Nearby" without new advertisements or liveness pings.
+  static const Duration peerStaleTimeout = Duration(seconds: 6);
 
-  /// Activity-refreshed reassembly window (supports sharp 1600px HD photo transfers over BLE).
+  /// Activity-refreshed reassembly window (supports fast compact photo & voice transfers over BLE).
   static const Duration reassemblyTimeout = Duration(seconds: 90);
 }

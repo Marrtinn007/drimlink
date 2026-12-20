@@ -319,6 +319,205 @@ class DrimL10n {
         'Simulates offline Bluetooth mesh packets hopping through a dense crowd.',
         'จำลองการส่งต่อข้อความบลูทูธเมชผ่านผู้คนจำนวนมากแบบออฟไลน์',
       );
+
+  // ---- Friends Directory & Mutual QR ----
+  String get friendsTitle => t('Friends', 'เพื่อนทั้งหมด');
+  String get friendsMutualTab => t('Mutual', 'ยืนยันทั้งคู่');
+  String get friendsAllTab => t('All', 'ทั้งหมด');
+  String get mutualVerified => t('Mutual QR verified', 'สแกน QR กันทั้งสองฝ่ายแล้ว');
+  String get mutualBadgeShort => t('Mutual', 'ยืนยันคู่');
+  String get waitingTheirScan =>
+      t('Waiting for their QR scan', 'รออีกฝ่ายสแกน QR ของคุณ');
+  String get friendsEmptyMutual => t(
+        'No mutual friends yet. Once both sides scan each other\'s QR and exchange a signal nearby, they appear here.',
+        'ยังไม่มีเพื่อนที่ยืนยันทั้งคู่ เมื่อทั้งสองฝ่ายสแกน QR ของกันและกันและอยู่ในระยะสัญญาณจะขึ้นที่นี่',
+      );
+  String get friendsEmptyAll => t(
+        'Scan a friend\'s QR pass to add them to your offline contacts.',
+        'สแกน QR Pass ของเพื่อนเพื่อเพิ่มในรายชื่อออฟไลน์',
+      );
+  String friendsCountLabel(int mutual, int total) => t(
+        '$mutual mutual · $total total',
+        'ยืนยันคู่ $mutual · ทั้งหมด $total',
+      );
+  String get deleteFriendAction => t('Delete friend & chat', 'ลบเพื่อนและแชท');
+
+  // ---- Block / Unblock ----
+  String get blockUser => t('Block user', 'บล็อกผู้ใช้');
+  String blockConfirmTitle(String name) =>
+      t('Block $name?', 'บล็อก $name หรือไม่?');
+  String get blockConfirmBody => t(
+        'Messages, voice notes, read receipts, and #mesh broadcasts from this person will be ignored and hidden.',
+        'ข้อความ เสียง การอ่าน และข้อความ #mesh จากคนนี้จะถูกซ่อนและไม่รับเข้าเครื่อง',
+      );
+  String get unblockAction => t('Unblock', 'ปลดบล็อก');
+  String get blockedUsersTitle => t('Blocked users', 'รายชื่อที่บล็อก');
+  String get blockedUsersEmpty =>
+      t('No blocked users.', 'ยังไม่มีรายชื่อที่ถูกบล็อก');
+  String blockedCountLabel(int count) =>
+      count == 0 ? t('None', 'ไม่มี') : '$count';
+
+  // ---- App Language ----
+  String get settingLanguage => t('App language', 'ภาษาแอป');
+  String get langSystem => t('System default', 'ตามเครื่อง');
+  String get langEnglish => 'English';
+  String get langThai => 'ไทย';
+
+  // ---- Settings Sections & New Controls ----
+  String get segmentSettings => t('Settings', 'ตั้งค่า');
+  String get segmentInfo => t('Info', 'คู่มือ');
+  String get sectionPeople => t('People & language', 'เพื่อนและภาษา');
+  String get sectionRadio => t('Radio & transport', 'วิทยุและการรับส่ง');
+  String get sectionPrivacy => t('Privacy & security', 'ความเป็นส่วนตัวและความปลอดภัย');
+  String get sectionDanger => t('Reset & wipe', 'ล้างข้อมูลฉุกเฉิน');
+
+  String get settingWifiBurst => t('P2P Wi-Fi Burst', 'เร่งความเร็ว Wi-Fi P2P');
+  String settingWifiBurstSub(int peers, int bursts) => t(
+        peers > 0
+            ? '$peers Wi-Fi peer connected · $bursts fast transfers'
+            : 'Fast direct link for larger photos and voice notes. Auto-falls back to Bluetooth.',
+        peers > 0
+            ? 'เชื่อมต่อ Wi-Fi $peers เครื่อง · ส่งด่วนแล้ว $bursts ครั้ง'
+            : 'เร่งความเร็วส่งรูปและเสียงโดยไม่ใช้เน็ต สลับกลับ Bluetooth อัตโนมัติ',
+      );
+
+  String get settingReadReceipts => t('Send read receipts', 'ส่งสถานะอ่านแล้ว');
+  String get settingReadReceiptsSub => t(
+        'Let paired friends see when you read their messages.',
+        'ให้เพื่อนเห็นเมื่อคุณเปิดอ่านข้อความแล้ว',
+      );
+
+  String get settingHidePreviews =>
+      t('Hide message previews', 'ซ่อนข้อความบนหน้าจอล็อก');
+  String get settingHidePreviewsSub => t(
+        'Notifications show only "New encrypted message" without sender or text.',
+        'การแจ้งเตือนจะไม่แสดงชื่อผู้ส่งและเนื้อหาข้อความบนหน้าจอล็อก',
+      );
+
+  String get settingHideSwitcher =>
+      t('Hide screen in app switcher', 'ซ่อนหน้าจอเวลาสลับแอป');
+  String get settingHideSwitcherSub => t(
+        'Covers chats with a dark shield when switching apps or locking your screen.',
+        'แสดงหน้าจอดำปิดทับแชทเมื่อปัดสลับแอปหรือพักหน้าจอ',
+      );
+
+  String get panicWipeTitle => t('Panic wipe', 'ล้างข้อมูลทั้งหมดทันที');
+  String get panicWipeSub => t(
+        'Deletes your identity key, friends, groups, and every message on this device.',
+        'ลบคีย์ตัวตน รายชื่อเพื่อน กลุ่ม และข้อความทั้งหมดออกจากเครื่องนี้ถาวร',
+      );
+  String get panicWipeConfirmTitle =>
+      t('Wipe all DrimLink data?', 'ล้างข้อมูล DrimLink ทั้งหมด?');
+  String get panicWipeConfirmBody => t(
+        'This cannot be undone. You will start fresh with a new identity key and QR pass.',
+        'การกระทำนี้ย้อนกลับไม่ได้ คุณจะต้องสร้างโปรไฟล์และคีย์ใหม่ทั้งหมด',
+      );
+  String get panicWipeConfirmCta => t('Wipe everything', 'ล้างทั้งหมด');
+
+  // ---- Voice Messages ----
+  String get voiceMessageLabel => t('Voice message', 'ข้อความเสียง');
+  String get voiceRecordingHint => t('Recording…', 'กำลังอัดเสียง…');
+  String get voicePermissionDenied => t(
+        'Allow microphone access in Settings to send voice messages.',
+        'กรุณาอนุญาตการใช้ไมโครโฟนในการตั้งค่าเพื่อส่งข้อความเสียง',
+      );
+  String get voiceTooShort =>
+      t('Recording too short. Hold a bit longer.', 'เสียงสั้นเกินไป ลองอัดใหม่อีกครั้ง');
+
+  // ---- Public Nearby #mesh ----
+  String get publicMeshTitle => '#mesh';
+  String get publicMeshSubtitle =>
+      t('Public nearby room · no QR needed', 'ห้องสาธารณะใกล้ตัว · ไม่ต้องสแกน QR');
+  String publicMeshCardSub(int count) => t(
+        count > 0
+            ? '$count nearby · chat without scanning QR'
+            : 'Open room for anyone nearby with DrimLink',
+        count > 0
+            ? 'ใกล้ตัว $count เครื่อง · คุยได้ทันทีไม่ต้องสแกน QR'
+            : 'ห้องรวมคุยกับคนใกล้ตัวที่เปิด DrimLink',
+      );
+  String get publicMeshBanner => t(
+        'Public nearby chat stays in memory only. Blocked users are hidden automatically.',
+        'แชทสาธารณะนี้เก็บในความจำชั่วคราวเท่านั้น และซ่อนผู้ที่ถูกบล็อกให้อัตโนมัติ',
+      );
+  String get publicMeshEmpty => t(
+        'Say hi to anyone nearby using DrimLink over Bluetooth mesh.',
+        'ทักทายคนที่ใช้ DrimLink ใกล้ตัวผ่านบลูทูธเมชได้เลย',
+      );
+  String get publicMeshNoPeersToast => t(
+        'No nearby DrimLink devices in range yet.',
+        'ยังไม่พบเครื่อง DrimLink ในระยะบลูทูธ',
+      );
+  String get publicMeshHint => t('Message #mesh…', 'ส่งข้อความเข้า #mesh…');
+  String get publicMeshClear => t('Clear', 'ล้างแชท');
+
+  // ---- Guide & Info Tab (modeled after bitchat mesh Info) ----
+  String get infoIntro => t(
+        'Offline encrypted Bluetooth mesh chat. Works in concerts, camps, flights, or anywhere without cell service or Wi-Fi.',
+        'แชทบลูทูธเมชแบบเข้ารหัสออฟไลน์ ใช้งานได้ในงานคอนเสิร์ต แคมป์ บนเครื่องบิน หรือที่ไม่มีสัญญาณเน็ต',
+      );
+  String get infoQuickGuideTitle => t('Quick guide', 'คู่มือการใช้งาน');
+  String get infoPrivacyTitle => t('Privacy & security', 'ความเป็นส่วนตัวและความปลอดภัย');
+  String get infoLegendTitle => t('Symbols & status', 'สัญลักษณ์และสถานะ');
+
+  String get infoGuideChatsTitle => t('Private chats & mutual QR', 'แชทส่วนตัว & QR ยืนยันคู่');
+  String get infoGuideChatsBody => t(
+        'Both sides scan each other\'s QR pass to unlock end-to-end encrypted 1-to-1 chat. Once verified, a Mutual badge appears in Friends.',
+        'ทั้งสองฝ่ายสแกน QR ของกันและกันเพื่อเปิดแชทเข้ารหัส 1 ต่อ 1 เมื่อแลกสัญญาณสำเร็จจะขึ้นสถานะยืนยันคู่ในหน้าเพื่อนทั้งหมด',
+      );
+  String get infoGuideMeshTitle => t('Nearby #mesh public room', 'ห้องสาธารณะ #mesh ใกล้ตัว');
+  String get infoGuideMeshBody => t(
+        'Open #mesh from Nearby to talk with people around you without scanning QR codes. Messages vanish when cleared or closed.',
+        'เปิดห้อง #mesh จากแท็บใกล้เคียงเพื่อคุยกับคนรอบข้างทันทีโดยไม่ต้องสแกน QR ข้อความอยู่ในความจำชั่วคราวเท่านั้น',
+      );
+  String get infoGuideWifiTitle => t('P2P Wi-Fi Burst', 'เร่งความเร็ว Wi-Fi P2P');
+  String get infoGuideWifiBody => t(
+        'When two iPhones/iPads are close, larger photos and voice notes automatically upgrade to peer-to-peer Wi-Fi without needing a router or internet.',
+        'เมื่อ iPhone/iPad อยู่ใกล้กัน รูปและเสียงขนาดใหญ่จะสลับไปส่งผ่าน Wi-Fi โดยตรงอัตโนมัติ ไม่ต้องมีเราเตอร์หรืออินเทอร์เน็ต',
+      );
+  String get infoGuideGesturesTitle => t('Chat gestures', 'ท่าทางใช้งานในแชท');
+  String get infoGuideGesturesBody => t(
+        'Swipe left on bubbles to peek send times. Swipe right on a bubble to reply. Swipe from the left edge to go back.',
+        'ปัดซ้ายค้างที่แชทเพื่อดูเวลาส่ง · ปัดขวาที่ข้อความเพื่อตอบกลับ · ปัดจากขอบซ้ายสุดเพื่อย้อนกลับ',
+      );
+
+  String get infoPrivacyE2eeTitle => t('End-to-end encrypted', 'เข้ารหัสต้นทางถึงปลายทาง');
+  String get infoPrivacyE2eeBody => t(
+        '1-to-1 and group chats use X25519 + ChaCha20-Poly1305. Relaying phones in the crowd carry ciphertext only and cannot read your messages.',
+        'แชทส่วนตัวและกลุ่มใช้ X25519 + ChaCha20-Poly1305 เครื่องที่ช่วยส่งต่อในฝูงชนเห็นแค่ข้อมูลเข้ารหัส อ่านข้อความไม่ได้',
+      );
+  String get infoPrivacyNoAcctTitle => t('No accounts or tracking', 'ไม่มีบัญชี ไม่มีการติดตาม');
+  String get infoPrivacyNoAcctBody => t(
+        'No phone number, no email, no central server, no analytics. Your keys and chats live only on this device.',
+        'ไม่ต้องใช้เบอร์โทร อีเมล หรือเซิร์ฟเวอร์กลาง คีย์และประวัติแชทเก็บไว้บนเครื่องของคุณเท่านั้น',
+      );
+  String get infoPrivacyBgTitle => t('Background receive & Spark', 'รับข้อความเบื้องหลัง & Spark');
+  String get infoPrivacyBgBody => t(
+        'iOS keeps Bluetooth listening while minimized so messages still arrive offline. Swiping the app closed stops background receive immediately.',
+        'iOS จะเปิดรับสัญญาณบลูทูธขณะพับแอปอยู่เพื่อให้ข้อความเข้าได้ แต่ถ้าปัดปิดแอปทิ้งจะหยุดรับทันที',
+      );
+  String get infoPrivacyWipeTitle => t('Privacy shield & panic wipe', 'ม่านบังหน้าจอ & ล้างฉุกเฉิน');
+  String get infoPrivacyWipeBody => t(
+        'Hide previews on the lock screen, obscure the app switcher thumbnail, or wipe every key and chat in one confirmed step.',
+        'ซ่อนข้อความบนจอล็อก ปิดทับหน้าจอตอนสลับแอป หรือล้างข้อมูลและคีย์ทั้งหมดออกจากเครื่องได้ในครั้งเดียว',
+      );
+
+  String get legendOnline => t('Online', 'ออนไลน์');
+  String get legendOnlineSub => t('Reachable now', 'ติดต่อได้ตอนนี้');
+  String get legendMutual => t('Mutual', 'ยืนยันคู่');
+  String get legendMutualSub => t('Both scanned QR', 'สแกน QR ทั้งสองฝั่ง');
+  String get legendUnread => t('Unread', 'ยังไม่อ่าน');
+  String get legendUnreadSub => t('New message', 'มีข้อความใหม่');
+  String get legendDelivered => t('Delivered / Hops', 'ส่งถึง / ฮอป');
+  String get legendDeliveredSub => t('Checkmark & relay path', 'ติ๊กและจำนวนทอด');
+  String get legendWifi => t('Wi-Fi Burst', 'Wi-Fi P2P');
+  String get legendWifiSub => t('Fast P2P transfer', 'ส่งรูปและเสียงไวขึ้น');
+  String get legendVoice => t('Voice note', 'ข้อความเสียง');
+  String get legendVoiceSub => t('Offline audio clip', 'คลิปเสียงออฟไลน์');
+  String get legendBlocked => t('Blocked', 'ถูกบล็อก');
+  String get legendBlockedSub => t('Silently dropped', 'ซ่อนและไม่รับเข้า');
+  String get legendSos => t('SOS alert', 'แจ้งฉุกเฉิน SOS');
+  String get legendSosSub => t('Urgent beacon', 'สัญญาณขอความช่วยเหลือ');
 }
 
 class _DrimL10nDelegate extends LocalizationsDelegate<DrimL10n> {

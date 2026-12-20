@@ -203,6 +203,7 @@ class GroupQrInvite {
 enum RichMessageKind {
   text,
   image,
+  voice,
   pin,
   sos,
   profile,
@@ -230,6 +231,8 @@ class RichPayloadEnvelope {
   final String text;
   final String? senderName;
   final Uint8List? imageBytes;
+  final Uint8List? audioBytes;
+  final int? audioDurationMs;
   final String? spotLabel;
   final Uint8List? avatarBytes;
   final String? replyToMsgId;
@@ -241,6 +244,8 @@ class RichPayloadEnvelope {
     this.text = '',
     this.senderName,
     this.imageBytes,
+    this.audioBytes,
+    this.audioDurationMs,
     this.spotLabel,
     this.avatarBytes,
     this.replyToMsgId,
@@ -253,6 +258,8 @@ class RichPayloadEnvelope {
     if (kind == RichMessageKind.text &&
         senderName == null &&
         imageBytes == null &&
+        audioBytes == null &&
+        audioDurationMs == null &&
         spotLabel == null &&
         avatarBytes == null &&
         replyToMsgId == null &&
@@ -267,6 +274,8 @@ class RichPayloadEnvelope {
       if (senderName != null && senderName!.isNotEmpty) 'n': senderName,
       if (spotLabel != null && spotLabel!.isNotEmpty) 's': spotLabel,
       if (imageBytes != null) 'img': base64Encode(imageBytes!),
+      if (audioBytes != null) 'aud': base64Encode(audioBytes!),
+      if (audioDurationMs != null) 'adur': audioDurationMs,
       if (avatarBytes != null) 'av': base64Encode(avatarBytes!),
       if (replyToMsgId != null && replyToMsgId!.isNotEmpty) 'rid': replyToMsgId,
       if (replyToPreview != null && replyToPreview!.isNotEmpty)
@@ -284,6 +293,7 @@ class RichPayloadEnvelope {
         final map = jsonDecode(clearText) as Map<String, dynamic>;
         if (map['dl2'] == 1) {
           final imgB64 = map['img'] as String?;
+          final audB64 = map['aud'] as String?;
           final avB64 = map['av'] as String?;
           return RichPayloadEnvelope(
             kind: RichMessageKind.fromWire(map['k'] as String?),
@@ -292,6 +302,9 @@ class RichPayloadEnvelope {
             spotLabel: map['s'] as String?,
             imageBytes:
                 imgB64 != null ? Uint8List.fromList(base64Decode(imgB64)) : null,
+            audioBytes:
+                audB64 != null ? Uint8List.fromList(base64Decode(audB64)) : null,
+            audioDurationMs: (map['adur'] as num?)?.toInt(),
             avatarBytes:
                 avB64 != null ? Uint8List.fromList(base64Decode(avB64)) : null,
             replyToMsgId: map['rid'] as String?,

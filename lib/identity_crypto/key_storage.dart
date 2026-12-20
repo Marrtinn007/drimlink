@@ -12,6 +12,7 @@ abstract class KeyStorage {
   Future<LocalIdentity?> loadIdentity();
   Future<void> saveIdentity(LocalIdentity identity);
   Future<void> updateNickname(String nickname);
+  Future<void> deleteIdentity();
   bool get usingHardwareKeychain;
 }
 
@@ -95,6 +96,23 @@ class SecureKeyStorage implements KeyStorage {
     );
   }
 
+  @override
+  Future<void> deleteIdentity() async {
+    try {
+      await _secureStorage.delete(key: _kUserId);
+      await _secureStorage.delete(key: _kNickname);
+      await _secureStorage.delete(key: _kPubKey);
+      await _secureStorage.delete(key: _kPrivSeed);
+    } catch (_) {}
+    try {
+      final file = await _fallbackFile();
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+    _usingHardwareKeychain = true;
+  }
+
   Future<File> _fallbackFile() async {
     final dbDir = await getDatabasesPath();
     final dir = Directory(dbDir);
@@ -165,5 +183,10 @@ class InMemoryKeyStorage implements KeyStorage {
       publicKeyBytes: cur.publicKeyBytes,
       privateKeySeed: cur.privateKeySeed,
     );
+  }
+
+  @override
+  Future<void> deleteIdentity() async {
+    _stored = null;
   }
 }

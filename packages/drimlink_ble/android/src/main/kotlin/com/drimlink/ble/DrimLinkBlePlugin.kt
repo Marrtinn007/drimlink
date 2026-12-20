@@ -35,6 +35,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -92,6 +94,7 @@ class DrimLinkBlePlugin :
         private const val REQ_BLE_PERMS = 7401
         private const val REQ_PHOTO_PERMS = 7402
         private const val REQ_NOTIF_PERMS = 7403
+        private const val REQ_AUDIO_PERMS = 7404
         private const val CHANNEL_MESSAGES = "drimlink_messages"
         private const val CHANNEL_SOS = "drimlink_sos"
     }
@@ -139,7 +142,16 @@ class DrimLinkBlePlugin :
 
     private var pendingPhotoPermResult: MethodChannel.Result? = null
     private var pendingNotifPermResult: MethodChannel.Result? = null
+    private var pendingAudioPermResult: MethodChannel.Result? = null
     private var pendingStartAfterBlePerm: (() -> Unit)? = null
+
+    // Offline Voice Messages (MediaRecorder / MediaPlayer)
+    private var mediaRecorder: MediaRecorder? = null
+    private var voiceRecordFile: File? = null
+    private var voiceRecordStartedAtMs: Long = 0L
+    private var mediaPlayer: MediaPlayer? = null
+    private var playingVoiceMsgId: String? = null
+    private var playingTempFile: File? = null
 
     private var heartbeatRunnable: Runnable? = null
 
@@ -166,6 +178,8 @@ class DrimLinkBlePlugin :
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         stopHeartbeat()
         stopDualRoleInternal()
+        cancelVoiceRecordInternal()
+        stopVoicePlaybackInternal(emitEnded = false)
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         val app = context as? Application
@@ -380,6 +394,24 @@ class DrimLinkBlePlugin :
                 )
             )
 
+            // P2P Wi-Fi Burst safe stubs on Android (seamlessly falls back to BLE)
+            "startWifiBurst" -> result.success(true)
+            "stopWifiBurst" -> result.success(true)
+            "sendWifiBurst" -> result.success(false)
+
+            // Offline Voice Messages (MediaRecorder / MediaPlayer)
+            "startVoiceRecord" -> handleStartVoiceRecord(result)
+            "stopVoiceRecord" -> handleStopVoiceRecord(result)
+            "cancelVoiceRecord" -> {
+                cancelVoiceRecordInternal()
+                result.success(true)
+            }
+            "playVoiceBytes" -> handlePlayVoiceBytes(call, result)
+            "stopVoicePlayback" -> {
+                stopVoicePlaybackInternal(emitEnded = true)
+                result.success(true)
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -444,6 +476,20 @@ class DrimLinkBlePlugin :
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
                 pendingNotifPermResult?.success(granted)
                 pendingNotifPermResult = null
+                return true
+            }
+
+            REQ_AUDIO_PERMS -> {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                val cb = pendingAudioPermResult
+                pendingAudioPermResult = null
+                if (cb != null) {
+                    if (granted) {
+                        cb.success(startVoiceRecordNow())
+                    } else {
+                        cb.success(false)
+                    }
+                }
                 return true
             }
         }
@@ -1395,6 +1441,196 @@ class DrimLinkBlePlugin :
             result.success(true)
         } catch (_: Exception) {
             result.success(false)
+        }
+    }
+
+    // MARK: - Offline Voice Messages (MediaRecorder / MediaPlayer)
+
+    private fun handleStartVoiceRecord(result: MethodChannel.Result) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            result.success(startVoiceRecordNow())
+            return
+        }
+        val act = activity
+        if (act == null) {
+            result.success(false)
+            return
+        }
+        pendingAudioPermResult = result
+        ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO_PERMS)
+    }
+
+    private fun startVoiceRecordNow(): Boolean {
+        stopVoicePlaybackInternal(emitEnded = true)
+        cancelVoiceRecordInternal()
+        return try {
+            val outFile = File(context.cacheDir, "drim_voice_${System.currentTimeMillis()}.m4a")
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(16000)
+                setAudioEncodingBitRate(16000)
+                setAudioChannels(1)
+                setMaxDuration(20000)
+                setOutputFile(outFile.absolutePath)
+                prepare()
+                start()
+            }
+            mediaRecorder = recorder
+            voiceRecordFile = outFile
+            voiceRecordStartedAtMs = System.currentTimeMillis()
+            true
+        } catch (_: Exception) {
+            cancelVoiceRecordInternal()
+            false
+        }
+    }
+
+    private fun handleStopVoiceRecord(result: MethodChannel.Result) {
+        val recorder = mediaRecorder
+        val file = voiceRecordFile
+        if (recorder == null || file == null) {
+            result.success(null)
+            return
+        }
+        val elapsedMs = (System.currentTimeMillis() - voiceRecordStartedAtMs).toInt()
+        mediaRecorder = null
+        voiceRecordFile = null
+        voiceRecordStartedAtMs = 0L
+
+        try {
+            recorder.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            recorder.release()
+        } catch (_: Exception) {
+        }
+
+        val bytes = try {
+            if (elapsedMs >= 350 && file.exists()) file.readBytes() else null
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            if (file.exists()) file.delete()
+        } catch (_: Exception) {
+        }
+
+        if (bytes == null || bytes.isEmpty()) {
+            result.success(null)
+        } else {
+            result.success(
+                mapOf(
+                    "bytes" to bytes,
+                    "durationMs" to elapsedMs.coerceAtMost(20000)
+                )
+            )
+        }
+    }
+
+    private fun cancelVoiceRecordInternal() {
+        val recorder = mediaRecorder
+        mediaRecorder = null
+        if (recorder != null) {
+            try {
+                recorder.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+        }
+        val file = voiceRecordFile
+        voiceRecordFile = null
+        voiceRecordStartedAtMs = 0L
+        if (file != null) {
+            try {
+                if (file.exists()) file.delete()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun handlePlayVoiceBytes(call: MethodCall, result: MethodChannel.Result) {
+        val bytes = call.argument<ByteArray>("bytes")
+        val msgId = call.argument<String>("msgId")?.lowercase() ?: ""
+        if (bytes == null || bytes.isEmpty()) {
+            result.success(false)
+            return
+        }
+        stopVoicePlaybackInternal(emitEnded = true)
+        try {
+            val tmp = File(context.cacheDir, "drim_play_${System.currentTimeMillis()}.m4a")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            val player = MediaPlayer().apply {
+                setDataSource(tmp.absolutePath)
+                setOnCompletionListener {
+                    val finishedId = playingVoiceMsgId ?: ""
+                    stopVoicePlaybackInternal(emitEnded = false)
+                    emitEvent(
+                        mapOf(
+                            "type" to "voicePlaybackEnded",
+                            "msgId" to finishedId
+                        )
+                    )
+                }
+                prepare()
+                start()
+            }
+            mediaPlayer = player
+            playingTempFile = tmp
+            playingVoiceMsgId = msgId
+            result.success(true)
+        } catch (_: Exception) {
+            stopVoicePlaybackInternal(emitEnded = false)
+            result.success(false)
+        }
+    }
+
+    private fun stopVoicePlaybackInternal(emitEnded: Boolean) {
+        val prevId = playingVoiceMsgId
+        playingVoiceMsgId = null
+        val player = mediaPlayer
+        mediaPlayer = null
+        if (player != null) {
+            try {
+                player.setOnCompletionListener(null)
+                if (player.isPlaying) player.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+        }
+        val tmp = playingTempFile
+        playingTempFile = null
+        if (tmp != null) {
+            try {
+                if (tmp.exists()) tmp.delete()
+            } catch (_: Exception) {
+            }
+        }
+        if (emitEnded && !prevId.isNullOrEmpty()) {
+            emitEvent(
+                mapOf(
+                    "type" to "voicePlaybackEnded",
+                    "msgId" to prevId
+                )
+            )
         }
     }
 }

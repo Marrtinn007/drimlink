@@ -12,6 +12,8 @@ class PeerContact {
   final int unreadCount;
   final String? lastMessagePreview;
   final DateTime? lastMessageAt;
+  final bool isMutual;
+  final bool isBlocked;
 
   const PeerContact({
     required this.userId,
@@ -22,6 +24,8 @@ class PeerContact {
     this.unreadCount = 0,
     this.lastMessagePreview,
     this.lastMessageAt,
+    this.isMutual = false,
+    this.isBlocked = false,
   });
 
   String get shortTag => '#${userId.substring(0, 6).toUpperCase()}';
@@ -118,6 +122,8 @@ class ChatMessage {
   final RichMessageKind kind;
   final String body;
   final Uint8List? imageBytes;
+  final Uint8List? audioBytes;
+  final int? audioDurationMs;
   final String? spotLabel;
   final String? senderUserId;
   final String? senderName;
@@ -136,6 +142,8 @@ class ChatMessage {
     this.kind = RichMessageKind.text,
     required this.body,
     this.imageBytes,
+    this.audioBytes,
+    this.audioDurationMs,
     this.spotLabel,
     this.senderUserId,
     this.senderName,
@@ -154,6 +162,12 @@ class ChatMessage {
     switch (kind) {
       case RichMessageKind.image:
         return body.isNotEmpty ? '[รูปภาพ] $body' : '[รูปภาพ]';
+      case RichMessageKind.voice:
+        if (audioDurationMs != null && audioDurationMs! > 0) {
+          final secs = (audioDurationMs! / 1000).round().clamp(1, 59);
+          return '[ข้อความเสียง 0:${secs.toString().padLeft(2, '0')}]';
+        }
+        return '[ข้อความเสียง]';
       case RichMessageKind.pin:
         return '[หมุดนัดพบ] ${spotLabel ?? "จุดนัดพบ"}${body.isNotEmpty ? " · $body" : ""}';
       case RichMessageKind.sos:
@@ -176,4 +190,33 @@ class ChatMessage {
         return body;
     }
   }
+}
+
+/// Ephemeral in-memory message inside the Nearby public `#mesh` broadcast room.
+class PublicMeshMessage {
+  final String msgId;
+  final String senderUserId;
+  final String senderName;
+  final bool isOutgoing;
+  final RichMessageKind kind;
+  final String body;
+  final Uint8List? audioBytes;
+  final int? audioDurationMs;
+  final String? spotLabel;
+  final int hopCount;
+  final DateTime createdAt;
+
+  const PublicMeshMessage({
+    required this.msgId,
+    required this.senderUserId,
+    required this.senderName,
+    required this.isOutgoing,
+    this.kind = RichMessageKind.text,
+    required this.body,
+    this.audioBytes,
+    this.audioDurationMs,
+    this.spotLabel,
+    this.hopCount = 1,
+    required this.createdAt,
+  });
 }

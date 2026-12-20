@@ -91,6 +91,23 @@ jobs:
           set_plist_string "NSCameraUsageDescription" "DrimLink uses the camera to scan friend and group QR passes and capture photos to send offline."
           set_plist_string "NSPhotoLibraryUsageDescription" "DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth."
           set_plist_string "NSPhotoLibraryAddUsageDescription" "DrimLink saves photos and QR passes to your Photo Library when you tap Save."
+          set_plist_string "NSMicrophoneUsageDescription" "DrimLink uses the microphone to record offline encrypted voice messages."
+          set_plist_string "NSLocalNetworkUsageDescription" "DrimLink uses local peer-to-peer Wi-Fi to transfer high-resolution photos and voice notes offline without internet."
+
+          # Ensure NSBonjourServices includes _drimlink._tcp for MultipeerConnectivity P2P Wi-Fi Burst
+          python3 - <<'PY_BONJOUR'
+          import pathlib, plistlib
+
+          plist_path = pathlib.Path("ios/Runner/Info.plist")
+          with plist_path.open("rb") as f:
+              data = plistlib.load(f)
+          services = list(data.get("NSBonjourServices", []))
+          if "_drimlink._tcp" not in services:
+              services.append("_drimlink._tcp")
+          data["NSBonjourServices"] = services
+          with plist_path.open("wb") as f:
+              plistlib.dump(data, f)
+          PY_BONJOUR
 
           # Ensure UIBackgroundModes includes bluetooth-central & bluetooth-peripheral
           /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
@@ -306,6 +323,7 @@ jobs:
               '<uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />',
               '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
               '<uses-permission android:name="android.permission.CAMERA" />',
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
               '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
               '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
               '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',

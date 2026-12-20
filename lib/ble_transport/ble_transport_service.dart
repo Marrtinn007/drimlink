@@ -55,12 +55,19 @@ class BleTransportService {
       StreamController<Uint8List>.broadcast();
   final StreamController<double> _txProgressController =
       StreamController<double>.broadcast();
+  final StreamController<Set<String>> _wifiPeersController =
+      StreamController<Set<String>>.broadcast();
+  final StreamController<String> _voiceEndedController =
+      StreamController<String>.broadcast();
 
   StreamSubscription<DrimBleEvent>? _eventSub;
   Timer? _pruneTimer;
   Future<void> _sendChain = Future<void>.value();
   String? _localUserId;
   bool _isRunning = false;
+  bool _wifiBurstEnabled = true;
+  Set<String> _connectedWifiPeerIds = const {};
+  int _wifiBurstCount = 0;
 
   DrimBleStateEvent _lastState = const DrimBleStateEvent(
     centralState: 'idle',
@@ -77,13 +84,36 @@ class BleTransportService {
   Stream<Uint8List> get incomingPacketsStream =>
       _incomingPacketController.stream;
   Stream<double> get transferProgressStream => _txProgressController.stream;
+  Stream<Set<String>> get wifiPeersStream => _wifiPeersController.stream;
+  Stream<String> get voicePlaybackEndedStream => _voiceEndedController.stream;
 
   DrimBleStateEvent get currentState => _lastState;
   List<NearbyBlePeer> get currentNearbyPeers => _sortedActivePeers();
   bool get hasAnyNearbyPeers => _sortedActivePeers().isNotEmpty;
+  bool get wifiBurstEnabled => _wifiBurstEnabled;
+  Set<String> get connectedWifiPeerIds => _connectedWifiPeerIds;
+  int get wifiBurstCount => _wifiBurstCount;
+
+  bool isWifiPeerConnected(String userId) =>
+      _connectedWifiPeerIds.contains(userId.toLowerCase());
+
+  Future<void> setWifiBurstEnabled(bool enabled) async {
+    _wifiBurstEnabled = enabled;
+    if (!_isRunning || _localUserId == null) return;
+    if (enabled) {
+      await _nativeBle.startWifiBurst(userId: _localUserId!);
+    } else {
+      await _nativeBle.stopWifiBurst();
+      _connectedWifiPeerIds = const {};
+      if (!_wifiPeersController.isClosed) {
+        _wifiPeersController.add(_connectedWifiPeerIds);
+      }
+    }
+  }
 
   bool isUserNearby(String userId) {
     final target = userId.toLowerCase();
+    if (_connectedWifiPeerIds.contains(target)) return true;
     final now = DateTime.now();
     return _nearbyByPeripheral.values.any(
       (p) =>
@@ -121,6 +151,11 @@ class BleTransportService {
       ingressCharUuid: BleConstants.ingressCharUuid,
       identityCharUuid: BleConstants.identityCharUuid,
     );
+    if (_wifiBurstEnabled) {
+      try {
+        await _nativeBle.startWifiBurst(userId: _localUserId!);
+      } catch (_) {}
+    }
     _isRunning = true;
   }
 
@@ -140,6 +175,13 @@ class BleTransportService {
   Future<void> stop() async {
     _isRunning = false;
     await _nativeBle.stopDualRole();
+    try {
+      await _nativeBle.stopWifiBurst();
+    } catch (_) {}
+    _connectedWifiPeerIds = const {};
+    if (!_wifiPeersController.isClosed) {
+      _wifiPeersController.add(_connectedWifiPeerIds);
+    }
   }
 
   /// Sends [packetBytes] directly to [targetUserId] over BLE using high-speed batch transfer.
@@ -221,6 +263,24 @@ class BleTransportService {
     required String targetUserId,
     required Uint8List packetBytes,
   }) async {
+    // Fast-path: upgrade large direct payloads (>= 16 KB) to iOS P2P Wi-Fi Burst (AWDL)
+    if (_wifiBurstEnabled &&
+        packetBytes.length >= 16384 &&
+        isWifiPeerConnected(targetUserId)) {
+      try {
+        final ok = await _nativeBle.sendWifiBurst(
+          targetUserId: targetUserId,
+          bytes: packetBytes,
+        );
+        if (ok) {
+          _wifiBurstCount++;
+          return;
+        }
+      } catch (_) {
+        // Silent automatic fallback to BLE batch transfer
+      }
+    }
+
     Object? lastErr;
     for (var attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) {
@@ -406,6 +466,25 @@ class BleTransportService {
 
       case DrimBleErrorEvent():
         debugPrint('DrimLink BLE [${event.source}]: ${event.message}');
+
+      case DrimBleWifiPeersEvent():
+        _connectedWifiPeerIds = event.peerUserIds
+            .map((e) => e.toLowerCase())
+            .where((e) => e != _localUserId)
+            .toSet();
+        if (!_wifiPeersController.isClosed) {
+          _wifiPeersController.add(_connectedWifiPeerIds);
+        }
+
+      case DrimBleWifiPacketEvent():
+        if (!_incomingPacketController.isClosed) {
+          _incomingPacketController.add(event.bytes);
+        }
+
+      case DrimVoicePlaybackEndedEvent():
+        if (!_voiceEndedController.isClosed) {
+          _voiceEndedController.add(event.msgId);
+        }
     }
   }
 
@@ -460,5 +539,7 @@ class BleTransportService {
     await _stateController.close();
     await _incomingPacketController.close();
     await _txProgressController.close();
+    await _wifiPeersController.close();
+    await _voiceEndedController.close();
   }
 }
