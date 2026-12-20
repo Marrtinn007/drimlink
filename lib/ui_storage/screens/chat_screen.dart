@@ -54,11 +54,13 @@ class _ChatScreenState extends State<ChatScreen>
   static const double _maxRevealWidth = 64.0;
 
   final TextEditingController _inputCtrl = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollCtrl = ScrollController();
   final ImagePicker _picker = ImagePicker();
 
   late final AnimationController _retractCtrl;
   StreamSubscription<String>? _disbandSub;
+  bool _attachmentMenuOpen = false;
   double _dragAccum = 0.0;
   double _revealOffset = 0.0;
   double _retractStartOffset = 0.0;
@@ -68,6 +70,7 @@ class _ChatScreenState extends State<ChatScreen>
   void initState() {
     super.initState();
     _revealOffset = widget.initialRevealOffset.clamp(0.0, _maxRevealWidth);
+    _inputFocusNode.addListener(_onInputFocusChanged);
     _retractCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -106,8 +109,29 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
+  void _onInputFocusChanged() {
+    if (_inputFocusNode.hasFocus && _attachmentMenuOpen) {
+      setState(() => _attachmentMenuOpen = false);
+    }
+  }
+
+  void _dismissKeyboardAndMenu() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_attachmentMenuOpen) {
+      setState(() => _attachmentMenuOpen = false);
+    }
+  }
+
+  void _toggleAttachmentMenu() {
+    HapticFeedback.selectionClick();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _attachmentMenuOpen = !_attachmentMenuOpen);
+  }
+
   @override
   void dispose() {
+    _inputFocusNode.removeListener(_onInputFocusChanged);
+    _inputFocusNode.dispose();
     _disbandSub?.cancel();
     _retractCtrl.dispose();
     widget.controller.closeConversation(
@@ -231,74 +255,11 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  void _openAttachmentTray(DrimFinish finish) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: DrimColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
-        side: BorderSide(color: DrimColors.hairline),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: DrimColors.hairline,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              _TrayOption(
-                icon: Icons.photo_outlined,
-                title: 'คลังรูปภาพ (เลือกได้หลายรูป)',
-                accent: finish.accent,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickAndSendMultiplePhotos(finish);
-                },
-              ),
-              const SizedBox(height: 8),
-              _TrayOption(
-                icon: Icons.camera_alt_outlined,
-                title: 'กล้องถ่ายรูป',
-                accent: finish.accent,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _pickAndSendCameraPhoto();
-                },
-              ),
-              const SizedBox(height: 8),
-              _TrayOption(
-                icon: Icons.place_outlined,
-                title: 'Meetup location',
-                accent: finish.accent,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _showSpotPickerDialog(isSos: false);
-                },
-              ),
-              const SizedBox(height: 8),
-              _TrayOption(
-                icon: Icons.warning_amber_rounded,
-                title: 'SOS alert',
-                accent: DrimColors.danger,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _showSpotPickerDialog(isSos: true);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  // Floating vertical list menu replaces the old bottom sheet popup.
+  void _closeAttachmentMenu() {
+    if (_attachmentMenuOpen) {
+      setState(() => _attachmentMenuOpen = false);
+    }
   }
 
   Future<void> _showSpotPickerDialog({required bool isSos}) async {
@@ -419,10 +380,10 @@ class _ChatScreenState extends State<ChatScreen>
       if (!mounted || !_scrollCtrl.hasClients) return;
       final reduceMotion = MediaQuery.disableAnimationsOf(context);
       if (reduceMotion) {
-        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+        _scrollCtrl.jumpTo(0.0);
       } else {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
+          0.0,
           duration: DrimTokens.stateTransition,
           curve: DrimTokens.curveOut,
         );
@@ -585,214 +546,348 @@ class _ChatScreenState extends State<ChatScreen>
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
-              child: Column(
+              child: Stack(
                 children: [
-                  if (txProgress != null)
-                    LinearProgressIndicator(
-                      value: txProgress,
-                      minHeight: 2,
-                      backgroundColor: Colors.transparent,
-                      color: finish.accent,
-                    ),
+                  Column(
+                    children: [
+                      if (txProgress != null)
+                        LinearProgressIndicator(
+                          value: txProgress,
+                          minHeight: 2,
+                          backgroundColor: Colors.transparent,
+                          color: finish.accent,
+                        ),
 
-                  // Swipe-left-and-hold message stream (Instagram DM gesture)
-                  Expanded(
-                    child: messages.isEmpty
-                        ? _buildEmptyChat(gutter)
-                        : GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onHorizontalDragStart: _onHorizontalDragStart,
-                            onHorizontalDragUpdate: _onHorizontalDragUpdate,
-                            onHorizontalDragEnd: _onHorizontalDragEnd,
-                            onHorizontalDragCancel: () =>
-                                _onHorizontalDragEnd(),
-                            child: ListView.builder(
-                              controller: _scrollCtrl,
-                              padding: EdgeInsets.symmetric(
-                                horizontal: gutter,
-                                vertical: 14,
-                              ),
-                              itemCount: messages.length,
-                              itemBuilder: (context, index) {
-                                final msg = messages[index];
-                                final prev =
-                                    index > 0 ? messages[index - 1] : null;
-                                final next = index + 1 < messages.length
-                                    ? messages[index + 1]
-                                    : null;
+                      // Bottom-anchored message stream (opens straight to newest message,
+                      // dismisses keyboard on tap or scroll drag, swipe-left reveals times)
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: _dismissKeyboardAndMenu,
+                          onHorizontalDragStart:
+                              messages.isEmpty ? null : _onHorizontalDragStart,
+                          onHorizontalDragUpdate:
+                              messages.isEmpty ? null : _onHorizontalDragUpdate,
+                          onHorizontalDragEnd:
+                              messages.isEmpty ? null : _onHorizontalDragEnd,
+                          onHorizontalDragCancel: messages.isEmpty
+                              ? null
+                              : () => _onHorizontalDragEnd(),
+                          child: messages.isEmpty
+                              ? _buildEmptyChat(gutter)
+                              : ListView.builder(
+                                  controller: _scrollCtrl,
+                                  reverse: true,
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: gutter,
+                                    vertical: 14,
+                                  ),
+                                  itemCount: messages.length,
+                                  itemBuilder: (context, index) {
+                                    final msgIndex = messages.length - 1 - index;
+                                    final msg = messages[msgIndex];
+                                    final prev = msgIndex > 0
+                                        ? messages[msgIndex - 1]
+                                        : null;
+                                    final next = msgIndex + 1 < messages.length
+                                        ? messages[msgIndex + 1]
+                                        : null;
 
-                                final separator = _computeTimeSeparator(
-                                  previous: prev?.createdAt,
-                                  current: msg.createdAt,
-                                );
+                                    final separator = _computeTimeSeparator(
+                                      previous: prev?.createdAt,
+                                      current: msg.createdAt,
+                                    );
 
-                                final groupedWithNext = next != null &&
-                                    next.isOutgoing == msg.isOutgoing &&
-                                    next.senderUserId == msg.senderUserId &&
-                                    next.createdAt
-                                            .difference(msg.createdAt)
-                                            .inMinutes <
-                                        3;
+                                    final groupedWithNext = next != null &&
+                                        next.isOutgoing == msg.isOutgoing &&
+                                        next.senderUserId == msg.senderUserId &&
+                                        next.createdAt
+                                                .difference(msg.createdAt)
+                                                .inMinutes <
+                                            3;
 
-                                final showAuthor = widget.isGroup &&
-                                    !msg.isOutgoing &&
-                                    (prev == null ||
-                                        prev.senderUserId != msg.senderUserId ||
-                                        separator != null);
+                                    final showAuthor = widget.isGroup &&
+                                        !msg.isOutgoing &&
+                                        (prev == null ||
+                                            prev.senderUserId !=
+                                                msg.senderUserId ||
+                                            separator != null);
 
-                                return Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    if (separator != null)
-                                      _TimeSeparatorHeader(info: separator),
-                                    if (msg.kind == RichMessageKind.system)
-                                      _SystemEventPill(text: msg.body)
-                                    else
-                                      _SwipeRevealMessageRow(
-                                        message: msg,
-                                        finish: finish,
-                                        revealOffset: _revealOffset,
-                                        maxRevealWidth: _maxRevealWidth,
-                                        tightBottom: groupedWithNext,
-                                        showGroupAuthor: showAuthor,
-                                        isLatestOutgoing:
-                                            msg.msgId == lastOutgoingId,
-                                        onTapImage: (msg.status !=
-                                                    ChatMessageStatus.recalled &&
-                                                msg.imageBytes != null &&
-                                                msg.imageBytes!.isNotEmpty)
-                                            ? () => _openIgPhotoViewer(
-                                                  context,
-                                                  imageMessages,
-                                                  msg.msgId,
-                                                )
-                                            : null,
-                                        onLongPress: () =>
-                                            _showMessageActions(context, msg),
-                                        onCancelPending: (msg.isOutgoing &&
-                                                (msg.status ==
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (separator != null)
+                                          _TimeSeparatorHeader(info: separator),
+                                        if (msg.kind == RichMessageKind.system)
+                                          _SystemEventPill(text: msg.body)
+                                        else
+                                          _SwipeRevealMessageRow(
+                                            message: msg,
+                                            finish: finish,
+                                            revealOffset: _revealOffset,
+                                            maxRevealWidth: _maxRevealWidth,
+                                            tightBottom: groupedWithNext,
+                                            showGroupAuthor: showAuthor,
+                                            isLatestOutgoing:
+                                                msg.msgId == lastOutgoingId,
+                                            onTapImage: (msg.status !=
                                                         ChatMessageStatus
-                                                            .sending ||
+                                                            .recalled &&
+                                                    msg.imageBytes != null &&
+                                                    msg.imageBytes!.isNotEmpty)
+                                                ? () => _openIgPhotoViewer(
+                                                      context,
+                                                      imageMessages,
+                                                      msg.msgId,
+                                                    )
+                                                : null,
+                                            onLongPress: () =>
+                                                _showMessageActions(
+                                                    context, msg),
+                                            onCancelPending: (msg.isOutgoing &&
+                                                    (msg.status ==
+                                                            ChatMessageStatus
+                                                                .sending ||
+                                                        msg.status ==
+                                                            ChatMessageStatus
+                                                                .queued))
+                                                ? () => widget.controller
+                                                    .cancelOrUnsendMessage(msg)
+                                                : null,
+                                            onRetry: (msg.status ==
+                                                        ChatMessageStatus
+                                                            .failed ||
                                                     msg.status ==
                                                         ChatMessageStatus
-                                                            .queued))
-                                            ? () => widget.controller
-                                                .cancelOrUnsendMessage(msg)
-                                            : null,
-                                        onRetry: (msg.status ==
-                                                    ChatMessageStatus.failed ||
-                                                msg.status ==
-                                                    ChatMessageStatus.queued)
-                                            ? () => widget.controller
-                                                .retryMessage(msg)
-                                            : null,
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                  ),
+                                                            .queued)
+                                                ? () => widget.controller
+                                                    .retryMessage(msg)
+                                                : null,
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                        ),
+                      ),
 
-                  // Minimal clean pill composer
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          DrimTouchable(
-                            haptic: true,
-                            semanticLabel: 'Add attachment',
-                            onTap: () => _openAttachmentTray(finish),
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: DrimColors.surface,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: DrimColors.hairline),
-                              ),
-                              child: const Icon(
-                                Icons.add_rounded,
-                                size: 21,
-                                color: DrimColors.inkPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: DrimColors.surface,
-                                borderRadius: BorderRadius.circular(22),
-                                border: Border.all(color: DrimColors.hairline),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _inputCtrl,
-                                      minLines: 1,
-                                      maxLines: 4,
-                                      maxLength: 400,
-                                      onChanged: (_) => setState(() {}),
-                                      textInputAction: TextInputAction.send,
-                                      onSubmitted: (_) => _sendText(),
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        color: DrimColors.inkPrimary,
-                                      ),
-                                      decoration: const InputDecoration(
-                                        hintText: 'Message...',
-                                        counterText: '',
-                                        filled: false,
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.fromLTRB(
-                                          16,
-                                          11,
-                                          8,
-                                          11,
-                                        ),
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                      ),
+                      // Minimal clean pill composer
+                      SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              DrimTouchable(
+                                semanticLabel: 'Add attachment',
+                                onTap: _toggleAttachmentMenu,
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: _attachmentMenuOpen
+                                        ? DrimColors.surfaceActive
+                                        : DrimColors.surface,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _attachmentMenuOpen
+                                          ? finish.accent.withAlpha(140)
+                                          : DrimColors.hairline,
                                     ),
                                   ),
-                                  if (_inputCtrl.text.trim().isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        right: 5,
-                                        bottom: 4,
-                                      ),
-                                      child: GestureDetector(
-                                        onTap: _sendText,
-                                        child: Container(
-                                          width: 32,
-                                          height: 32,
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            color: finish.accent,
-                                            shape: BoxShape.circle,
+                                  child: AnimatedRotation(
+                                    turns: _attachmentMenuOpen ? 0.125 : 0.0,
+                                    duration: const Duration(milliseconds: 160),
+                                    curve: DrimTokens.curveOut,
+                                    child: const Icon(
+                                      Icons.add_rounded,
+                                      size: 21,
+                                      color: DrimColors.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: DrimColors.surface,
+                                    borderRadius: BorderRadius.circular(22),
+                                    border:
+                                        Border.all(color: DrimColors.hairline),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _inputCtrl,
+                                          focusNode: _inputFocusNode,
+                                          minLines: 1,
+                                          maxLines: 4,
+                                          maxLength: 400,
+                                          onChanged: (_) => setState(() {}),
+                                          textInputAction: TextInputAction.send,
+                                          onSubmitted: (_) => _sendText(),
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            color: DrimColors.inkPrimary,
                                           ),
-                                          child: const Icon(
-                                            Icons.arrow_upward_rounded,
-                                            size: 18,
-                                            color: DrimColors.inkOnLight,
+                                          decoration: const InputDecoration(
+                                            hintText: 'Message...',
+                                            counterText: '',
+                                            filled: false,
+                                            isDense: true,
+                                            contentPadding: EdgeInsets.fromLTRB(
+                                              16,
+                                              11,
+                                              8,
+                                              11,
+                                            ),
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
                                           ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                      if (_inputCtrl.text.trim().isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            right: 5,
+                                            bottom: 4,
+                                          ),
+                                          child: GestureDetector(
+                                            onTap: _sendText,
+                                            child: Container(
+                                              width: 32,
+                                              height: 32,
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: finish.accent,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                Icons.arrow_upward_rounded,
+                                                size: 18,
+                                                color: DrimColors.inkOnLight,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // Outside-tap barrier to dismiss floating attachment menu
+                  if (_attachmentMenuOpen)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: _closeAttachmentMenu,
+                      ),
+                    ),
+
+                  // Clean floating vertical list menu anchored right above the + button
+                  Positioned(
+                    left: gutter,
+                    bottom: 62 + MediaQuery.paddingOf(context).bottom,
+                    child: IgnorePointer(
+                      ignoring: !_attachmentMenuOpen,
+                      child: AnimatedOpacity(
+                        opacity: _attachmentMenuOpen ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 150),
+                        curve: DrimTokens.curveOut,
+                        child: AnimatedScale(
+                          scale: _attachmentMenuOpen ? 1.0 : 0.92,
+                          alignment: Alignment.bottomLeft,
+                          duration: const Duration(milliseconds: 160),
+                          curve: DrimTokens.curveOut,
+                          child: Container(
+                            width: 220,
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: DrimColors.surfaceRaised,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: DrimColors.hairline),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withAlpha(110),
+                                  blurRadius: 20,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _FloatingMenuRow(
+                                  icon: Icons.photo_outlined,
+                                  label: 'คลังรูปภาพ',
+                                  color: finish.accent,
+                                  onTap: () {
+                                    _closeAttachmentMenu();
+                                    _pickAndSendMultiplePhotos(finish);
+                                  },
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  thickness: 0.8,
+                                  color: DrimColors.hairline,
+                                ),
+                                _FloatingMenuRow(
+                                  icon: Icons.camera_alt_outlined,
+                                  label: 'กล้องถ่ายรูป',
+                                  color: finish.accent,
+                                  onTap: () {
+                                    _closeAttachmentMenu();
+                                    _pickAndSendCameraPhoto();
+                                  },
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  thickness: 0.8,
+                                  color: DrimColors.hairline,
+                                ),
+                                _FloatingMenuRow(
+                                  icon: Icons.place_outlined,
+                                  label: 'หมุดนัดพบ',
+                                  color: finish.accent,
+                                  onTap: () {
+                                    _closeAttachmentMenu();
+                                    _showSpotPickerDialog(isSos: false);
+                                  },
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  thickness: 0.8,
+                                  color: DrimColors.hairline,
+                                ),
+                                _FloatingMenuRow(
+                                  icon: Icons.warning_amber_rounded,
+                                  label: 'แจ้งฉุกเฉิน SOS',
+                                  color: DrimColors.danger,
+                                  textColor: DrimColors.danger,
+                                  onTap: () {
+                                    _closeAttachmentMenu();
+                                    _showSpotPickerDialog(isSos: true);
+                                  },
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -811,8 +906,8 @@ class _ChatScreenState extends State<ChatScreen>
         padding: EdgeInsets.all(gutter + 24),
         child: Text(
           widget.isGroup
-              ? 'Tap the QR icon above to invite friends'
-              : 'No messages yet',
+              ? 'แตะปุ่ม ••• ด้านบนเพื่อแชร์ QR ชวนเพื่อนเข้ากลุ่ม'
+              : 'ยังไม่มีข้อความ',
           textAlign: TextAlign.center,
           style: const TextStyle(
             fontSize: 14,
@@ -1752,44 +1847,46 @@ class _CleanBubbleBody extends StatelessWidget {
   }
 }
 
-class _TrayOption extends StatelessWidget {
+class _FloatingMenuRow extends StatelessWidget {
   final IconData icon;
-  final String title;
-  final Color accent;
+  final String label;
+  final Color color;
+  final Color textColor;
   final VoidCallback onTap;
 
-  const _TrayOption({
+  const _FloatingMenuRow({
     required this.icon,
-    required this.title,
-    required this.accent,
+    required this.label,
+    required this.color,
+    this.textColor = DrimColors.inkPrimary,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return DrimTouchable(
-      haptic: true,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        decoration: BoxDecoration(
-          color: DrimColors.canvas,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: DrimColors.hairline),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: accent),
-            const SizedBox(width: 14),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-                color: DrimColors.inkPrimary,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            children: [
+              Icon(icon, size: 19, color: color),
+              const SizedBox(width: 12),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
