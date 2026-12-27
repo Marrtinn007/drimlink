@@ -11,6 +11,7 @@ import '../../identity_crypto/key_storage.dart';
 import '../../mesh_router/data_mule_service.dart';
 import '../../mesh_router/mesh_packet.dart';
 import '../../mesh_router/mesh_router_service.dart';
+import '../../mesh_router/zk_cloud_relay_service.dart';
 import '../storage/drim_database.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
@@ -40,6 +41,9 @@ class DrimController extends ChangeNotifier {
   static const _kPrefHideSwitcher = 'hide_app_switcher_v1';
   static const _kPrefWifiBurst = 'wifi_burst_enabled_v1';
   static const _kPrefRetentionDays = 'message_retention_days_v1';
+  static const _kPrefZkCloudEnabled = 'zk_cloud_fallback_enabled_v1';
+  static const _kPrefZkCloudUrl = 'zk_cloud_relay_url_v1';
+  static const _kPrefZkCloudDelaySec = 'zk_cloud_fallback_delay_sec_v1';
 
   /// Fixed deterministic room ID & key for Nearby public `#mesh` broadcast chat.
   static const String publicMeshGroupId = '0000000000000001';
@@ -52,6 +56,7 @@ class DrimController extends ChangeNotifier {
   final CryptoService _crypto;
   final BleTransportService _ble;
   late final DataMuleService _dataMule;
+  late final ZkCloudRelayService _zkCloud;
   late final MeshRouterService _router;
 
   bool _isBootstrapping = true;
@@ -62,6 +67,9 @@ class DrimController extends ChangeNotifier {
   bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
   bool _wifiBurstEnabled = true;
+  bool _zkCloudEnabled = false;
+  String _zkCloudUrl = '';
+  int _zkCloudDelaySec = 30;
   bool _sendReadReceiptsEnabled = true;
   bool _hideNotificationPreviews = false;
   bool _hideScreenInAppSwitcher = false;
@@ -114,6 +122,7 @@ class DrimController extends ChangeNotifier {
   StreamSubscription<Set<String>>? _wifiPeersSub;
   StreamSubscription<String>? _voiceEndedSub;
   Timer? _outboxTimer;
+  Timer? _cloudSyncTimer;
 
   DrimController({
     DrimDatabase? database,
@@ -125,6 +134,10 @@ class DrimController extends ChangeNotifier {
     _dataMule = DataMuleService(
       storage: SqfliteCustodyStorage(_db),
       enabled: true,
+    );
+    _zkCloud = ZkCloudRelayService(
+      outbox: SqfliteZkOutboxStorage(_db),
+      dataMule: _dataMule,
     );
     _router = MeshRouterService(
       crypto: _crypto,
@@ -140,6 +153,18 @@ class DrimController extends ChangeNotifier {
         return _db.getGroupSecretKey(gid);
       },
       dataMule: _dataMule,
+      onOutgoingPacket: (packet, {required deliveredDirectly}) async {
+        if (packet.packetType == MeshPacketType.groupChat &&
+            packet.recipientIdHex.toLowerCase() == publicMeshGroupId) {
+          return;
+        }
+        if (deliveredDirectly) {
+          await _zkCloud.removeOutgoingPacket(packet.msgIdHex);
+          await _dataMule.removeCustodyPacket(packet.msgIdHex);
+        } else {
+          await _zkCloud.stageOutgoingPacket(packet);
+        }
+      },
       enableMultiHopRelay: true,
       defaultTtl: 6,
     );
@@ -154,6 +179,12 @@ class DrimController extends ChangeNotifier {
   bool get bleReceiveEnabled => _bleReceiveEnabled;
   bool get multiHopEnabled => _multiHopEnabled;
   bool get wifiBurstEnabled => _wifiBurstEnabled;
+  bool get zkCloudEnabled => _zkCloudEnabled;
+  String get zkCloudUrl => _zkCloudUrl;
+  int get zkCloudDelaySec => _zkCloudDelaySec;
+  bool get isZkCloudConfigured => _zkCloud.isConfiguredAndEnabled;
+  int get cloudBridgedCount => _zkCloud.cloudBridgedCount;
+  DateTime? get lastCloudSyncAt => _zkCloud.lastSyncSuccessAt;
   bool get sendReadReceiptsEnabled => _sendReadReceiptsEnabled;
   bool get hideNotificationPreviews => _hideNotificationPreviews;
   bool get hideScreenInAppSwitcher => _hideScreenInAppSwitcher;
@@ -178,6 +209,8 @@ class DrimController extends ChangeNotifier {
   double? get activeTransferProgress => _activeTransferProgress;
   DrimLinkBle get nativePlatform => _ble.nativePlatform;
   Stream<String> get groupDisbandedStream => _groupDisbandedController.stream;
+  Stream<DrimNotificationTappedEvent> get notificationTapStream =>
+      _ble.notificationTapStream;
 
   List<PeerContact> get contacts => _contacts;
   List<PeerContact> get mutualFriends =>
@@ -497,6 +530,24 @@ class DrimController extends ChangeNotifier {
       _wifiBurstEnabled = wifiRaw == null ? true : wifiRaw == '1';
       await _ble.setWifiBurstEnabled(_wifiBurstEnabled);
 
+      final zkEnRaw = await _db.getPref(_kPrefZkCloudEnabled);
+      _zkCloudEnabled = zkEnRaw == '1';
+      _zkCloudUrl = ((await _db.getPref(_kPrefZkCloudUrl)) ?? '').trim();
+      final zkDelayRaw =
+          int.tryParse((await _db.getPref(_kPrefZkCloudDelaySec)) ?? '');
+      if (zkDelayRaw == 15 ||
+          zkDelayRaw == 30 ||
+          zkDelayRaw == 60 ||
+          zkDelayRaw == 180) {
+        _zkCloudDelaySec = zkDelayRaw!;
+      } else {
+        _zkCloudDelaySec = 30;
+      }
+      _zkCloud
+        ..enabled = _zkCloudEnabled
+        ..endpointUrl = _zkCloudUrl
+        ..fallbackDelay = Duration(seconds: _zkCloudDelaySec);
+
       final rrRaw = await _db.getPref(_kPrefReadReceipts);
       _sendReadReceiptsEnabled = rrRaw == null ? true : rrRaw == '1';
 
@@ -568,6 +619,9 @@ class DrimController extends ChangeNotifier {
       _reduceMotion = prefs.reduceMotion;
       notifyListeners();
     }
+    if (_zkCloud.isConfiguredAndEnabled) {
+      unawaited(triggerCloudFallbackSync());
+    }
   }
 
   Future<void> selectFinish(DrimFinish finish) async {
@@ -608,6 +662,72 @@ class DrimController extends ChangeNotifier {
     notifyListeners();
     await _db.setPref(_kPrefWifiBurst, value ? '1' : '0');
     await _ble.setWifiBurstEnabled(value);
+  }
+
+  Future<void> setZkCloudEnabled(bool value) async {
+    _zkCloudEnabled = value;
+    _zkCloud.enabled = value;
+    notifyListeners();
+    await _db.setPref(_kPrefZkCloudEnabled, value ? '1' : '0');
+    if (value && _zkCloud.isConfiguredAndEnabled) {
+      unawaited(triggerCloudFallbackSync());
+    }
+  }
+
+  Future<void> setZkCloudUrl(String rawUrl) async {
+    final clean = rawUrl.trim();
+    _zkCloudUrl = clean;
+    _zkCloud.endpointUrl = clean;
+    notifyListeners();
+    await _db.setPref(_kPrefZkCloudUrl, clean);
+    if (_zkCloud.isConfiguredAndEnabled) {
+      unawaited(triggerCloudFallbackSync());
+    }
+  }
+
+  Future<void> setZkCloudDelaySec(int seconds) async {
+    if (seconds != 15 && seconds != 30 && seconds != 60 && seconds != 180) {
+      return;
+    }
+    _zkCloudDelaySec = seconds;
+    _zkCloud.fallbackDelay = Duration(seconds: seconds);
+    notifyListeners();
+    await _db.setPref(_kPrefZkCloudDelaySec, '$seconds');
+  }
+
+  Future<ZkCloudSyncReport> triggerCloudFallbackSync() async {
+    final me = _identity;
+    if (me == null || !_zkCloud.isConfiguredAndEnabled) {
+      return const ZkCloudSyncReport();
+    }
+    final report = await _zkCloud.syncCycle(
+      myUserId: me.userId,
+      groupIds: _groups.map((g) => g.groupId).toList(),
+      router: _router,
+    );
+    if (report.uploadedOutboxMsgIds.isNotEmpty) {
+      for (final msgId in report.uploadedOutboxMsgIds) {
+        final existing = await _db.getMessageById(msgId);
+        if (existing != null && existing.status == ChatMessageStatus.queued) {
+          await _db.updateMessageStatus(msgId, ChatMessageStatus.sent);
+          await _reloadConversation(
+            existing.conversationId,
+            isGroup: existing.isGroup,
+          );
+        }
+      }
+    }
+    if (report.bridgedCustodyCount > 0) {
+      _relayedCount += report.bridgedCustodyCount;
+      _sparkBalance += report.bridgedCustodyCount;
+      await _db.setPref(_kPrefRelayed, '$_relayedCount');
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+    }
+    await _dataMule.refreshCount();
+    if (report.didWork) {
+      notifyListeners();
+    }
+    return report;
   }
 
   Future<void> setSendReadReceiptsEnabled(bool value) async {
@@ -764,6 +884,8 @@ class DrimController extends ChangeNotifier {
     await stopVoicePlayback();
     _outboxTimer?.cancel();
     _outboxTimer = null;
+    _cloudSyncTimer?.cancel();
+    _cloudSyncTimer = null;
     await _ble.stop();
     await _db.wipeAllData();
     await _crypto.clearIdentity();
@@ -774,6 +896,13 @@ class DrimController extends ChangeNotifier {
     _bleReceiveEnabled = true;
     _multiHopEnabled = true;
     _wifiBurstEnabled = true;
+    _zkCloudEnabled = false;
+    _zkCloudUrl = '';
+    _zkCloudDelaySec = 30;
+    _zkCloud
+      ..enabled = false
+      ..endpointUrl = ''
+      ..fallbackDelay = const Duration(seconds: 30);
     _sendReadReceiptsEnabled = true;
     _hideNotificationPreviews = false;
     _hideScreenInAppSwitcher = false;
@@ -929,6 +1058,14 @@ class DrimController extends ChangeNotifier {
           await _flushQueuedOutbox();
           await _router.onNearbyPeersChanged(_nearbyPeers);
         }());
+      },
+    );
+    _cloudSyncTimer ??= Timer.periodic(
+      const Duration(seconds: 12),
+      (_) {
+        if (_zkCloud.isConfiguredAndEnabled) {
+          unawaited(triggerCloudFallbackSync());
+        }
       },
     );
 
@@ -1381,12 +1518,16 @@ class DrimController extends ChangeNotifier {
         message.status == ChatMessageStatus.queued ||
         message.status == ChatMessageStatus.failed) {
       _cancelledMsgIds.add(msgId);
+      await _dataMule.removeCustodyPacket(msgId);
+      await _zkCloud.removeOutgoingPacket(msgId);
       await _db.deleteMessage(msgId);
       await _reloadConversation(message.conversationId, isGroup: message.isGroup);
       return;
     }
 
     if (message.status == ChatMessageStatus.recalled) return;
+    await _dataMule.removeCustodyPacket(msgId);
+    await _zkCloud.removeOutgoingPacket(msgId);
     await _db.markMessageRecalled(msgId);
     await _reloadConversation(message.conversationId, isGroup: message.isGroup);
 
@@ -1444,12 +1585,21 @@ class DrimController extends ChangeNotifier {
       replyToSenderName: message.replyToSenderName,
     );
 
-    // Fast path: recipient not reachable -> mark "waiting" instantly instead of a slow BLE timeout
+    // Fast path: recipient not reachable -> mark "waiting" instantly & stage E2EE packet for Data Mule / Cloud Fallback
     final reachable = _bleReceiveEnabled &&
         (_ble.isUserNearby(peer.userId) ||
             (_multiHopEnabled && _ble.hasAnyNearbyPeers));
     if (!reachable) {
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
+      try {
+        final sealed = await _router.buildDirectMeshPacket(
+          recipientUserId: peer.userId,
+          recipientPublicKeyBytes: peer.publicKeyBytes,
+          envelope: envelope,
+          existingMsgIdHex: message.msgId,
+        );
+        await _zkCloud.stageOutgoingPacket(sealed);
+      } catch (_) {}
       await _reloadConversation(peer.userId, isGroup: false);
       return;
     }
@@ -1511,6 +1661,15 @@ class DrimController extends ChangeNotifier {
 
     if (!_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) {
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
+      try {
+        final sealed = await _router.buildGroupMeshPacket(
+          groupId: group.groupId,
+          groupSecretKeyBytes: group.secretKeyBytes,
+          envelope: envelope,
+          existingMsgIdHex: message.msgId,
+        );
+        await _zkCloud.stageOutgoingPacket(sealed);
+      } catch (_) {}
       await _reloadConversation(group.groupId, isGroup: true);
       return;
     }
@@ -1863,8 +2022,11 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _handleDeliveryReceipt(DeliveryReceiptEvent receipt) async {
     final peerId = receipt.fromUserId.toLowerCase();
-    _unackedResendCount.remove(receipt.acknowledgedMsgId.toLowerCase());
-    _lastResendAt.remove(receipt.acknowledgedMsgId.toLowerCase());
+    final ackedId = receipt.acknowledgedMsgId.toLowerCase();
+    _unackedResendCount.remove(ackedId);
+    _lastResendAt.remove(ackedId);
+    await _dataMule.removeCustodyPacket(ackedId);
+    await _zkCloud.removeOutgoingPacket(ackedId);
     await _db.updateMessageStatus(
       receipt.acknowledgedMsgId,
       ChatMessageStatus.delivered,
@@ -1893,6 +2055,7 @@ class DrimController extends ChangeNotifier {
   @override
   void dispose() {
     _outboxTimer?.cancel();
+    _cloudSyncTimer?.cancel();
     _nearbySub?.cancel();
     _stateSub?.cancel();
     _incomingMsgSub?.cancel();

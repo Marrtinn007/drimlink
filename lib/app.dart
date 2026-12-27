@@ -177,7 +177,10 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
       case 'real_ios_1_onboarding':
         return OnboardingScreen(controller: _controller);
       case 'real_ios_2_home':
-        return HomeScreen(controller: _controller);
+        return HomeScreen(
+          key: const ValueKey('tour_home'),
+          controller: _controller,
+        );
       case 'real_ios_3_chat_clean':
         return ChatScreen(
           key: const ValueKey('tour_chat_clean'),
@@ -199,6 +202,12 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           key: const ValueKey('tour_group_chat'),
           controller: _controller,
           group: _tourGroup,
+        );
+      case 'real_ios_7_profile':
+        return HomeScreen(
+          key: const ValueKey('tour_profile'),
+          controller: _controller,
+          initialTab: 2,
         );
       default:
         return HomeScreen(controller: _controller);

@@ -104,6 +104,16 @@ class DrimVoicePlaybackEndedEvent extends DrimBleEvent {
   const DrimVoicePlaybackEndedEvent({required this.msgId});
 }
 
+class DrimNotificationTappedEvent extends DrimBleEvent {
+  final String conversationId;
+  final bool isGroup;
+
+  const DrimNotificationTappedEvent({
+    required this.conversationId,
+    required this.isGroup,
+  });
+}
+
 class DrimPreparedConnection {
   final String peripheralId;
   final String? userId;
@@ -207,6 +217,13 @@ class DrimLinkBle {
       case 'voicePlaybackEnded':
         return DrimVoicePlaybackEndedEvent(
           msgId: ((raw['msgId'] as String?) ?? '').toLowerCase(),
+        );
+      case 'notificationTapped':
+        final convId = ((raw['conversationId'] as String?) ?? '').toLowerCase();
+        if (convId.isEmpty) return null;
+        return DrimNotificationTappedEvent(
+          conversationId: convId,
+          isGroup: (raw['isGroup'] as bool?) ?? false,
         );
       default:
         return null;

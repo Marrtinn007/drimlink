@@ -6,6 +6,7 @@ import Photos
 import CoreImage
 import MultipeerConnectivity
 import AVFoundation
+import AudioToolbox
 
 /// Active high-speed batch transfer job using CoreBluetooth hardware flow control
 /// (.withoutResponse burst window + periodic .withResponse GATT barrier ACK).
@@ -70,6 +71,7 @@ public class DrimLinkBlePlugin: NSObject,
   private var discoveredIdentityChars: [String: CBCharacteristic] = [:]
   private var discoveredPeerUserIds: [String: String] = [:]
   private var lastDiscoveryEmitAt: [String: TimeInterval] = [:]
+  private var lastIdentityProbeAt: [String: TimeInterval] = [:]
   private var centralConnectedIds: Set<String> = []
 
   // Pending async callbacks keyed by peripheral UUID string
@@ -81,12 +83,18 @@ public class DrimLinkBlePlugin: NSObject,
   // Heartbeat timer keeps connected peers alive & recovers advertising in background
   private var heartbeatTimer: Timer?
 
+  // Short background execution lease so Dart completes chunk assembly, AEAD decryption & UNNotification while locked
+  private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+  private var bgTaskReleaseWork: DispatchWorkItem?
+  private var pendingNotificationTap: [String: Any]?
+
   // P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
   private var mcPeerId: MCPeerID?
   private var mcSession: MCSession?
   private var mcAdvertiser: MCNearbyServiceAdvertiser?
   private var mcBrowser: MCNearbyServiceBrowser?
   private var wifiBurstActive: Bool = false
+  private var wifiBurstDesired: Bool = false
 
   // Offline Voice Messages (AVFoundation)
   private var audioRecorder: AVAudioRecorder?
@@ -119,10 +127,83 @@ public class DrimLinkBlePlugin: NSObject,
       name: UIApplication.willTerminateNotification,
       object: nil
     )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleAppDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleAppWillEnterForeground),
+      name: UIApplication.willEnterForegroundNotification,
+      object: nil
+    )
   }
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    endBackgroundExecutionLease()
+  }
+
+  @objc private func handleAppDidEnterBackground() {
+    guard shouldRunDualRole else { return }
+    extendBackgroundExecutionLease(reason: "enterBackground", duration: 14.0)
+    // Pause foreground-only AWDL sockets while locked; CoreBluetooth Dual-Role stays live in background!
+    if wifiBurstActive {
+      stopWifiBurstInternal(keepDesired: true)
+    }
+    if centralManager?.state == .poweredOn {
+      startScanningIfReady()
+    }
+    if let pm = peripheralManager, pm.state == .poweredOn, !pm.isAdvertising {
+      setupGattAndAdvertiseIfReady()
+    }
+  }
+
+  @objc private func handleAppWillEnterForeground() {
+    UIApplication.shared.applicationIconBadgeNumber = 0
+    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    guard shouldRunDualRole else { return }
+    if centralManager?.state == .poweredOn {
+      startScanningIfReady()
+      syncConnectedPeersInternal()
+    }
+    if let pm = peripheralManager, pm.state == .poweredOn, !pm.isAdvertising {
+      setupGattAndAdvertiseIfReady()
+    }
+    if wifiBurstDesired && !wifiBurstActive && !localUserId.isEmpty {
+      startWifiBurstInternal(userId: localUserId)
+    }
+  }
+
+  private func extendBackgroundExecutionLease(reason: String, duration: TimeInterval = 14.0) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      guard UIApplication.shared.applicationState != .active else { return }
+
+      if self.bgTaskId == .invalid {
+        self.bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "com.drimlink.ble.\(reason)") { [weak self] in
+          self?.endBackgroundExecutionLease()
+        }
+      }
+      self.bgTaskReleaseWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        self?.endBackgroundExecutionLease()
+      }
+      self.bgTaskReleaseWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+  }
+
+  private func endBackgroundExecutionLease() {
+    bgTaskReleaseWork?.cancel()
+    bgTaskReleaseWork = nil
+    if bgTaskId != .invalid {
+      let task = bgTaskId
+      bgTaskId = .invalid
+      UIApplication.shared.endBackgroundTask(task)
+    }
   }
 
   @objc private func handleAppWillTerminate() {
@@ -170,6 +251,10 @@ public class DrimLinkBlePlugin: NSObject,
   public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     self.eventSink = events
     emitAdapterState()
+    if let tap = pendingNotificationTap {
+      pendingNotificationTap = nil
+      emitEvent(tap)
+    }
     return nil
   }
 
@@ -397,15 +482,28 @@ public class DrimLinkBlePlugin: NSObject,
         result(false)
         return
       }
+      let convId = (args["conversationId"] as? String) ?? ""
+      let isGroup = (args["isGroup"] as? Bool) ?? false
+      let isSos = (args["isSos"] as? Bool) ?? false
+
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
       content.sound = .default
+      if !convId.isEmpty {
+        content.threadIdentifier = convId
+      }
+      if #available(iOS 15.0, *) {
+        content.interruptionLevel = isSos ? .timeSensitive : .active
+      }
       content.userInfo = [
-        "conversationId": (args["conversationId"] as? String) ?? "",
-        "isGroup": (args["isGroup"] as? Bool) ?? false,
-        "isSos": (args["isSos"] as? Bool) ?? false
+        "conversationId": convId,
+        "isGroup": isGroup,
+        "isSos": isSos
       ]
+      if isSos {
+        AudioServicesPlayAlertSound(kSystemSoundID_Vibrate)
+      }
       let req = UNNotificationRequest(identifier: "dl-\(id)", content: content, trigger: nil)
       UNUserNotificationCenter.current().add(req) { error in
         DispatchQueue.main.async {
@@ -609,11 +707,15 @@ public class DrimLinkBlePlugin: NSObject,
         result(false)
         return
       }
-      startWifiBurstInternal(userId: userId)
+      wifiBurstDesired = true
+      if UIApplication.shared.applicationState == .active {
+        startWifiBurstInternal(userId: userId)
+      }
       result(true)
 
     case "stopWifiBurst":
-      stopWifiBurstInternal()
+      wifiBurstDesired = false
+      stopWifiBurstInternal(keepDesired: false)
       result(true)
 
     case "sendWifiBurst":
@@ -671,10 +773,33 @@ public class DrimLinkBlePlugin: NSObject,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     if UIApplication.shared.applicationState != .active {
-      completionHandler([.banner, .list, .sound])
+      completionHandler([.banner, .list, .sound, .badge])
     } else {
       completionHandler([])
     }
+  }
+
+  public func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let info = response.notification.request.content.userInfo
+    let convId = (info["conversationId"] as? String) ?? ""
+    let isGroup = (info["isGroup"] as? Bool) ?? false
+    if !convId.isEmpty {
+      let payload: [String: Any] = [
+        "type": "notificationTapped",
+        "conversationId": convId,
+        "isGroup": isGroup
+      ]
+      if eventSink != nil {
+        emitEvent(payload)
+      } else {
+        pendingNotificationTap = payload
+      }
+    }
+    completionHandler()
   }
 
   // MARK: - Photo Library Helpers
@@ -760,6 +885,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
     restorePersistedConfig()
+    extendBackgroundExecutionLease(reason: "peripheralRestore", duration: 14.0)
     if let services = dict[CBPeripheralManagerRestoredStateServicesKey] as? [CBMutableService] {
       for s in services where s.uuid == serviceUUID {
         gattServiceAdded = true
@@ -770,6 +896,9 @@ public class DrimLinkBlePlugin: NSObject,
           }
         }
       }
+    }
+    if shouldRunDualRole && peripheral.state == .poweredOn && !peripheral.isAdvertising {
+      setupGattAndAdvertiseIfReady()
     }
     emitAdapterState()
   }
@@ -874,6 +1003,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
     guard let first = requests.first else { return }
+    extendBackgroundExecutionLease(reason: "didReceiveWrite", duration: 15.0)
     for req in requests {
       if req.characteristic.uuid == ingressCharUUID, let payload = req.value, !payload.isEmpty {
         let centralId = req.central.identifier.uuidString
@@ -900,6 +1030,7 @@ public class DrimLinkBlePlugin: NSObject,
 
   public func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
     restorePersistedConfig()
+    extendBackgroundExecutionLease(reason: "centralRestore", duration: 14.0)
     if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] {
       for p in restored {
         let pId = p.identifier.uuidString
@@ -912,6 +1043,9 @@ public class DrimLinkBlePlugin: NSObject,
           }
         }
       }
+    }
+    if shouldRunDualRole && central.state == .poweredOn && !central.isScanning {
+      startScanningIfReady()
     }
     emitAdapterState()
   }
@@ -932,9 +1066,10 @@ public class DrimLinkBlePlugin: NSObject,
           let sUUID = serviceUUID
     else { return }
 
+    let allowDupes = UIApplication.shared.applicationState == .active
     cm.scanForPeripherals(
       withServices: [sUUID],
-      options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+      options: [CBCentralManagerScanOptionAllowDuplicatesKey: allowDupes]
     )
     emitAdapterState()
   }
@@ -948,6 +1083,7 @@ public class DrimLinkBlePlugin: NSObject,
     let pId = peripheral.identifier.uuidString
     peripherals[pId] = peripheral
     peripheral.delegate = self
+    extendBackgroundExecutionLease(reason: "didDiscover", duration: 12.0)
 
     let advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
     if let parsedUserId = parseUserId(fromAdvName: advName) {
@@ -973,7 +1109,10 @@ public class DrimLinkBlePlugin: NSObject,
       ])
     }
 
-    if knownUserId == nil && pendingPrepares[pId] == nil {
+    // When iOS strips LocalName during screen lock, probe Identity Characteristic (D71A0003) with a 4s cooldown
+    let lastProbe = lastIdentityProbeAt[pId] ?? 0
+    if knownUserId == nil && pendingPrepares[pId] == nil && (now - lastProbe >= 4.0) {
+      lastIdentityProbeAt[pId] = now
       connectAndPreparePeripheral(peripheralId: pId) { _ in }
     }
   }
@@ -1389,7 +1528,7 @@ public class DrimLinkBlePlugin: NSObject,
   // MARK: - P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
 
   private func startWifiBurstInternal(userId: String) {
-    stopWifiBurstInternal()
+    stopWifiBurstInternal(keepDesired: true)
     let peer = MCPeerID(displayName: userId)
     let session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .none)
     session.delegate = self
@@ -1415,7 +1554,10 @@ public class DrimLinkBlePlugin: NSObject,
     browser.startBrowsingForPeers()
   }
 
-  private func stopWifiBurstInternal() {
+  private func stopWifiBurstInternal(keepDesired: Bool = false) {
+    if !keepDesired {
+      wifiBurstDesired = false
+    }
     wifiBurstActive = false
     mcAdvertiser?.stopAdvertisingPeer()
     mcAdvertiser?.delegate = nil

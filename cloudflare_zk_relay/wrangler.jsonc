@@ -1,0 +1,28 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "drimlink-zk-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-28",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ZK_MAILBOX",
+        "class_name": "ZkMailboxDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ZkMailboxDurableObject"]
+    }
+  ]
+}

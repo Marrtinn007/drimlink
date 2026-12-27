@@ -6,12 +6,12 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v7: paired friends + avatars + mutual QR + block list,
+/// Local SQLite storage v8: paired friends + avatars + mutual QR + block list,
 /// E2EE groups + members, rich media (image/voice) messages, outbox queue,
-/// Data Mule custody buffer, read receipts, and replies.
+/// Data Mule custody buffer, Zero-Knowledge cloud fallback outbox, read receipts, and replies.
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 7;
+  static const _dbVersion = 8;
 
   Database? _db;
 
@@ -40,6 +40,7 @@ class DrimDatabase {
         await _createGroupsTable(db);
         await _createGroupMembersTable(db);
         await _createCustodyTable(db);
+        await _createZkOutboxTable(db);
         await _createMessageReadsTable(db);
 
         await db.execute('''
@@ -148,6 +149,9 @@ class DrimDatabase {
             'ALTER TABLE messages ADD COLUMN audio_duration_ms INTEGER',
           );
         }
+        if (oldVersion < 8) {
+          await _createZkOutboxTable(db);
+        }
       },
     );
   }
@@ -214,6 +218,25 @@ class DrimDatabase {
     await db.execute('''
       CREATE INDEX IF NOT EXISTS idx_custody_expires
       ON custody_packets (expires_at ASC)
+    ''');
+  }
+
+  Future<void> _createZkOutboxTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS zk_outbox_packets (
+        msg_id TEXT PRIMARY KEY,
+        packet_type INTEGER NOT NULL,
+        recipient_id TEXT NOT NULL,
+        is_group INTEGER NOT NULL DEFAULT 0,
+        raw_bytes BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        cloud_uploaded_at INTEGER
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_zk_outbox_pending
+      ON zk_outbox_packets (cloud_uploaded_at, created_at ASC)
     ''');
   }
 
@@ -371,6 +394,7 @@ class DrimDatabase {
       await txn.delete('groups');
       await txn.delete('peers');
       await txn.delete('custody_packets');
+      await txn.delete('zk_outbox_packets');
       await txn.delete('app_prefs');
     });
     try {
@@ -1162,6 +1186,73 @@ class DrimDatabase {
     return (
       count: (rows.first['cnt'] as int?) ?? 0,
       totalBytes: (rows.first['bytes'] as int?) ?? 0,
+    );
+  }
+
+  // MARK: - Zero-Knowledge Cloud Fallback Outbox CRUD
+
+  Future<void> upsertZkOutboxPacket({
+    required String msgId,
+    required int packetType,
+    required String recipientId,
+    required bool isGroup,
+    required Uint8List rawBytes,
+    required int createdAtMs,
+    required int expiresAtMs,
+  }) async {
+    await _requireDb.insert(
+      'zk_outbox_packets',
+      {
+        'msg_id': msgId.toLowerCase(),
+        'packet_type': packetType,
+        'recipient_id': recipientId.toLowerCase(),
+        'is_group': isGroup ? 1 : 0,
+        'raw_bytes': rawBytes,
+        'created_at': createdAtMs,
+        'expires_at': expiresAtMs,
+        'cloud_uploaded_at': null,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, Object?>>> getPendingZkOutboxPackets({
+    required int olderThanMs,
+    required int nowMs,
+    int limit = 25,
+  }) async {
+    await _requireDb.delete(
+      'zk_outbox_packets',
+      where: 'expires_at <= ?',
+      whereArgs: [nowMs],
+    );
+    return _requireDb.query(
+      'zk_outbox_packets',
+      where:
+          'cloud_uploaded_at IS NULL AND created_at <= ? AND expires_at > ?',
+      whereArgs: [olderThanMs, nowMs],
+      orderBy: 'created_at ASC',
+      limit: limit,
+    );
+  }
+
+  Future<void> markZkOutboxCloudUploaded(
+    String msgId,
+    int uploadedAtMs,
+  ) async {
+    await _requireDb.update(
+      'zk_outbox_packets',
+      {'cloud_uploaded_at': uploadedAtMs},
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
+    );
+  }
+
+  Future<void> deleteZkOutboxPacket(String msgId) async {
+    await _requireDb.delete(
+      'zk_outbox_packets',
+      where: 'msg_id = ?',
+      whereArgs: [msgId.toLowerCase()],
     );
   }
 

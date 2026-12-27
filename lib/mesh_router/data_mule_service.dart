@@ -225,12 +225,14 @@ class DataMuleService {
     _cachedCount = all.length;
   }
 
-  /// Stores a decremented zero-knowledge [packet] in the pocket-carry custody buffer.
+  /// Stores a zero-knowledge [packet] in the pocket-carry custody buffer.
   /// Returns `true` if newly accepted, `false` if skipped (disabled, expired, duplicate, TTL=0).
   Future<bool> acceptCustody(
     MeshPacket packet, {
     DateTime? now,
     Duration? customTtl,
+    Set<String>? alreadySprayedPeers,
+    int? initialCopies,
   }) async {
     if (!enabled) return false;
     if (packet.ttl <= 0) return false;
@@ -246,6 +248,10 @@ class DataMuleService {
     final msgId = packet.msgIdHex.toLowerCase();
     final existing = await _storage.getAll();
     if (existing.any((r) => r.msgId.toLowerCase() == msgId)) {
+      if (alreadySprayedPeers != null && alreadySprayedPeers.isNotEmpty) {
+        final set = _sprayedPeersByMsgId.putIfAbsent(msgId, () => {});
+        set.addAll(alreadySprayedPeers.map((e) => e.toLowerCase()));
+      }
       _cachedCount = existing.length;
       return false;
     }
@@ -267,13 +273,19 @@ class DataMuleService {
             ? defaultGroupTtl
             : defaultDirectTtl);
 
+    final copies = (initialCopies ?? defaultSprayCopies).clamp(1, 16);
+    if (alreadySprayedPeers != null && alreadySprayedPeers.isNotEmpty) {
+      _sprayedPeersByMsgId[msgId] =
+          alreadySprayedPeers.map((e) => e.toLowerCase()).toSet();
+    }
+
     final record = CustodyPacketRecord(
       msgId: msgId,
       packetType: packet.packetType,
       senderId: packet.senderIdHex.toLowerCase(),
       recipientId: packet.recipientIdHex.toLowerCase(),
       rawBytes: encoded,
-      remainingCopies: defaultSprayCopies,
+      remainingCopies: copies,
       createdAt: clock,
       expiresAt: clock.add(lifetime),
     );
@@ -318,6 +330,7 @@ class DataMuleService {
         final msgId = record.msgId.toLowerCase();
         final sender = record.senderId.toLowerCase();
         final recipient = record.recipientId.toLowerCase();
+        final isSelfOrigin = sender == cleanMe;
         final sprayed = _sprayedPeersByMsgId.putIfAbsent(msgId, () => {});
 
         // Priority 1: Direct Delivery Hit for 1-to-1 packet
@@ -327,7 +340,9 @@ class DataMuleService {
             await _storage.delete(msgId);
             _sprayedPeersByMsgId.remove(msgId);
             _cachedCount = (_cachedCount - 1).clamp(0, maxPackets);
-            sparkEarned++;
+            if (!isSelfOrigin) {
+              sparkEarned++;
+            }
           } catch (_) {
             // Keep in custody for next encounter
           }
@@ -357,7 +372,9 @@ class DataMuleService {
             } else {
               await _storage.updateCopies(msgId, nextCopies, clock);
             }
-            sparkEarned++;
+            if (!isSelfOrigin) {
+              sparkEarned++;
+            }
           } catch (_) {
             // Keep current copy count and retry on next encounter
           }
@@ -368,6 +385,30 @@ class DataMuleService {
     }
 
     return sparkEarned;
+  }
+
+  /// Removes a specific packet from custody (e.g. acknowledged, cancelled, or cloud-bridged).
+  Future<void> removeCustodyPacket(String msgId) async {
+    final clean = msgId.toLowerCase();
+    _sprayedPeersByMsgId.remove(clean);
+    await _storage.delete(clean);
+    await refreshCount();
+  }
+
+  /// Returns custody packets older than [minAge] so a carrier with temporary internet
+  /// can bridge zero-knowledge ciphertexts to the Cloud Relay endpoint.
+  Future<List<CustodyPacketRecord>> getStalePacketsForCloudBridge({
+    required Duration minAge,
+    DateTime? now,
+  }) async {
+    if (!enabled) return const [];
+    final clock = now ?? DateTime.now();
+    await _storage.pruneExpired(clock);
+    final all = await _storage.getAll();
+    _cachedCount = all.length;
+    return all
+        .where((r) => clock.difference(r.createdAt) >= minAge)
+        .toList();
   }
 
   Future<List<CustodyPacketRecord>> getAllPackets() => _storage.getAll();

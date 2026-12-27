@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/material.dart';
@@ -47,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
   _InboxFilter _filter = _InboxFilter.all;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
+  StreamSubscription<DrimNotificationTappedEvent>? _notifTapSub;
 
   DrimController get controller => widget.controller;
 
@@ -54,10 +56,43 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _tabIndex = widget.initialTab.clamp(0, 2);
+    _notifTapSub = controller.notificationTapStream.listen(_handleNotificationTap);
+  }
+
+  void _handleNotificationTap(DrimNotificationTappedEvent tap) {
+    if (!mounted) return;
+    if (tap.isGroup) {
+      GroupRoom? target;
+      for (final g in controller.groups) {
+        if (g.groupId.toLowerCase() == tap.conversationId) {
+          target = g;
+          break;
+        }
+      }
+      final matchedGroup = target;
+      if (matchedGroup != null) {
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                ChatScreen(controller: controller, group: matchedGroup),
+          ),
+        );
+      }
+    } else {
+      final peer = controller.findContact(tap.conversationId);
+      if (peer != null) {
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(controller: controller, peer: peer),
+          ),
+        );
+      }
+    }
   }
 
   @override
   void dispose() {
+    _notifTapSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -1220,6 +1255,237 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _showCloudRelaySheet(
+    BuildContext context,
+    DrimFinish finish,
+  ) async {
+    final l10n = DrimL10n.of(context);
+    final urlCtrl = TextEditingController(text: controller.zkCloudUrl);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: DrimColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final viewInsets = MediaQuery.viewInsetsOf(ctx).bottom;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + viewInsets),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withAlpha(32),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.cloudSheetTitle,
+                            style: const TextStyle(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w700,
+                              color: DrimColors.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: controller.zkCloudEnabled,
+                          onChanged: (v) async {
+                            HapticFeedback.selectionClick();
+                            await controller.setZkCloudEnabled(v);
+                            setModalState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      l10n.cloudSheetNote,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: DrimColors.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      l10n.cloudUrlLabel,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: DrimColors.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: urlCtrl,
+                      keyboardType: TextInputType.url,
+                      autocorrect: false,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (v) async {
+                        await controller.setZkCloudUrl(v);
+                        setModalState(() {});
+                      },
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: DrimColors.inkPrimary,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: l10n.cloudUrlHint,
+                        hintStyle: const TextStyle(
+                          fontSize: 13.5,
+                          color: DrimColors.inkMuted,
+                        ),
+                        filled: true,
+                        fillColor: DrimColors.surface,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      l10n.cloudDelayTitle,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: DrimColors.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        for (final sec in [15, 30, 60, 180]) ...[
+                          if (sec != 15) const SizedBox(width: 8),
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () async {
+                                HapticFeedback.selectionClick();
+                                await controller.setZkCloudDelaySec(sec);
+                                setModalState(() {});
+                              },
+                              child: Container(
+                                height: 36,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: controller.zkCloudDelaySec == sec
+                                      ? DrimColors.inkPrimary
+                                      : DrimColors.surface,
+                                  borderRadius: BorderRadius.circular(
+                                    DrimTokens.radiusPill,
+                                  ),
+                                ),
+                                child: Text(
+                                  l10n.cloudDelayLabel(sec),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: controller.zkCloudDelaySec == sec
+                                        ? DrimColors.inkOnLight
+                                        : DrimColors.inkSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        if (controller.zkCloudEnabled &&
+                            urlCtrl.text.trim().isNotEmpty) ...[
+                          DrimTouchable(
+                            haptic: true,
+                            onTap: () async {
+                              await controller.setZkCloudUrl(urlCtrl.text);
+                              await controller.triggerCloudFallbackSync();
+                              setModalState(() {});
+                            },
+                            child: Container(
+                              height: 42,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: DrimColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                              child: Text(
+                                l10n.cloudSyncNow,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: DrimTouchable(
+                            haptic: true,
+                            onTap: () async {
+                              await controller.setZkCloudUrl(urlCtrl.text);
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                            child: Container(
+                              height: 42,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: finish.accent,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                              child: Text(
+                                l10n.save,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: finish.bubbleInk,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    Future<void>.delayed(const Duration(milliseconds: 350), urlCtrl.dispose);
+  }
+
   Future<void> _confirmPanicWipe(BuildContext context) async {
     final l10n = DrimL10n.of(context);
     final ok = await showDialog<bool>(
@@ -1644,6 +1910,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         value: controller.wifiBurstEnabled,
                         onChanged: controller.setWifiBurstEnabled,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.cloud_sync_outlined,
+                        title: l10n.settingCloudFallback,
+                        subtitle: l10n.settingCloudFallbackSub(
+                          enabled: controller.zkCloudEnabled,
+                          hasUrl: controller.zkCloudUrl.trim().isNotEmpty,
+                          delaySec: controller.zkCloudDelaySec,
+                        ),
+                        onTap: () => _showCloudRelaySheet(context, finish),
                       ),
                       const DrimDivider(indent: 52),
                       _SettingNavRow(

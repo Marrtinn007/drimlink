@@ -59,6 +59,9 @@ class BleTransportService {
       StreamController<Set<String>>.broadcast();
   final StreamController<String> _voiceEndedController =
       StreamController<String>.broadcast();
+  final StreamController<DrimNotificationTappedEvent>
+      _notificationTapController =
+      StreamController<DrimNotificationTappedEvent>.broadcast();
 
   StreamSubscription<DrimBleEvent>? _eventSub;
   Timer? _pruneTimer;
@@ -86,6 +89,8 @@ class BleTransportService {
   Stream<double> get transferProgressStream => _txProgressController.stream;
   Stream<Set<String>> get wifiPeersStream => _wifiPeersController.stream;
   Stream<String> get voicePlaybackEndedStream => _voiceEndedController.stream;
+  Stream<DrimNotificationTappedEvent> get notificationTapStream =>
+      _notificationTapController.stream;
 
   DrimBleStateEvent get currentState => _lastState;
   List<NearbyBlePeer> get currentNearbyPeers => _sortedActivePeers();
@@ -494,6 +499,11 @@ class BleTransportService {
         if (!_voiceEndedController.isClosed) {
           _voiceEndedController.add(event.msgId);
         }
+
+      case DrimNotificationTappedEvent():
+        if (!_notificationTapController.isClosed) {
+          _notificationTapController.add(event);
+        }
     }
   }
 
@@ -550,5 +560,6 @@ class BleTransportService {
     await _txProgressController.close();
     await _wifiPeersController.close();
     await _voiceEndedController.close();
+    await _notificationTapController.close();
   }
 }

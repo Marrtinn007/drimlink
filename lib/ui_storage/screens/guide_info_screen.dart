@@ -117,6 +117,12 @@ class DrimGuideInfoBody extends StatelessWidget {
               body: l10n.infoPrivacyBgBody,
             ),
             _InfoRowData(
+              icon: Icons.cloud_sync_outlined,
+              iconColor: DrimColors.warning,
+              title: l10n.infoPrivacyZkCloudTitle,
+              body: l10n.infoPrivacyZkCloudBody,
+            ),
+            _InfoRowData(
               icon: Icons.shield_outlined,
               iconColor: DrimColors.danger,
               title: l10n.infoPrivacyWipeTitle,

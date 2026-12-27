@@ -233,6 +233,7 @@ jobs:
           capture_screen "real_ios_4_chat_swipe_time"
           capture_screen "real_ios_5_qr_pass"
           capture_screen "real_ios_6_group_chat"
+          capture_screen "real_ios_7_profile"
 
           xcrun simctl shutdown "$UDID" || true
 

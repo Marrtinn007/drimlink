@@ -11,6 +11,10 @@ import 'mesh_packet.dart';
 
 typedef PeerPublicKeyLookup = Future<Uint8List?> Function(String userId);
 typedef GroupSecretKeyLookup = Future<Uint8List?> Function(String groupId);
+typedef OutgoingPacketHook = Future<void> Function(
+  MeshPacket packet, {
+  required bool deliveredDirectly,
+});
 
 class IncomingDecryptedMessage {
   final String msgId;
@@ -57,6 +61,7 @@ class MeshRouterService {
   final GroupSecretKeyLookup _groupKeyLookup;
   final SeenMessageCache _seenCache;
   final DataMuleService? _dataMule;
+  OutgoingPacketHook? onOutgoingPacket;
 
   bool enableMultiHopRelay;
   int defaultTtl;
@@ -80,6 +85,7 @@ class MeshRouterService {
     GroupSecretKeyLookup? groupKeyLookup,
     SeenMessageCache? seenCache,
     DataMuleService? dataMule,
+    this.onOutgoingPacket,
     this.enableMultiHopRelay = true,
     this.defaultTtl = 6,
     this.enableCollisionJitter = true,
@@ -100,6 +106,117 @@ class MeshRouterService {
   void startListening() {
     _packetSub ??=
         _transport.incomingPacketsStream.listen(_onRawPacketReceived);
+  }
+
+  /// Feeds an opaque zero-knowledge [MeshPacket] pulled from the Hybrid Cloud Relay
+  /// into the exact same deduplication, AEAD verification, and receipt pipeline.
+  Future<bool> ingestExternalPacket(Uint8List rawBytes) async {
+    final packet = MeshPacket.tryDecode(rawBytes);
+    if (packet == null) return false;
+    if (_seenCache.contains(packet.msgIdHex)) return false;
+    await _onRawPacketReceived(rawBytes);
+    return true;
+  }
+
+  /// Seals a 1-to-1 [RichPayloadEnvelope] into an E2EE [MeshPacket] without transmitting yet.
+  Future<MeshPacket> buildDirectMeshPacket({
+    required String recipientUserId,
+    required Uint8List recipientPublicKeyBytes,
+    required RichPayloadEnvelope envelope,
+    String? existingMsgIdHex,
+    int? ttlOverride,
+  }) async {
+    final me = _crypto.currentIdentity;
+    if (me == null) {
+      throw StateError('Identity not initialized');
+    }
+
+    final msgIdBytes = existingMsgIdHex != null
+        ? ByteCodec.fromHex(existingMsgIdHex)
+        : MeshPacket.generateRandomMsgId();
+    final senderIdBytes = me.userIdBytes;
+    final recipientIdBytes = ByteCodec.fromHex(recipientUserId);
+
+    final aad = CryptoService.buildPacketAad(
+      protocolVersion: MeshPacket.currentVersion,
+      packetType: MeshPacketType.chat,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: recipientIdBytes,
+    );
+
+    final encrypted = await _crypto.encryptForPeer(
+      plaintext: envelope.encodeToPlaintext(),
+      recipientUserId: recipientUserId,
+      recipientPublicKeyBytes: recipientPublicKeyBytes,
+      aad: aad,
+    );
+
+    final effectiveTtl = ttlOverride != null
+        ? ttlOverride.clamp(1, 15)
+        : (enableMultiHopRelay ? defaultTtl : 1);
+    return MeshPacket(
+      packetType: MeshPacketType.chat,
+      ttl: effectiveTtl,
+      initialTtl: effectiveTtl,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: recipientIdBytes,
+      nonce: encrypted.nonce,
+      mac: encrypted.mac,
+      ciphertext: encrypted.ciphertext,
+    );
+  }
+
+  /// Seals a Group Room [RichPayloadEnvelope] into an E2EE [MeshPacket] without transmitting yet.
+  Future<MeshPacket> buildGroupMeshPacket({
+    required String groupId,
+    required Uint8List groupSecretKeyBytes,
+    required RichPayloadEnvelope envelope,
+    String? existingMsgIdHex,
+    int? ttlOverride,
+  }) async {
+    final me = _crypto.currentIdentity;
+    if (me == null) {
+      throw StateError('Identity not initialized');
+    }
+
+    final msgIdBytes = existingMsgIdHex != null
+        ? ByteCodec.fromHex(existingMsgIdHex)
+        : MeshPacket.generateRandomMsgId();
+    final senderIdBytes = me.userIdBytes;
+    final groupIdBytes = ByteCodec.fromHex(groupId);
+
+    final aad = CryptoService.buildPacketAad(
+      protocolVersion: MeshPacket.currentVersion,
+      packetType: MeshPacketType.groupChat,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: groupIdBytes,
+    );
+
+    final encrypted = await _crypto.encryptForGroup(
+      plaintext: envelope.encodeToPlaintext(),
+      groupId: groupId,
+      groupSecretKeyBytes: groupSecretKeyBytes,
+      msgIdBytes: msgIdBytes,
+      aad: aad,
+    );
+
+    final effectiveTtl = ttlOverride != null
+        ? ttlOverride.clamp(1, 15)
+        : (enableMultiHopRelay ? defaultTtl : 1);
+    return MeshPacket(
+      packetType: MeshPacketType.groupChat,
+      ttl: effectiveTtl,
+      initialTtl: effectiveTtl,
+      msgIdBytes: msgIdBytes,
+      senderIdBytes: senderIdBytes,
+      recipientIdBytes: groupIdBytes,
+      nonce: encrypted.nonce,
+      mac: encrypted.mac,
+      ciphertext: encrypted.ciphertext,
+    );
   }
 
   /// Triggers Phase 3.1 Data Mule Spray-and-Wait / Direct Delivery when nearby peers change.
@@ -142,52 +259,35 @@ class MeshRouterService {
       throw StateError('Identity not initialized');
     }
 
-    final msgIdBytes = existingMsgIdHex != null
-        ? ByteCodec.fromHex(existingMsgIdHex)
-        : MeshPacket.generateRandomMsgId();
-    final msgIdHex = ByteCodec.toHex(msgIdBytes);
-    final senderIdBytes = me.userIdBytes;
-    final recipientIdBytes = ByteCodec.fromHex(recipientUserId);
-
-    final aad = CryptoService.buildPacketAad(
-      protocolVersion: MeshPacket.currentVersion,
-      packetType: MeshPacketType.chat,
-      msgIdBytes: msgIdBytes,
-      senderIdBytes: senderIdBytes,
-      recipientIdBytes: recipientIdBytes,
-    );
-
-    final encrypted = await _crypto.encryptForPeer(
-      plaintext: envelope.encodeToPlaintext(),
+    final packet = await buildDirectMeshPacket(
       recipientUserId: recipientUserId,
       recipientPublicKeyBytes: recipientPublicKeyBytes,
-      aad: aad,
+      envelope: envelope,
+      existingMsgIdHex: existingMsgIdHex,
+      ttlOverride: ttlOverride,
     );
-
-    final effectiveTtl = ttlOverride != null
-        ? ttlOverride.clamp(1, 15)
-        : (enableMultiHopRelay ? defaultTtl : 1);
-    final packet = MeshPacket(
-      packetType: MeshPacketType.chat,
-      ttl: effectiveTtl,
-      initialTtl: effectiveTtl,
-      msgIdBytes: msgIdBytes,
-      senderIdBytes: senderIdBytes,
-      recipientIdBytes: recipientIdBytes,
-      nonce: encrypted.nonce,
-      mac: encrypted.mac,
-      ciphertext: encrypted.ciphertext,
-    );
+    final msgIdHex = packet.msgIdHex;
 
     _seenCache.markIfNew(msgIdHex);
     final encoded = packet.encode();
+    final isEphemeralControl = envelope.kind == RichMessageKind.profile ||
+        envelope.kind == RichMessageKind.readReceipt ||
+        envelope.kind == RichMessageKind.groupHello;
 
     if (_transport.isUserNearby(recipientUserId)) {
       await _transport.sendDirectPacket(
         targetUserId: recipientUserId,
         packetBytes: encoded,
       );
+      if (!isEphemeralControl && onOutgoingPacket != null) {
+        unawaited(onOutgoingPacket!(packet, deliveredDirectly: true));
+      }
     } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
+      final nearbyCarrierIds = _transport.currentNearbyPeers
+          .map((p) => p.userId?.toLowerCase())
+          .whereType<String>()
+          .where((id) => id.isNotEmpty && id != me.userId.toLowerCase())
+          .toSet();
       final sent = await _transport.broadcastPacket(
         packetBytes: encoded,
         excludeUserIds: {me.userId},
@@ -195,12 +295,32 @@ class MeshRouterService {
       if (sent == 0) {
         throw StateError('No nearby mesh nodes available to relay');
       }
+      // Keep remaining Spray-and-Wait copies so subsequent distinct passersby can carry it too!
+      if (!isEphemeralControl && packet.initialTtl > 2) {
+        final mule = _dataMule;
+        if (mule != null) {
+          final remaining = (mule.defaultSprayCopies - sent).clamp(1, 16);
+          unawaited(
+            mule.acceptCustody(
+              packet,
+              alreadySprayedPeers: nearbyCarrierIds,
+              initialCopies: remaining,
+            ),
+          );
+        }
+        if (onOutgoingPacket != null) {
+          unawaited(onOutgoingPacket!(packet, deliveredDirectly: false));
+        }
+      }
     } else {
       // Final attempt: direct probe in case peer's AdvName wasn't parsed yet
       await _transport.sendDirectPacket(
         targetUserId: recipientUserId,
         packetBytes: encoded,
       );
+      if (!isEphemeralControl && onOutgoingPacket != null) {
+        unawaited(onOutgoingPacket!(packet, deliveredDirectly: true));
+      }
     }
 
     return msgIdHex;
@@ -219,43 +339,14 @@ class MeshRouterService {
       throw StateError('Identity not initialized');
     }
 
-    final msgIdBytes = existingMsgIdHex != null
-        ? ByteCodec.fromHex(existingMsgIdHex)
-        : MeshPacket.generateRandomMsgId();
-    final msgIdHex = ByteCodec.toHex(msgIdBytes);
-    final senderIdBytes = me.userIdBytes;
-    final groupIdBytes = ByteCodec.fromHex(groupId);
-
-    final aad = CryptoService.buildPacketAad(
-      protocolVersion: MeshPacket.currentVersion,
-      packetType: MeshPacketType.groupChat,
-      msgIdBytes: msgIdBytes,
-      senderIdBytes: senderIdBytes,
-      recipientIdBytes: groupIdBytes,
-    );
-
-    final encrypted = await _crypto.encryptForGroup(
-      plaintext: envelope.encodeToPlaintext(),
+    final packet = await buildGroupMeshPacket(
       groupId: groupId,
       groupSecretKeyBytes: groupSecretKeyBytes,
-      msgIdBytes: msgIdBytes,
-      aad: aad,
+      envelope: envelope,
+      existingMsgIdHex: existingMsgIdHex,
+      ttlOverride: ttlOverride,
     );
-
-    final effectiveTtl = ttlOverride != null
-        ? ttlOverride.clamp(1, 15)
-        : (enableMultiHopRelay ? defaultTtl : 1);
-    final packet = MeshPacket(
-      packetType: MeshPacketType.groupChat,
-      ttl: effectiveTtl,
-      initialTtl: effectiveTtl,
-      msgIdBytes: msgIdBytes,
-      senderIdBytes: senderIdBytes,
-      recipientIdBytes: groupIdBytes,
-      nonce: encrypted.nonce,
-      mac: encrypted.mac,
-      ciphertext: encrypted.ciphertext,
-    );
+    final msgIdHex = packet.msgIdHex;
 
     _seenCache.markIfNew(msgIdHex);
     final sent = await _transport.broadcastPacket(
@@ -264,6 +355,11 @@ class MeshRouterService {
     );
     if (sent == 0) {
       throw StateError('No nearby DrimLink devices in Bluetooth range');
+    }
+    final isEphemeralControl = envelope.kind == RichMessageKind.groupHello ||
+        envelope.kind == RichMessageKind.readReceipt;
+    if (!isEphemeralControl && onOutgoingPacket != null) {
+      unawaited(onOutgoingPacket!(packet, deliveredDirectly: false));
     }
     return msgIdHex;
   }
@@ -425,12 +521,10 @@ class MeshRouterService {
             env.kind != RichMessageKind.groupHello &&
             env.kind != RichMessageKind.unsend &&
             env.kind != RichMessageKind.readReceipt) {
-          unawaited(
-            _sendDeliveryAck(
-              toUserId: packet.senderIdHex,
-              toPublicKeyBytes: senderPubKey,
-              ackedMsgIdHex: packet.msgIdHex,
-            ),
+          await _sendDeliveryAck(
+            toUserId: packet.senderIdHex,
+            toPublicKeyBytes: senderPubKey,
+            ackedMsgIdHex: packet.msgIdHex,
           );
         }
       } else if (packet.packetType == MeshPacketType.deliveryAck) {
@@ -496,10 +590,16 @@ class MeshRouterService {
           packetBytes: encoded,
         );
       } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
-        await _transport.broadcastPacket(
+        final sent = await _transport.broadcastPacket(
           packetBytes: encoded,
           excludeUserIds: {me.userId},
         );
+        if (sent == 0 && onOutgoingPacket != null) {
+          await onOutgoingPacket!(ackPacket, deliveredDirectly: false);
+        }
+      } else if (onOutgoingPacket != null) {
+        // Recipient pulled via Zero-Knowledge Cloud Relay while offline from sender -> queue ACK for cloud/mule return
+        await onOutgoingPacket!(ackPacket, deliveredDirectly: false);
       }
     } catch (_) {
       // Delivery receipt is best-effort
