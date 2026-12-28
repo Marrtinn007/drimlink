@@ -65,7 +65,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
       }
     }
     if (state == AppLifecycleState.resumed) {
-      unawaited(_controller.refreshUiPreferences());
+      unawaited(_controller.onAppResumed());
       if (_biometricLocked &&
           _didBackgroundSinceUnlock &&
           !_biometricPromptActive) {

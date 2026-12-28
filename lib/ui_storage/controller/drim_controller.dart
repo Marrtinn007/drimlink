@@ -96,6 +96,7 @@ class DrimController extends ChangeNotifier {
   final List<PublicMeshMessage> _publicMeshMessages = [];
   final Map<String, List<DateTime>> _publicMeshRateBySender = {};
   final Map<String, DateTime> _lastMutualPingAt = {};
+  final Map<String, DateTime> _lastPresencePingAt = {};
   final Map<String, int> _unackedResendCount = {};
   final Map<String, DateTime> _lastResendAt = {};
   bool _flushRequested = false;
@@ -1200,6 +1201,7 @@ class DrimController extends ChangeNotifier {
     _cancelledMsgIds.clear();
     _lastGroupHelloAt.clear();
     _lastMutualPingAt.clear();
+    _lastPresencePingAt.clear();
     _publicMeshMessages.clear();
     _publicMeshRateBySender.clear();
     await _dataMule.refreshCount();
@@ -1293,16 +1295,25 @@ class DrimController extends ChangeNotifier {
         // counters so any waiting/unacked messages get delivered immediately!
         _unackedResendCount.clear();
         _lastResendAt.clear();
-        // Priority: deliver the user's waiting outbox FIRST, then relay custody & handshakes
+        // Priority: deliver the user's waiting outbox FIRST, then relay custody & announce presence
+        // so friends holding queued messages for us flush them right on the Chats home screen!
         unawaited(() async {
           await _flushQueuedOutbox();
           await _router.onNearbyPeersChanged(list);
-          await _pingNonMutualNearbyPeers();
+          await _announcePresenceToNearbyFriends();
         }());
       }
     });
-    _wifiPeersSub ??= _ble.wifiPeersStream.listen((_) {
+    _wifiPeersSub ??= _ble.wifiPeersStream.listen((wifiPeers) {
       notifyListeners();
+      if (wifiPeers.isNotEmpty && _bleReceiveEnabled) {
+        _unackedResendCount.clear();
+        _lastResendAt.clear();
+        unawaited(() async {
+          await _flushQueuedOutbox();
+          await _announcePresenceToNearbyFriends();
+        }());
+      }
     });
     _voiceEndedSub ??= _ble.voicePlaybackEndedStream.listen((msgId) {
       if (_playingVoiceMsgId != null &&
@@ -1344,6 +1355,15 @@ class DrimController extends ChangeNotifier {
     _router.startListening();
     if (_bleReceiveEnabled) {
       await _ble.start(localUserId: me.userId);
+      // Announce presence & flush outbox shortly after cold launch so messages arrive on Home Chats
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 1200), () async {
+          if (!_bleReceiveEnabled || _identity == null) return;
+          await _ble.syncConnectedPeers();
+          await _flushQueuedOutbox();
+          await _announcePresenceToNearbyFriends();
+        }),
+      );
     }
   }
 
@@ -1352,6 +1372,23 @@ class DrimController extends ChangeNotifier {
     await _ble.refreshDiscovery();
     unawaited(_router.onNearbyPeersChanged(_nearbyPeers));
     unawaited(_flushQueuedOutbox());
+    unawaited(_announcePresenceToNearbyFriends());
+  }
+
+  /// Called when the user brings DrimLink back to the foreground (even right on the Home Chats screen).
+  /// Refreshes BLE discovery, flushes any queued outbox messages, and sends a tiny encrypted
+  /// presence ping to nearby paired friends so they immediately flush any messages queued for us!
+  Future<void> onAppResumed() async {
+    unawaited(refreshUiPreferences());
+    if (_identity == null || !_bleReceiveEnabled) return;
+    _unackedResendCount.clear();
+    _lastResendAt.clear();
+    await _ble.refreshDiscovery();
+    unawaited(() async {
+      await _flushQueuedOutbox();
+      await _router.onNearbyPeersChanged(_nearbyPeers);
+      await _announcePresenceToNearbyFriends(force: true);
+    }());
   }
 
   // MARK: - Pairing & Group Creation
@@ -1481,16 +1518,20 @@ class DrimController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _pingNonMutualNearbyPeers() async {
+  /// Sends a tiny encrypted presence ping (`profile`, TTL 2) to nearby paired friends
+  /// (both mutual and pending-mutual) when the app opens or a peer enters range,
+  /// waking the friend's outbox immediately on the Chats Home screen without needing to open the chat!
+  Future<void> _announcePresenceToNearbyFriends({bool force = false}) async {
     final now = DateTime.now();
     for (final friend in _contacts) {
-      if (friend.isMutual || friend.isBlocked) continue;
+      if (friend.isBlocked) continue;
       if (!_ble.isUserNearby(friend.userId)) continue;
       final id = friend.userId.toLowerCase();
-      final last = _lastMutualPingAt[id];
-      if (last != null && now.difference(last) < const Duration(seconds: 15)) {
+      final last = _lastPresencePingAt[id];
+      if (!force && last != null && now.difference(last) < const Duration(seconds: 12)) {
         continue;
       }
+      _lastPresencePingAt[id] = now;
       _lastMutualPingAt[id] = now;
       await _sendMutualProfileHandshake(friend);
     }
@@ -1955,7 +1996,8 @@ class DrimController extends ChangeNotifier {
   }
 
   Future<void> _flushQueuedOutbox() async {
-    if (!_bleReceiveEnabled || _nearbyPeers.isEmpty) return;
+    if (!_bleReceiveEnabled) return;
+    if (_nearbyPeers.isEmpty && _ble.connectedWifiPeerIds.isEmpty) return;
     if (_flushingOutbox) {
       _flushRequested = true;
       return;
@@ -1974,7 +2016,10 @@ class DrimController extends ChangeNotifier {
         });
         final now = DateTime.now();
         for (final msg in pending) {
-          if (_nearbyPeers.isEmpty || !_bleReceiveEnabled) break;
+          if (!_bleReceiveEnabled ||
+              (_nearbyPeers.isEmpty && _ble.connectedWifiPeerIds.isEmpty)) {
+            break;
+          }
           final id = msg.msgId.toLowerCase();
           if (_cancelledMsgIds.contains(id)) continue;
 
@@ -2007,7 +2052,9 @@ class DrimController extends ChangeNotifier {
             }
           }
         }
-      } while (_flushRequested && _bleReceiveEnabled && _nearbyPeers.isNotEmpty);
+      } while (_flushRequested &&
+          _bleReceiveEnabled &&
+          (_nearbyPeers.isNotEmpty || _ble.connectedWifiPeerIds.isNotEmpty));
     } finally {
       _flushingOutbox = false;
     }
@@ -2083,9 +2130,21 @@ class DrimController extends ChangeNotifier {
       );
     }
 
-    // Pure background profile sync packet -> refresh contact list silently
+    // Pure background profile / presence ping packet -> refresh contact list AND
+    // immediately flush any messages queued for this returning friend (even while they sit on Home Chats!)
     if (env.kind == RichMessageKind.profile) {
       await _refreshLists();
+      _unackedResendCount.clear();
+      _lastResendAt.clear();
+      if (!_ble.isUserNearby(senderId)) {
+        unawaited(() async {
+          await _ble.refreshDiscovery();
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          await _flushQueuedOutbox();
+        }());
+      } else {
+        unawaited(_flushQueuedOutbox());
+      }
       return;
     }
 
