@@ -11,7 +11,7 @@ import 'models.dart';
 /// Data Mule custody buffer, read receipts, and replies (100% Offline).
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 9;
+  static const _dbVersion = 10;
 
   Database? _db;
 
@@ -62,6 +62,7 @@ class DrimDatabase {
             reply_to_msg_id TEXT,
             reply_to_preview TEXT,
             reply_to_sender_name TEXT,
+            bubble_style_id TEXT,
             hop_count INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,
             status TEXT NOT NULL
@@ -168,6 +169,12 @@ class DrimDatabase {
             'ALTER TABLE groups ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0',
           );
           await _createMessageReactionsTable(db);
+        }
+        if (oldVersion < 10) {
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN bubble_style_id TEXT',
+          );
         }
       },
     );
@@ -867,6 +874,7 @@ class DrimDatabase {
         'reply_to_msg_id': msg.replyToMsgId,
         'reply_to_preview': msg.replyToPreview,
         'reply_to_sender_name': msg.replyToSenderName,
+        'bubble_style_id': msg.bubbleStyleId,
         'hop_count': msg.hopCount,
         'created_at': msg.createdAt.millisecondsSinceEpoch,
         'status': msg.status.name,
@@ -1005,6 +1013,7 @@ class DrimDatabase {
       replyToMsgId: r['reply_to_msg_id'] as String?,
       replyToPreview: r['reply_to_preview'] as String?,
       replyToSenderName: r['reply_to_sender_name'] as String?,
+      bubbleStyleId: r['bubble_style_id'] as String?,
       hopCount: (r['hop_count'] as int?) ?? 1,
       createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
       status: ChatMessageStatus.fromDb(r['status'] as String),

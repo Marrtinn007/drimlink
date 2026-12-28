@@ -151,6 +151,7 @@ class ChatMessage {
   final String? replyToMsgId;
   final String? replyToPreview;
   final String? replyToSenderName;
+  final String? bubbleStyleId;
   final int hopCount;
   final DateTime createdAt;
   final ChatMessageStatus status;
@@ -171,6 +172,7 @@ class ChatMessage {
     this.replyToMsgId,
     this.replyToPreview,
     this.replyToSenderName,
+    this.bubbleStyleId,
     this.hopCount = 1,
     required this.createdAt,
     required this.status,

@@ -239,6 +239,7 @@ class RichPayloadEnvelope {
   final String? spotLabel;
   final Uint8List? avatarBytes;
   final String? avatarFrameId;
+  final String? bubbleStyleId;
   final String? statusText;
   final String? replyToMsgId;
   final String? replyToPreview;
@@ -254,6 +255,7 @@ class RichPayloadEnvelope {
     this.spotLabel,
     this.avatarBytes,
     this.avatarFrameId,
+    this.bubbleStyleId,
     this.statusText,
     this.replyToMsgId,
     this.replyToPreview,
@@ -270,6 +272,7 @@ class RichPayloadEnvelope {
         spotLabel == null &&
         avatarBytes == null &&
         avatarFrameId == null &&
+        bubbleStyleId == null &&
         statusText == null &&
         replyToMsgId == null &&
         replyToPreview == null &&
@@ -288,6 +291,10 @@ class RichPayloadEnvelope {
       if (avatarBytes != null) 'av': base64Encode(avatarBytes!),
       if (avatarFrameId != null && avatarFrameId!.isNotEmpty)
         'af': avatarFrameId,
+      if (bubbleStyleId != null &&
+          bubbleStyleId!.isNotEmpty &&
+          bubbleStyleId != 'classic')
+        'bs': bubbleStyleId,
       if (statusText != null) 'st': statusText,
       if (replyToMsgId != null && replyToMsgId!.isNotEmpty) 'rid': replyToMsgId,
       if (replyToPreview != null && replyToPreview!.isNotEmpty)
@@ -320,6 +327,7 @@ class RichPayloadEnvelope {
             avatarBytes:
                 avB64 != null ? Uint8List.fromList(base64Decode(avB64)) : null,
             avatarFrameId: map['af'] as String?,
+            bubbleStyleId: map['bs'] as String?,
             statusText: map['st'] as String?,
             replyToMsgId: map['rid'] as String?,
             replyToPreview: map['rtx'] as String?,

@@ -11,6 +11,7 @@ import '../controller/drim_controller.dart';
 import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/chat_theme_sheet.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
@@ -33,6 +34,7 @@ class ChatScreen extends StatefulWidget {
 
   /// Optional prefilled draft used only during CI screenshot tour to verify Send button alignment.
   final String initialDraftText;
+  final bool initialOpenThemeSheet;
 
   const ChatScreen({
     super.key,
@@ -41,6 +43,7 @@ class ChatScreen extends StatefulWidget {
     this.group,
     this.initialRevealOffset = 0.0,
     this.initialDraftText = '',
+    this.initialOpenThemeSheet = false,
   }) : assert(
           (peer != null) ^ (group != null),
           'Provide exactly one of peer or group',
@@ -82,6 +85,7 @@ class _ChatScreenState extends State<ChatScreen>
   double _revealOffset = 0.0;
   double _retractStartOffset = 0.0;
   double _edgePopOffset = 0.0;
+  double _popStartGlobalX = 0.0;
   bool _isEdgePopping = false;
   _BodyDragMode _bodyDragMode = _BodyDragMode.undecided;
   int _lastMsgCount = 0;
@@ -156,6 +160,19 @@ class _ChatScreenState extends State<ChatScreen>
         setState(() => _historySeeded = true);
       }
     });
+
+    if (widget.initialOpenThemeSheet) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showChatThemeSheet(
+          context,
+          controller: widget.controller,
+          conversationId: widget.conversationId,
+          isGroup: widget.isGroup,
+          chatTitle: widget.displayName,
+        );
+      });
+    }
   }
 
   @override
@@ -307,15 +324,19 @@ class _ChatScreenState extends State<ChatScreen>
   void _onHorizontalDragStart(DragStartDetails details) {
     _retractCtrl.stop();
     _bodyDragMode = _BodyDragMode.undecided;
+    _popStartGlobalX = details.globalPosition.dx;
     _dragAccum = _revealOffset;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
     if (_bodyDragMode == _BodyDragMode.undecided) {
-      if (details.delta.dx > 0.5 && Navigator.canPop(context)) {
+      final totalDx = details.globalPosition.dx - _popStartGlobalX;
+      if ((details.delta.dx > 0.5 || totalDx > 4.0) &&
+          Navigator.canPop(context)) {
         _bodyDragMode = _BodyDragMode.popBack;
         _isEdgePopping = true;
-      } else if (details.delta.dx < -0.5) {
+        _popStartGlobalX = details.globalPosition.dx - _edgePopOffset;
+      } else if (details.delta.dx < -0.5 || totalDx < -4.0) {
         _bodyDragMode = _BodyDragMode.timestamp;
       } else {
         return;
@@ -323,8 +344,11 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     if (_bodyDragMode == _BodyDragMode.popBack) {
-      final next = (_edgePopOffset + details.delta.dx).clamp(0.0, 280.0);
-      if (next != _edgePopOffset) {
+      // Use screen-space global X so translating Scaffold never fights local pointer delta!
+      final maxSlide = MediaQuery.sizeOf(context).width * 0.85;
+      final next = (details.globalPosition.dx - _popStartGlobalX)
+          .clamp(0.0, maxSlide);
+      if ((next - _edgePopOffset).abs() >= 0.5) {
         setState(() => _edgePopOffset = next);
       }
       return;
@@ -343,12 +367,12 @@ class _ChatScreenState extends State<ChatScreen>
   void _onHorizontalDragEnd([DragEndDetails? details]) {
     if (_bodyDragMode == _BodyDragMode.popBack) {
       final vel = details?.primaryVelocity ?? 0.0;
-      final shouldPop = _edgePopOffset >= 74.0 || vel >= 380.0;
+      final shouldPop = _edgePopOffset >= 64.0 || vel >= 260.0;
       _bodyDragMode = _BodyDragMode.undecided;
       _isEdgePopping = false;
       if (shouldPop && Navigator.canPop(context)) {
         HapticFeedback.selectionClick();
-        Navigator.of(context).maybePop();
+        Navigator.of(context).pop();
       } else if (_edgePopOffset != 0.0) {
         setState(() => _edgePopOffset = 0.0);
       }
@@ -1023,7 +1047,11 @@ class _ChatScreenState extends State<ChatScreen>
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
-        final finish = widget.controller.activeFinish;
+        final chatAppearance = widget.controller.appearanceForChat(
+          widget.conversationId,
+          isGroup: widget.isGroup,
+        );
+        final finish = chatAppearance.finish;
         final livePeer = widget.isGroup
             ? null
             : (widget.controller.findContact(widget.peer!.userId) ??
@@ -1177,32 +1205,34 @@ class _ChatScreenState extends State<ChatScreen>
                 .toList()
             : const <({String nickname, Uint8List? avatarBytes})>[];
 
-        final activeBubbleStyle = widget.controller.activeBubbleStyle;
-        final activeWallpaper = widget.controller.activeWallpaper;
+        final activeBubbleStyle = chatAppearance.bubbleStyle;
+        final activeWallpaper = chatAppearance.wallpaper;
 
         return Stack(
           children: [
+            // IMPORTANT: Always keep DecoratedBox mounted (never toggle null decoration!)
+            // so Scaffold & RawGestureDetector NEVER remount mid-swipe on the first drag pixel!
             AnimatedContainer(
               duration: _isEdgePopping
                   ? Duration.zero
                   : const Duration(milliseconds: 180),
               curve: DrimTokens.curveOut,
               transform: Matrix4.translationValues(_edgePopOffset, 0, 0),
-              decoration: _edgePopOffset > 1
-                  ? BoxDecoration(
-                      boxShadow: [
+              decoration: BoxDecoration(
+                boxShadow: _edgePopOffset > 1
+                    ? [
                         BoxShadow(
                           color: Colors.black.withAlpha(180),
                           blurRadius: 24,
                           offset: const Offset(-6, 0),
                         ),
-                      ],
-                    )
-                  : null,
+                      ]
+                    : const [],
+              ),
               child: Scaffold(
-          backgroundColor: DrimColors.canvas,
+          backgroundColor: finish.canvasColor,
           appBar: AppBar(
-            backgroundColor: DrimColors.canvas,
+            backgroundColor: finish.canvasColor,
             titleSpacing: 0,
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -1317,22 +1347,21 @@ class _ChatScreenState extends State<ChatScreen>
                   children: [
                     Positioned.fill(
                       child: (activeWallpaper == DrimChatWallpaper.pureOled &&
-                              (widget.controller.customWallpaperPath == null ||
-                                  widget.controller.customWallpaperPath!
-                                      .isEmpty))
+                              (chatAppearance.customWallpaperPath == null ||
+                                  chatAppearance.customWallpaperPath!.isEmpty))
                           ? DrimThemeAtmosphere(
                               finish: finish,
                               reduceMotion: widget.controller.reduceMotion,
-                              intensity: 0.72,
+                              intensity: 0.78,
                             )
                           : DrimChatWallpaperBackdrop(
                               wallpaper: activeWallpaper,
                               accent: finish.accent,
                               reduceMotion: widget.controller.reduceMotion,
-                              blurEnabled: widget.controller.wallpaperBlur,
-                              dimLevel: widget.controller.wallpaperDim,
+                              blurEnabled: chatAppearance.wallpaperBlur,
+                              dimLevel: chatAppearance.wallpaperDim,
                               customImagePath:
-                                  widget.controller.customWallpaperPath,
+                                  chatAppearance.customWallpaperPath,
                             ),
                     ),
                     Column(
@@ -1486,7 +1515,7 @@ class _ChatScreenState extends State<ChatScreen>
                                   GestureRecognizerFactoryWithHandlers<
                                       _EdgeSafeHorizontalDragRecognizer>(
                                 () => _EdgeSafeHorizontalDragRecognizer(
-                                  leftEdgeExclusion: 32.0,
+                                  leftEdgeExclusion: 22.0,
                                 ),
                                 (instance) {
                                   instance
@@ -1500,6 +1529,17 @@ class _ChatScreenState extends State<ChatScreen>
                             child: GestureDetector(
                               behavior: HitTestBehavior.translucent,
                               onTap: _dismissKeyboardAndMenu,
+                              onLongPress: () {
+                                _dismissKeyboardAndMenu();
+                                HapticFeedback.mediumImpact();
+                                showChatThemeSheet(
+                                  context,
+                                  controller: widget.controller,
+                                  conversationId: widget.conversationId,
+                                  isGroup: widget.isGroup,
+                                  chatTitle: liveTitle,
+                                );
+                              },
                               child: messages.isEmpty
                                   ? _buildEmptyChat(gutter)
                                   : ListView.builder(
@@ -2604,7 +2644,7 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   const SizedBox(height: 16),
 
-                  // Search & Shared Photos quick pills
+                  // Search, Shared Photos & Per-Chat Theme quick pills
                   Row(
                     children: [
                       Expanded(
@@ -2617,7 +2657,7 @@ class _ChatScreenState extends State<ChatScreen>
                           },
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: _SheetActionCard(
                           icon: Icons.photo_library_outlined,
@@ -2626,6 +2666,23 @@ class _ChatScreenState extends State<ChatScreen>
                           onTap: () {
                             Navigator.of(ctx).pop();
                             _openSharedMediaGallery(context, imageMessages);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _SheetActionCard(
+                          icon: Icons.palette_outlined,
+                          label: l10n.isThai ? 'ธีมห้องนี้' : 'Theme',
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            showChatThemeSheet(
+                              context,
+                              controller: widget.controller,
+                              conversationId: widget.conversationId,
+                              isGroup: true,
+                              chatTitle: grp.name,
+                            );
                           },
                         ),
                       ),
@@ -2975,6 +3032,23 @@ class _ChatScreenState extends State<ChatScreen>
                       onTap: () {
                         Navigator.of(ctx).pop();
                         _openSharedMediaGallery(context, imageMessages);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _SheetActionCard(
+                      icon: Icons.palette_outlined,
+                      label: l10n.isThai ? 'ธีมห้องนี้' : 'Theme',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        showChatThemeSheet(
+                          context,
+                          controller: widget.controller,
+                          conversationId: widget.conversationId,
+                          isGroup: false,
+                          chatTitle: livePeer?.nickname ?? widget.displayName,
+                        );
                       },
                     ),
                   ),
@@ -4441,9 +4515,20 @@ class _CleanBubbleBody extends StatelessWidget {
           ],
         );
 
-    final Widget content = isMe
+    // Synced one-piece 9-slice bubbles (~14B ID over BLE, zero image bytes sent!).
+    // Outgoing shows the bubble style stamped on the message (or active per-chat style);
+    // incoming shows the exact bubble style our friend used when sending!
+    final DrimBubbleStyle resolvedStyle = isMe
+        ? (message.bubbleStyleId != null
+            ? DrimBubbleStyle.fromId(message.bubbleStyleId)
+            : bubbleStyle)
+        : (message.bubbleStyleId != null
+            ? DrimBubbleStyle.fromId(message.bubbleStyleId)
+            : DrimBubbleStyle.matteClassic);
+
+    final Widget content = (isMe || resolvedStyle != DrimBubbleStyle.matteClassic)
         ? DrimBubbleDecorator(
-            style: bubbleStyle,
+            style: resolvedStyle,
             finish: finish,
             borderRadius: radius,
             maxWidth: maxW,

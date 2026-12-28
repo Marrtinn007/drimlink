@@ -7,6 +7,7 @@ import 'package:drimlink/identity_crypto/crypto_service.dart';
 import 'package:drimlink/identity_crypto/identity_models.dart';
 import 'package:drimlink/identity_crypto/key_storage.dart';
 import 'package:drimlink/mesh_router/mesh_router_service.dart';
+import 'package:drimlink/ui_storage/controller/drim_controller.dart';
 import 'package:drimlink/ui_storage/controller/notification_policy.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
 import 'package:drimlink/ui_storage/widgets/drim_chat_cosmetics.dart';
@@ -316,5 +317,53 @@ void main() {
         );
       },
     );
+  });
+
+  group('v0.6.1 Lightweight BLE Bubble Sync & Per-Chat Appearance', () {
+    test('RichPayloadEnvelope omits bubbleStyleId for classic (0 extra bytes) and encodes tiny ID only (< 25B)', () {
+      final classicEnv = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'Hello mesh',
+        bubbleStyleId: DrimBubbleStyle.classic.id,
+      );
+      final styledEnv = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'Hello mesh',
+        bubbleStyleId: DrimBubbleStyle.glacierSnow.id,
+      );
+
+      final classicBytes = classicEnv.encode();
+      final styledBytes = styledEnv.encode();
+
+      final decodedClassic = RichPayloadEnvelope.tryDecode(classicBytes);
+      final decodedStyled = RichPayloadEnvelope.tryDecode(styledBytes);
+
+      expect(decodedClassic, isNotNull);
+      expect(decodedClassic!.bubbleStyleId, isNull);
+      expect(decodedStyled, isNotNull);
+      expect(decodedStyled!.bubbleStyleId, equals('glacier_snow'));
+      expect(decodedStyled.text, equals('Hello mesh'));
+
+      // Proof: zero image pixels sent over BLE — overhead is just ,"bs":"glacier_snow" (~20 bytes).
+      final overheadBytes = styledBytes.length - classicBytes.length;
+      expect(overheadBytes, greaterThan(0));
+      expect(overheadBytes, lessThanOrEqualTo(26));
+    });
+
+    test('ChatAppearance JSON round-trip preserves independent per-chat theme, wallpaper & bubble', () {
+      const appearance = ChatAppearance(
+        finish: DrimFinish.newYearEve,
+        wallpaper: DrimChatWallpaper.newYearEve,
+        bubbleStyle: DrimBubbleStyle.sakuraSilk,
+        wallpaperBlur: true,
+        wallpaperDim: 0.25,
+      );
+      final restored = ChatAppearance.fromJson(appearance.toJson());
+      expect(restored.finish, equals(DrimFinish.newYearEve));
+      expect(restored.wallpaper, equals(DrimChatWallpaper.newYearEve));
+      expect(restored.bubbleStyle, equals(DrimBubbleStyle.sakuraSilk));
+      expect(restored.wallpaperBlur, isTrue);
+      expect(restored.wallpaperDim, closeTo(0.25, 0.001));
+    });
   });
 }

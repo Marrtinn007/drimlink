@@ -20,6 +20,71 @@ import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import 'notification_policy.dart';
 
+/// Per-conversation visual appearance (Theme, Wallpaper, Blur/Dim, Album Photo & Bubble Style).
+/// Stored independently for every DM and Group chat so each chat has its own unique look.
+class ChatAppearance {
+  final DrimFinish finish;
+  final DrimChatWallpaper wallpaper;
+  final DrimBubbleStyle bubbleStyle;
+  final bool wallpaperBlur;
+  final double wallpaperDim;
+  final String? customWallpaperPath;
+
+  const ChatAppearance({
+    this.finish = DrimFinish.voltField,
+    this.wallpaper = DrimChatWallpaper.pureOled,
+    this.bubbleStyle = DrimBubbleStyle.matteClassic,
+    this.wallpaperBlur = false,
+    this.wallpaperDim = 0.0,
+    this.customWallpaperPath,
+  });
+
+  ChatAppearance copyWith({
+    DrimFinish? finish,
+    DrimChatWallpaper? wallpaper,
+    DrimBubbleStyle? bubbleStyle,
+    bool? wallpaperBlur,
+    double? wallpaperDim,
+    String? customWallpaperPath,
+    bool clearCustomWallpaper = false,
+  }) {
+    return ChatAppearance(
+      finish: finish ?? this.finish,
+      wallpaper: wallpaper ?? this.wallpaper,
+      bubbleStyle: bubbleStyle ?? this.bubbleStyle,
+      wallpaperBlur: wallpaperBlur ?? this.wallpaperBlur,
+      wallpaperDim: wallpaperDim ?? this.wallpaperDim,
+      customWallpaperPath: clearCustomWallpaper
+          ? null
+          : (customWallpaperPath ?? this.customWallpaperPath),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'f': finish.id,
+        'w': wallpaper.id,
+        'b': bubbleStyle.id,
+        'bl': wallpaperBlur,
+        'dm': wallpaperDim,
+        if (customWallpaperPath != null && customWallpaperPath!.isNotEmpty)
+          'cw': customWallpaperPath,
+      };
+
+  static ChatAppearance fromJson(Map<String, dynamic> map) {
+    final cw = map['cw'] as String?;
+    final validCw =
+        (cw != null && cw.isNotEmpty && File(cw).existsSync()) ? cw : null;
+    return ChatAppearance(
+      finish: DrimFinish.fromId(map['f'] as String?),
+      wallpaper: DrimChatWallpaper.fromId(map['w'] as String?),
+      bubbleStyle: DrimBubbleStyle.fromId(map['b'] as String?),
+      wallpaperBlur: map['bl'] == true,
+      wallpaperDim: ((map['dm'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.7),
+      customWallpaperPath: validCw,
+    );
+  }
+}
+
 /// Result returned when scanning either a 1-to-1 Friend Pass or a Group Room Pass.
 class QrScanOutcome {
   final PeerContact? peer;
@@ -51,6 +116,7 @@ class DrimController extends ChangeNotifier {
   static const _kPrefWallpaperBlur = 'chat_wallpaper_blur_v1';
   static const _kPrefWallpaperDim = 'chat_wallpaper_dim_v1';
   static const _kPrefCustomWallpaper = 'chat_custom_wallpaper_path_v1';
+  static const _kPrefChatStyles = 'per_chat_styles_v1';
   static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
   static const _kPrefBiometricLock = 'biometric_app_lock_v1';
   static const _kPrefPermissionsDone = 'permissions_setup_done_v1';
@@ -80,6 +146,7 @@ class DrimController extends ChangeNotifier {
   bool _wallpaperBlur = false;
   double _wallpaperDim = 0.0;
   String? _customWallpaperPath;
+  final Map<String, ChatAppearance> _chatAppearances = {};
   Set<String> _unlockedShopKeys = {
     DrimFinish.voltField.shopKey,
     DrimQrStyle.obsidian.shopKey,
@@ -196,6 +263,18 @@ class DrimController extends ChangeNotifier {
   bool get wallpaperBlur => _wallpaperBlur;
   double get wallpaperDim => _wallpaperDim;
   String? get customWallpaperPath => _customWallpaperPath;
+
+  /// Returns the independent Theme/Wallpaper/Bubble configured for a specific DM or Group.
+  /// Falls back to a clean pure OLED default (never forces a global theme onto untouched chats).
+  ChatAppearance appearanceForChat(String conversationId, {required bool isGroup}) {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    return _chatAppearances[key] ??
+        ChatAppearance(
+          finish: DrimFinish.voltField,
+          wallpaper: DrimChatWallpaper.pureOled,
+          bubbleStyle: _activeBubbleStyle,
+        );
+  }
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
   String get localStatusText => _localStatusText;
@@ -435,6 +514,7 @@ class DrimController extends ChangeNotifier {
         conversationId: peerId,
         isOutgoing: false,
         body: 'อยู่แถวหน้าบูธซาวด์นะ',
+        bubbleStyleId: DrimBubbleStyle.sakuraSilk.id,
         createdAt: todayBase.add(const Duration(minutes: 1)),
         status: ChatMessageStatus.delivered,
       ),
@@ -461,13 +541,25 @@ class DrimController extends ChangeNotifier {
       emoji: '❤️',
     );
     _sparkBalance = 65;
-    _localStatusText = 'Winter Vibes ❄️';
+    _localStatusText = 'Front row ⚡';
     _peerStatusById[peerId] = 'หน้าบูธซาวด์';
-    _activeFinish = DrimFinish.winterSnow;
+    _activeFinish = DrimFinish.voltField;
     _activeQrStyle = DrimQrStyle.newYearQr;
     _activeAvatarFrame = DrimAvatarFrame.goldCrown;
     _activeBubbleStyle = DrimBubbleStyle.frostGlacier;
     _activeWallpaper = DrimChatWallpaper.winterSnow;
+    // Per-chat independent themes: Mint DM = Winter Snow, Group = New Year Eve!
+    _chatAppearances[_convKey(peerId, isGroup: false)] = const ChatAppearance(
+      finish: DrimFinish.winterSnow,
+      wallpaper: DrimChatWallpaper.winterSnow,
+      bubbleStyle: DrimBubbleStyle.frostGlacier,
+    );
+    _chatAppearances[_convKey(groupCreds.groupId, isGroup: true)] =
+        const ChatAppearance(
+      finish: DrimFinish.newYearEve,
+      wallpaper: DrimChatWallpaper.newYearEve,
+      bubbleStyle: DrimBubbleStyle.midnightSpark,
+    );
     _unlockedShopKeys = {
       ..._defaultFreeShopKeys(),
       DrimFinish.winterSnow.shopKey,
@@ -603,6 +695,23 @@ class DrimController extends ChangeNotifier {
           savedCustomWall.isNotEmpty &&
           File(savedCustomWall).existsSync()) {
         _customWallpaperPath = savedCustomWall;
+      }
+
+      final chatStylesRaw = await _db.getPref(_kPrefChatStyles);
+      if (chatStylesRaw != null && chatStylesRaw.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(chatStylesRaw);
+          if (parsed is Map) {
+            _chatAppearances.clear();
+            for (final entry in parsed.entries) {
+              if (entry.key is String && entry.value is Map) {
+                _chatAppearances[entry.key as String] = ChatAppearance.fromJson(
+                  Map<String, dynamic>.from(entry.value as Map),
+                );
+              }
+            }
+          }
+        } catch (_) {}
       }
 
       final bioRaw = await _db.getPref(_kPrefBiometricLock);
@@ -861,6 +970,124 @@ class DrimController extends ChangeNotifier {
     _customWallpaperPath = null;
     notifyListeners();
     await _db.setPref(_kPrefCustomWallpaper, '');
+  }
+
+  Future<void> _persistChatAppearances() async {
+    final encoded = jsonEncode({
+      for (final e in _chatAppearances.entries) e.key: e.value.toJson(),
+    });
+    await _db.setPref(_kPrefChatStyles, encoded);
+  }
+
+  Future<bool> unlockOrEquipChatFinish({
+    required String conversationId,
+    required bool isGroup,
+    required DrimFinish finish,
+  }) async {
+    final unlocked =
+        finish.sparkCost == 0 || _unlockedShopKeys.contains(finish.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < finish.sparkCost) return false;
+      _sparkBalance -= finish.sparkCost;
+      _unlockedShopKeys.add(finish.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(finish: finish);
+    notifyListeners();
+    await _persistChatAppearances();
+    return true;
+  }
+
+  Future<bool> unlockOrEquipChatWallpaper({
+    required String conversationId,
+    required bool isGroup,
+    required DrimChatWallpaper wall,
+  }) async {
+    final unlocked =
+        wall.sparkCost == 0 || _unlockedShopKeys.contains(wall.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < wall.sparkCost) return false;
+      _sparkBalance -= wall.sparkCost;
+      _unlockedShopKeys.add(wall.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(
+      wallpaper: wall,
+      clearCustomWallpaper: true,
+    );
+    notifyListeners();
+    await _persistChatAppearances();
+    return true;
+  }
+
+  Future<bool> unlockOrEquipChatBubble({
+    required String conversationId,
+    required bool isGroup,
+    required DrimBubbleStyle style,
+  }) async {
+    final unlocked =
+        style.sparkCost == 0 || _unlockedShopKeys.contains(style.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < style.sparkCost) return false;
+      _sparkBalance -= style.sparkCost;
+      _unlockedShopKeys.add(style.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(bubbleStyle: style);
+    notifyListeners();
+    await _persistChatAppearances();
+    return true;
+  }
+
+  Future<void> setChatWallpaperBlur({
+    required String conversationId,
+    required bool isGroup,
+    required bool enabled,
+  }) async {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(wallpaperBlur: enabled);
+    notifyListeners();
+    await _persistChatAppearances();
+  }
+
+  Future<void> setChatWallpaperDim({
+    required String conversationId,
+    required bool isGroup,
+    required double dim,
+  }) async {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(wallpaperDim: dim.clamp(0.0, 0.7));
+    notifyListeners();
+    await _persistChatAppearances();
+  }
+
+  Future<void> setChatCustomWallpaperBytes({
+    required String conversationId,
+    required bool isGroup,
+    required Uint8List bytes,
+  }) async {
+    if (bytes.isEmpty) return;
+    final dir = await getDatabasesPath();
+    final safeKey = _convKey(conversationId, isGroup: isGroup)
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_');
+    final dst = File(p.join(dir, 'drim_wall_$safeKey.jpg'));
+    await dst.writeAsBytes(bytes, flush: true);
+    final key = _convKey(conversationId, isGroup: isGroup);
+    final cur = appearanceForChat(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = cur.copyWith(customWallpaperPath: dst.path);
+    notifyListeners();
+    await _persistChatAppearances();
   }
 
   Future<void> setBiometricLockEnabled(bool value) async {
@@ -1920,6 +2147,10 @@ class DrimController extends ChangeNotifier {
     final me = _identity;
     if (me == null) return;
 
+    final chatBubble = appearanceForChat(peer.userId, isGroup: false).bubbleStyle;
+    final bubbleId =
+        chatBubble == DrimBubbleStyle.matteClassic ? null : chatBubble.id;
+
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
       conversationId: peer.userId,
@@ -1936,6 +2167,7 @@ class DrimController extends ChangeNotifier {
       replyToMsgId: replyToMsgId,
       replyToPreview: replyToPreview,
       replyToSenderName: replyToSenderName,
+      bubbleStyleId: bubbleId,
       createdAt: DateTime.now(),
       status: ChatMessageStatus.sending,
     );
@@ -1960,6 +2192,11 @@ class DrimController extends ChangeNotifier {
     final me = _identity;
     if (me == null) return;
 
+    final chatBubble =
+        appearanceForChat(group.groupId, isGroup: true).bubbleStyle;
+    final bubbleId =
+        chatBubble == DrimBubbleStyle.matteClassic ? null : chatBubble.id;
+
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
       conversationId: group.groupId,
@@ -1976,6 +2213,7 @@ class DrimController extends ChangeNotifier {
       replyToMsgId: replyToMsgId,
       replyToPreview: replyToPreview,
       replyToSenderName: replyToSenderName,
+      bubbleStyleId: bubbleId,
       createdAt: DateTime.now(),
       status: ChatMessageStatus.sending,
     );
@@ -2076,6 +2314,7 @@ class DrimController extends ChangeNotifier {
       replyToMsgId: message.replyToMsgId,
       replyToPreview: message.replyToPreview,
       replyToSenderName: message.replyToSenderName,
+      bubbleStyleId: message.bubbleStyleId,
     );
 
     // Fast path: recipient not reachable -> mark "waiting" instantly instead of a slow BLE timeout
@@ -2140,6 +2379,7 @@ class DrimController extends ChangeNotifier {
       replyToMsgId: message.replyToMsgId,
       replyToPreview: message.replyToPreview,
       replyToSenderName: message.replyToSenderName,
+      bubbleStyleId: message.bubbleStyleId,
     );
 
     if (!_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) {
@@ -2508,6 +2748,7 @@ class DrimController extends ChangeNotifier {
       replyToMsgId: env.replyToMsgId,
       replyToPreview: env.replyToPreview,
       replyToSenderName: env.replyToSenderName,
+      bubbleStyleId: env.bubbleStyleId,
       hopCount: incoming.hopCount,
       createdAt: incoming.receivedAt,
       status: ChatMessageStatus.delivered,

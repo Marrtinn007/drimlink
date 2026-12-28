@@ -148,7 +148,8 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        final finish = _controller.activeFinish;
+        // App shell stays pure classic Matte OLED; themes live per-chat inside ChatScreen!
+        const finish = DrimFinish.voltField;
         return MaterialApp(
           title: 'DrimLink',
           debugShowCheckedModeBanner: false,
@@ -348,10 +349,11 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           initialCategory: 2,
         );
       case 'real_ios_13_shop_themes':
-        return SparkShopScreen(
-          key: const ValueKey('tour_shop_themes'),
+        return ChatScreen(
+          key: const ValueKey('tour_chat_theme_sheet'),
           controller: _controller,
-          initialCategory: 4,
+          peer: _tourPeer,
+          initialOpenThemeSheet: true,
         );
       default:
         return HomeScreen(controller: _controller);

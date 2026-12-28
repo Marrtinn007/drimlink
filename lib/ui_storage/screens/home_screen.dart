@@ -12,7 +12,6 @@ import '../theme/drim_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
-import '../widgets/drim_theme_atmosphere.dart';
 import 'chat_screen.dart';
 import 'blocked_users_screen.dart';
 import 'crowd_sim_screen.dart';
@@ -455,7 +454,8 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: controller,
       builder: (context, _) {
         final me = controller.identity!;
-        final finish = controller.activeFinish;
+        // Home & app shell always stay pure classic Matte OLED (themes live per-chat!)
+        const finish = DrimFinish.voltField;
         final contacts = controller.contacts;
         final groups = controller.groups;
         final nearbyAll = controller.nearbyPeers
@@ -473,14 +473,29 @@ class _HomeScreenState extends State<HomeScreen> {
         final bottomSafe = MediaQuery.paddingOf(context).bottom;
 
         return Scaffold(
-          backgroundColor: finish.canvasColor,
+          backgroundColor: DrimColors.canvas,
           body: Stack(
             children: [
-              // Full-app Living Theme backdrop (Snowfall, New Year Fireworks, Sakura, Aurora, etc.)
-              Positioned.fill(
-                child: DrimThemeAtmosphere(
-                  finish: finish,
-                  reduceMotion: controller.reduceMotion,
+              // Whisper-subtle signature OLED horizon sheen at top-right (pure classic look)
+              Positioned(
+                top: -130,
+                right: -100,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 320,
+                    height: 320,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          finish.accent.withAlpha(18),
+                          Colors.white.withAlpha(6),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.48, 1.0],
+                      ),
+                    ),
+                  ),
                 ),
               ),
               Positioned.fill(
@@ -624,51 +639,86 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    DrimBrandMark(
-                                      size: 26,
-                                      accent: finish.accent,
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF141419),
+                                        borderRadius: BorderRadius.circular(11),
+                                        border: Border.all(
+                                          color: Colors.white.withAlpha(20),
+                                          width: 0.75,
+                                        ),
+                                      ),
+                                      child: DrimBrandMark(
+                                        size: 22,
+                                        accent: finish.accent,
+                                      ),
                                     ),
-                                    const SizedBox(width: 9),
+                                    const SizedBox(width: 11),
                                     Text(
                                       l10n.tabChats,
                                       style: DrimType.largeTitle,
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 3),
+                                const SizedBox(height: 8),
                                 GestureDetector(
                                   onTap: () {
                                     HapticFeedback.selectionClick();
                                     setState(() => _tabIndex = 1);
                                   },
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: statusColor,
-                                          shape: BoxShape.circle,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF131418),
+                                      borderRadius: BorderRadius.circular(
+                                        DrimTokens.radiusPill,
+                                      ),
+                                      border: Border.all(
+                                        color: Colors.white.withAlpha(16),
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            color: statusColor,
+                                            shape: BoxShape.circle,
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: statusColor.withAlpha(120),
+                                                blurRadius: 6,
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        statusText,
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: DrimColors.inkSecondary,
-                                          fontFeatures: DrimType.tabular,
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          statusText,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: DrimColors.inkSecondary,
+                                            fontFeatures: DrimType.tabular,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 2),
-                                      const Icon(
-                                        Icons.chevron_right_rounded,
-                                        size: 15,
-                                        color: DrimColors.inkMuted,
-                                      ),
-                                    ],
+                                        const SizedBox(width: 2),
+                                        const Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 14,
+                                          color: DrimColors.inkMuted,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
@@ -802,28 +852,35 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ))
                               .toList()
                           : const <({String nickname, Uint8List? avatarBytes})>[];
-                      return _CleanInboxTile(
-                        entry: item,
-                        groupMembers: groupMembers,
-                        finish: finish,
-                        gutter: gutter,
-                        l10n: l10n,
-                        onTap: () {
-                          Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) => item.group != null
-                                  ? ChatScreen(
-                                      controller: controller,
-                                      group: item.group,
-                                    )
-                                  : ChatScreen(
-                                      controller: controller,
-                                      peer: item.peer,
-                                    ),
-                            ),
-                          );
-                        },
-                        onLongPress: () => _showRemoveSheet(context, item),
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (index > 0)
+                            DrimDivider(indent: gutter + 68, endIndent: gutter),
+                          _CleanInboxTile(
+                            entry: item,
+                            groupMembers: groupMembers,
+                            finish: finish,
+                            gutter: gutter,
+                            l10n: l10n,
+                            onTap: () {
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) => item.group != null
+                                      ? ChatScreen(
+                                          controller: controller,
+                                          group: item.group,
+                                        )
+                                      : ChatScreen(
+                                          controller: controller,
+                                          peer: item.peer,
+                                        ),
+                                ),
+                              );
+                            },
+                            onLongPress: () => _showRemoveSheet(context, item),
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -1477,7 +1534,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   trailing: current == opt.code
                       ? Icon(
                           Icons.check_rounded,
-                          color: controller.activeFinish.accent,
+                          color: DrimFinish.voltField.accent,
                         )
                       : null,
                   onTap: () async {
@@ -2229,69 +2286,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Live Bubble Preview Finish Cards (tapping locked items unlocks via Spark)
-                DrimSectionHeader(
-                  title: l10n.finishesTitle,
-                  trailing: GestureDetector(
-                    onTap: () {
-                      Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => SparkShopScreen(
-                            controller: controller,
-                            initialCategory: 4,
-                          ),
-                        ),
-                      );
-                    },
-                    child: Text(
-                      l10n.sparkShopCta,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: finish.accent,
-                      ),
-                    ),
-                  ),
-                ),
-                GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 1.48,
-                  children: [
-                    for (final f in DrimFinish.values)
-                      _FinishPreviewCard(
-                        finish: f,
-                        selected: f == finish,
-                        unlocked: f.sparkCost == 0 ||
-                            controller.isShopItemUnlocked(f.shopKey),
-                        l10n: l10n,
-                        onTap: () async {
-                          final ok = await controller.unlockOrEquipFinish(f);
-                          if (!ok && context.mounted) {
-                            HapticFeedback.vibrate();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(l10n.sparkInsufficientToast),
-                              ),
-                            );
-                          } else {
-                            HapticFeedback.selectionClick();
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                // People & Language
+                // People & Language (Themes moved to per-chat long-press inside each chat!)
                 DrimSectionHeader(title: l10n.sectionPeople),
                 Container(
                   decoration: BoxDecoration(
                     color: DrimColors.surface,
                     borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    border: Border.all(
+                      color: Colors.white.withAlpha(12),
+                      width: 0.7,
+                    ),
                   ),
                   child: Column(
                     children: [
@@ -2667,9 +2671,13 @@ class _HeaderCircleButton extends StatelessWidget {
           width: 40,
           height: 40,
           alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            color: DrimColors.surfaceRaised,
+          decoration: BoxDecoration(
+            color: const Color(0xFF16161C),
             shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withAlpha(20),
+              width: 0.75,
+            ),
           ),
           child: Icon(icon, size: 19, color: DrimColors.inkPrimary),
         ),
@@ -2699,10 +2707,16 @@ class _FilterPill extends StatelessWidget {
       child: AnimatedContainer(
         duration: DrimTokens.microFast,
         curve: DrimTokens.curveOut,
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7.5),
         decoration: BoxDecoration(
-          color: active ? DrimColors.inkPrimary : DrimColors.surface,
+          color: active ? DrimColors.inkPrimary : const Color(0xFF131318),
           borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+          border: Border.all(
+            color: active
+                ? DrimColors.inkPrimary
+                : Colors.white.withAlpha(16),
+            width: 0.7,
+          ),
         ),
         child: Text(
           label,
@@ -2880,6 +2894,12 @@ class _CleanInboxTile extends StatelessWidget {
                               color: finish.accent,
                               borderRadius:
                                   BorderRadius.circular(DrimTokens.radiusPill),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: finish.accent.withAlpha(72),
+                                  blurRadius: 8,
+                                ),
+                              ],
                             ),
                             child: Text(
                               entry.unreadCount > 99
@@ -3006,157 +3026,6 @@ class _MiniStatChip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _FinishPreviewCard extends StatelessWidget {
-  final DrimFinish finish;
-  final bool selected;
-  final bool unlocked;
-  final DrimL10n l10n;
-  final VoidCallback onTap;
-
-  const _FinishPreviewCard({
-    required this.finish,
-    required this.selected,
-    required this.unlocked,
-    required this.l10n,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: DrimTokens.microFast,
-        decoration: BoxDecoration(
-          color: finish.surfaceColor,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? finish.accent : DrimColors.hairline,
-            width: selected ? 1.6 : 0.8,
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16.5),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DrimThemeAtmosphere(
-                finish: finish,
-                compact: true,
-                intensity: 1.0,
-              ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: finish.surfaceRaisedColor.withAlpha(235),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          l10n.finishPreviewIncoming,
-                          maxLines: 1,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: DrimColors.inkPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: finish.bubbleFill,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          l10n.finishPreviewOutgoing,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: finish.bubbleInk,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Row(
-                      children: [
-                        Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: finish.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            finish.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: DrimColors.inkPrimary,
-                            ),
-                          ),
-                        ),
-                        if (selected)
-                          Icon(
-                            Icons.check_circle_rounded,
-                            size: 16,
-                            color: finish.accent,
-                          )
-                        else if (!unlocked)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: finish.surfaceRaisedColor.withAlpha(235),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${finish.sparkCost}⚡',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: DrimColors.inkSecondary,
-                                fontFeatures: DrimType.tabular,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

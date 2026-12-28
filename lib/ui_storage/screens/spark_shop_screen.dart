@@ -8,7 +8,6 @@ import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
-import '../widgets/drim_theme_atmosphere.dart';
 
 /// Matte OLED Drim Spark Shop where users spend earned offline relay Spark to
 /// unlock and equip:
@@ -39,7 +38,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
   @override
   void initState() {
     super.initState();
-    _category = widget.initialCategory.clamp(0, 4);
+    _category = widget.initialCategory.clamp(0, 3);
   }
 
   void _showToast(String msg) {
@@ -94,7 +93,8 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
       listenable: controller,
       builder: (context, _) {
         final l10n = DrimL10n.of(context);
-        final finish = controller.activeFinish;
+        // Shop stays pure classic Matte OLED (chat themes are picked per-chat via long-press!)
+        const finish = DrimFinish.voltField;
         final gutter = DrimTokens.pageGutter(context);
 
         final tabs = [
@@ -102,13 +102,12 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
           l10n.sparkShopTabBubbles,
           l10n.sparkShopTabWallpapers,
           l10n.sparkShopTabQr,
-          l10n.sparkShopTabThemes,
         ];
 
         return Scaffold(
-          backgroundColor: finish.canvasColor,
+          backgroundColor: DrimColors.canvas,
           appBar: AppBar(
-            backgroundColor: Colors.transparent,
+            backgroundColor: DrimColors.canvas,
             title: Text(
               l10n.sparkShopTitle,
               style: const TextStyle(
@@ -157,115 +156,102 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
             ],
           ),
           extendBodyBehindAppBar: false,
-          body: Stack(
-            children: [
-              Positioned.fill(
-                child: DrimThemeAtmosphere(
-                  finish: finish,
-                  reduceMotion: controller.reduceMotion,
-                  intensity: 0.85,
-                ),
-              ),
-              SafeArea(
-                top: false,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 660),
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          height: 44,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            padding: EdgeInsets.symmetric(horizontal: gutter),
-                            itemCount: tabs.length,
-                            separatorBuilder: (_, __) =>
-                                const SizedBox(width: 8),
-                            itemBuilder: (context, idx) {
-                              final active = _category == idx;
-                              return GestureDetector(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _category = idx);
-                                },
-                                child: AnimatedContainer(
-                                  duration: DrimTokens.microFast,
-                                  curve: DrimTokens.curveOut,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 9,
-                                  ),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: active
-                                        ? DrimColors.inkPrimary
-                                        : finish.surfaceColor.withAlpha(220),
-                                    borderRadius: BorderRadius.circular(
-                                      DrimTokens.radiusPill,
-                                    ),
-                                    border: Border.all(
-                                      color: active
-                                          ? DrimColors.inkPrimary
-                                          : Colors.white.withAlpha(16),
-                                      width: 0.7,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    tabs[idx],
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: active
-                                          ? DrimColors.inkOnLight
-                                          : DrimColors.inkSecondary,
-                                    ),
-                                  ),
-                                ),
-                              );
+          body: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 660),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: gutter),
+                        itemCount: tabs.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, idx) {
+                          final active = _category == idx;
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _category = idx);
                             },
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 10),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 14,
-                                color: finish.accent,
+                            child: AnimatedContainer(
+                              duration: DrimTokens.microFast,
+                              curve: DrimTokens.curveOut,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
                               ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  l10n.sparkSubtitle,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: DrimColors.inkMuted,
-                                  ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? DrimColors.inkPrimary
+                                    : DrimColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                                border: Border.all(
+                                  color: active
+                                      ? DrimColors.inkPrimary
+                                      : Colors.white.withAlpha(16),
+                                  width: 0.7,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
-                            child: switch (_category) {
-                              0 => _buildFramesGrid(l10n, finish),
-                              1 => _buildBubblesSection(l10n, finish),
-                              2 => _buildWallpapersSection(l10n, finish),
-                              3 => _buildQrGrid(l10n, finish),
-                              _ => _buildThemesGrid(l10n, finish),
-                            },
-                          ),
-                        ),
-                      ],
+                              child: Text(
+                                tabs[idx],
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: active
+                                      ? DrimColors.inkOnLight
+                                      : DrimColors.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 14,
+                            color: finish.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              l10n.sparkSubtitle,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: DrimColors.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
+                        child: switch (_category) {
+                          0 => _buildFramesGrid(l10n, finish),
+                          1 => _buildBubblesSection(l10n, finish),
+                          2 => _buildWallpapersSection(l10n, finish),
+                          _ => _buildQrGrid(l10n, finish),
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         );
       },
@@ -704,35 +690,6 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
       ],
     );
   }
-
-  Widget _buildThemesGrid(DrimL10n l10n, DrimFinish activeFinish) {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 0.86,
-      children: [
-        for (final theme in DrimFinish.values)
-          _ThemeShopCard(
-            finish: theme,
-            equipped: activeFinish == theme,
-            unlocked: theme.sparkCost == 0 ||
-                controller.isShopItemUnlocked(theme.shopKey),
-            reduceMotion: controller.reduceMotion,
-            l10n: l10n,
-            onTap: () => _tapItem(
-              alreadyUnlocked: theme.sparkCost == 0 ||
-                  controller.isShopItemUnlocked(theme.shopKey),
-              action: () => controller.unlockOrEquipFinish(theme),
-              label: theme.label,
-              l10n: l10n,
-            ),
-          ),
-      ],
-    );
-  }
 }
 
 class _AnimatedBadge extends StatelessWidget {
@@ -1142,164 +1099,6 @@ class _QrStyleCard extends StatelessWidget {
               unlocked: unlocked,
               cost: style.sparkCost,
               accent: accent,
-              l10n: l10n,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ThemeShopCard extends StatelessWidget {
-  final DrimFinish finish;
-  final bool equipped;
-  final bool unlocked;
-  final bool reduceMotion;
-  final DrimL10n l10n;
-  final VoidCallback onTap;
-
-  const _ThemeShopCard({
-    required this.finish,
-    required this.equipped,
-    required this.unlocked,
-    required this.reduceMotion,
-    required this.l10n,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: DrimTokens.microFast,
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: finish.surfaceColor.withAlpha(235),
-          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-          border: Border.all(
-            color: equipped ? finish.accent : DrimColors.hairline,
-            width: equipped ? 1.6 : 0.8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Live mini theme atmosphere (Snowfall, Fireworks, Sakura, Aurora, etc.)
-                    DrimThemeAtmosphere(
-                      finish: finish,
-                      reduceMotion: reduceMotion,
-                      compact: true,
-                      intensity: 1.15,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: finish.accent,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  finish.edition,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: finish.accent.withAlpha(220),
-                                  ),
-                                ),
-                              ),
-                              if (finish.isAnimated)
-                                _AnimatedBadge(
-                                  label: l10n.sparkAnimatedTag,
-                                  accent: finish.accent,
-                                ),
-                            ],
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: finish.surfaceRaisedColor.withAlpha(235),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              l10n.finishPreviewIncoming,
-                              maxLines: 1,
-                              style: const TextStyle(
-                                fontSize: 9.5,
-                                color: DrimColors.inkPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: finish.bubbleFill,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                l10n.finishPreviewOutgoing,
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: finish.bubbleInk,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 9),
-            Text(
-              finish.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: DrimColors.inkPrimary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            _ShopStatusChip(
-              equipped: equipped,
-              unlocked: unlocked,
-              cost: finish.sparkCost,
-              accent: finish.accent,
               l10n: l10n,
             ),
           ],
