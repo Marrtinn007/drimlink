@@ -1574,61 +1574,6 @@ class DrimLinkBlePlugin :
         }
     }
 
-    private fun handleGetPermissionsStatus(result: MethodChannel.Result) {
-        val bt = if (hasBlePermissions()) "granted" else "notDetermined"
-        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        } else {
-            "granted"
-        }
-        val photos = if (ContextCompat.checkSelfPermission(context, photoReadPermission()) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        val cam = if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        val mic = if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        result.success(
-            mapOf(
-                "bluetooth" to bt,
-                "notifications" to notif,
-                "photos" to photos,
-                "camera" to cam,
-                "microphone" to mic
-            )
-        )
-    }
-
-    private fun handleRequestSinglePermission(
-        permission: String,
-        reqCode: Int,
-        result: MethodChannel.Result
-    ) {
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            result.success("granted")
-            return
-        }
-        val act = activity
-        if (act == null) {
-            result.success("denied")
-            return
-        }
-        if (reqCode == REQ_CAM_PERM) pendingCamPermResult = result
-        if (reqCode == REQ_MIC_PERM) pendingMicPermResult = result
-        ActivityCompat.requestPermissions(act, arrayOf(permission), reqCode)
-    }
-
-    private fun handleOpenAppSettings(result: MethodChannel.Result) {
-        try {
-            val intent = Intent(
-                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", context.packageName, null)
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            (activity ?: context).startActivity(intent)
-            result.success(true)
-        } catch (_: Exception) {
-            result.success(false)
-        }
-    }
-
     // MARK: - Offline Voice Messages (MediaRecorder / MediaPlayer)
 
     private fun handleStartVoiceRecord(result: MethodChannel.Result) {
