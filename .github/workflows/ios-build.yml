@@ -198,13 +198,7 @@ jobs:
 
           echo "Booting iPhone Simulator UDID: $UDID"
           xcrun simctl boot "$UDID" || true
-          python3 -c '
-import subprocess, sys
-try:
-    subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=False)
-except subprocess.TimeoutExpired:
-    print("bootstatus timed out after 150s; continuing with booted simulator...")
-' "$UDID"
+          python3 -c "import subprocess, sys; subprocess.run(['xcrun', 'simctl', 'bootstatus', sys.argv[1], '-b'], timeout=150, check=False)" "$UDID" || echo "bootstatus timed out after 150s; continuing..."
           xcrun simctl status_bar "$UDID" override --time "21:35" --batteryState charged --batteryLevel 100 || true
 
           APP_PATH="build/ios/iphonesimulator/Runner.app"
