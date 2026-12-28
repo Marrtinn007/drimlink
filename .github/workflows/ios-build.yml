@@ -14,8 +14,8 @@ concurrency:
 jobs:
   build-ios-unsigned:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
-    runs-on: macos-15
-    timeout-minutes: 35
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     permissions:
       contents: write
 
