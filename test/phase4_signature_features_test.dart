@@ -365,5 +365,34 @@ void main() {
       expect(restored.wallpaperBlur, isTrue);
       expect(restored.wallpaperDim, closeTo(0.25, 0.001));
     });
+
+    test('Per-message bubbleStyleId stays immutable when sender switches to a new bubble style later', () {
+      // Simulate a friend sending 3 messages while changing bubble styles over time:
+      // #1 Default -> #2 Cyber Visor -> #3 Sakura Silk
+      final wire1 = const RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'msg 1',
+        bubbleStyleId: 'classic',
+      ).encodeToPlaintext();
+      final wire2 = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'msg 2',
+        bubbleStyleId: DrimBubbleStyle.cyberVisor.id,
+      ).encodeToPlaintext();
+      final wire3 = RichPayloadEnvelope(
+        kind: RichMessageKind.text,
+        text: 'msg 3',
+        bubbleStyleId: DrimBubbleStyle.sakuraSilk.id,
+      ).encodeToPlaintext();
+
+      final env1 = RichPayloadEnvelope.decodeFromPlaintext(wire1);
+      final env2 = RichPayloadEnvelope.decodeFromPlaintext(wire2);
+      final env3 = RichPayloadEnvelope.decodeFromPlaintext(wire3);
+
+      // Each message resolves strictly from its own stamped ID — never overwritten by newer styles!
+      expect(DrimBubbleStyle.fromId(env1.bubbleStyleId), equals(DrimBubbleStyle.matteClassic));
+      expect(DrimBubbleStyle.fromId(env2.bubbleStyleId), equals(DrimBubbleStyle.cyberVisor));
+      expect(DrimBubbleStyle.fromId(env3.bubbleStyleId), equals(DrimBubbleStyle.sakuraSilk));
+    });
   });
 }

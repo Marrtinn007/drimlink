@@ -1205,7 +1205,6 @@ class _ChatScreenState extends State<ChatScreen>
                 .toList()
             : const <({String nickname, Uint8List? avatarBytes})>[];
 
-        final activeBubbleStyle = chatAppearance.bubbleStyle;
         final activeWallpaper = chatAppearance.wallpaper;
 
         return Stack(
@@ -1678,7 +1677,6 @@ class _ChatScreenState extends State<ChatScreen>
                                             _SwipeRevealMessageRow(
                                               message: msg,
                                               finish: finish,
-                                              bubbleStyle: activeBubbleStyle,
                                               l10n: l10n,
                                               myNickname: widget.controller
                                                   .identity?.nickname,
@@ -1817,7 +1815,6 @@ class _ChatScreenState extends State<ChatScreen>
                                             _SwipeRevealMessageRow(
                                               message: msg,
                                               finish: finish,
-                                              bubbleStyle: activeBubbleStyle,
                                               l10n: l10n,
                                               myNickname: widget.controller
                                                   .identity?.nickname,
@@ -3592,7 +3589,6 @@ class _ComposerReplyBar extends StatelessWidget {
 class _SwipeRevealMessageRow extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
-  final DrimBubbleStyle bubbleStyle;
   final DrimL10n l10n;
   final String? myNickname;
   final String peerFallbackName;
@@ -3636,7 +3632,6 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   const _SwipeRevealMessageRow({
     required this.message,
     required this.finish,
-    this.bubbleStyle = DrimBubbleStyle.matteClassic,
     required this.l10n,
     this.myNickname,
     required this.peerFallbackName,
@@ -3716,7 +3711,6 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       child: _CleanBubbleBody(
         message: message,
         finish: finish,
-        bubbleStyle: bubbleStyle,
         reduceMotion: reduceMotion,
         l10n: l10n,
         imageProvider: imageProvider,
@@ -4181,7 +4175,6 @@ class _SwipeRevealMessageRow extends StatelessWidget {
 class _CleanBubbleBody extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
-  final DrimBubbleStyle bubbleStyle;
   final bool reduceMotion;
   final DrimL10n l10n;
   final ImageProvider? imageProvider;
@@ -4196,7 +4189,6 @@ class _CleanBubbleBody extends StatelessWidget {
   const _CleanBubbleBody({
     required this.message,
     required this.finish,
-    this.bubbleStyle = DrimBubbleStyle.matteClassic,
     this.reduceMotion = false,
     required this.l10n,
     this.imageProvider,
@@ -4515,16 +4507,12 @@ class _CleanBubbleBody extends StatelessWidget {
           ],
         );
 
-    // Synced one-piece 9-slice bubbles (~14B ID over BLE, zero image bytes sent!).
-    // Outgoing shows the bubble style stamped on the message (or active per-chat style);
-    // incoming shows the exact bubble style our friend used when sending!
-    final DrimBubbleStyle resolvedStyle = isMe
-        ? (message.bubbleStyleId != null
-            ? DrimBubbleStyle.fromId(message.bubbleStyleId)
-            : bubbleStyle)
-        : (message.bubbleStyleId != null
-            ? DrimBubbleStyle.fromId(message.bubbleStyleId)
-            : DrimBubbleStyle.matteClassic);
+    // Immutable per-message bubble style:
+    // Every message (both yours and your friend's) permanently renders the exact
+    // bubble style stamped when it was sent. Switching to a new bubble later only
+    // affects NEW messages — earlier messages keep their original look forever!
+    final DrimBubbleStyle resolvedStyle =
+        DrimBubbleStyle.fromId(message.bubbleStyleId);
 
     final Widget content = (isMe || resolvedStyle != DrimBubbleStyle.matteClassic)
         ? DrimBubbleDecorator(

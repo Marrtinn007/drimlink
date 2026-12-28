@@ -498,6 +498,7 @@ class DrimController extends ChangeNotifier {
         conversationId: peerId,
         isOutgoing: true,
         body: 'ได้เลย เปิด Bluetooth ไว้ก็คุยได้ตลอด',
+        bubbleStyleId: DrimBubbleStyle.frostGlacier.id,
         createdAt: yesterdayBase.add(const Duration(minutes: 1)),
         status: ChatMessageStatus.delivered,
       ),
@@ -506,6 +507,7 @@ class DrimController extends ChangeNotifier {
         conversationId: peerId,
         isOutgoing: false,
         body: 'ถึงหน้าเวทีฝั่งซ้ายแล้ว คนแน่นมากแต่สัญญาณชัดเลย',
+        bubbleStyleId: DrimBubbleStyle.cyberVisor.id,
         createdAt: todayBase,
         status: ChatMessageStatus.delivered,
       ),
@@ -621,6 +623,7 @@ class DrimController extends ChangeNotifier {
         senderUserId: _identity!.userId,
         senderName: _identity!.nickname,
         body: 'โอเค กำลังเดินไปครับ',
+        bubbleStyleId: DrimBubbleStyle.midnightSpark.id,
         createdAt: todayBase.add(const Duration(minutes: 22)),
         status: ChatMessageStatus.delivered,
       ),
@@ -2147,9 +2150,11 @@ class DrimController extends ChangeNotifier {
     final me = _identity;
     if (me == null) return;
 
+    // Permanently stamp the exact bubble style active at send time on this message.
+    // Changing bubble styles later NEVER alters earlier messages!
+    // (Over BLE, 'classic' is still omitted automatically = 0 extra bytes.)
     final chatBubble = appearanceForChat(peer.userId, isGroup: false).bubbleStyle;
-    final bubbleId =
-        chatBubble == DrimBubbleStyle.matteClassic ? null : chatBubble.id;
+    final bubbleId = chatBubble.id;
 
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
@@ -2192,10 +2197,10 @@ class DrimController extends ChangeNotifier {
     final me = _identity;
     if (me == null) return;
 
+    // Permanently stamp the exact bubble style active at send time on this message.
     final chatBubble =
         appearanceForChat(group.groupId, isGroup: true).bubbleStyle;
-    final bubbleId =
-        chatBubble == DrimBubbleStyle.matteClassic ? null : chatBubble.id;
+    final bubbleId = chatBubble.id;
 
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),

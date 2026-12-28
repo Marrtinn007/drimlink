@@ -510,8 +510,8 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
           padding: const EdgeInsets.only(bottom: 10, left: 2),
           child: Text(
             l10n.isThai
-                ? 'เพื่อนจะเห็นกรอบที่คุณใช้ส่งด้วย (ส่งแค่รหัสลาย ~14 ไบต์ ไม่เปลืองบลูทูธ)'
-                : 'Friends see your bubble style too (~14B ID only, zero image data sent)',
+                ? 'มีผลเฉพาะข้อความใหม่ที่ส่งหลังจากนี้ ข้อความเก่าจะคงลายเดิมไว้ (ส่งแค่รหัสลาย ~14 ไบต์ ไม่ส่งภาพ)'
+                : 'Applies to new messages only — earlier bubbles stay as sent (~14B ID, zero image data)',
             style: const TextStyle(
               fontSize: 11.5,
               color: DrimColors.inkMuted,
