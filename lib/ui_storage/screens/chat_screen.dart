@@ -29,12 +29,16 @@ class ChatScreen extends StatefulWidget {
   /// Used only during automated iOS Simulator screenshot capture to preview mid-swipe state.
   final double initialRevealOffset;
 
+  /// Optional prefilled draft used only during CI screenshot tour to verify Send button alignment.
+  final String initialDraftText;
+
   const ChatScreen({
     super.key,
     required this.controller,
     this.peer,
     this.group,
     this.initialRevealOffset = 0.0,
+    this.initialDraftText = '',
   }) : assert(
           (peer != null) ^ (group != null),
           'Provide exactly one of peer or group',
@@ -78,6 +82,9 @@ class _ChatScreenState extends State<ChatScreen>
   double _edgePopOffset = 0.0;
   bool _isEdgePopping = false;
   int _lastMsgCount = 0;
+  bool _historySeeded = false;
+  final Set<String> _seenMsgIds = {};
+  final Set<String> _animatingMsgIds = {};
   ChatMessage? _replyingTo;
   String? _highlightedMsgId;
   Timer? _highlightTimer;
@@ -96,6 +103,9 @@ class _ChatScreenState extends State<ChatScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.initialDraftText.isNotEmpty) {
+      _inputCtrl.text = widget.initialDraftText;
+    }
     _revealOffset = widget.initialRevealOffset.clamp(0.0, _maxRevealWidth);
     _inputFocusNode.addListener(_onInputFocusChanged);
     _scrollCtrl.addListener(_onScrollChanged);
@@ -122,10 +132,23 @@ class _ChatScreenState extends State<ChatScreen>
       });
     }
 
-    widget.controller.openConversation(
+    widget.controller
+        .openConversation(
       widget.conversationId,
       isGroup: widget.isGroup,
-    );
+    )
+        .then((_) {
+      if (!mounted) return;
+      final loaded = widget.isGroup
+          ? widget.controller.messagesForGroup(widget.group!.groupId)
+          : widget.controller.messagesForPeer(widget.peer!.userId);
+      for (final m in loaded) {
+        _seenMsgIds.add(m.msgId.toLowerCase());
+      }
+      if (!_historySeeded) {
+        setState(() => _historySeeded = true);
+      }
+    });
   }
 
   @override
@@ -697,6 +720,27 @@ class _ChatScreenState extends State<ChatScreen>
         final txProgress = widget.controller.activeTransferProgress;
         final gutter = DrimTokens.pageGutter(context);
 
+        if (!_historySeeded && messages.isNotEmpty) {
+          for (final m in messages) {
+            _seenMsgIds.add(m.msgId.toLowerCase());
+          }
+          _historySeeded = true;
+        } else if (_historySeeded) {
+          var gotIncoming = false;
+          for (final m in messages) {
+            final id = m.msgId.toLowerCase();
+            if (_seenMsgIds.add(id)) {
+              _animatingMsgIds.add(id);
+              if (!m.isOutgoing && m.kind != RichMessageKind.system) {
+                gotIncoming = true;
+              }
+            }
+          }
+          if (gotIncoming && !widget.controller.reduceMotion) {
+            HapticFeedback.selectionClick();
+          }
+        }
+
         if (messages.length != _lastMsgCount) {
           final isNewerIncoming = messages.length > _lastMsgCount &&
               messages.isNotEmpty &&
@@ -1016,12 +1060,24 @@ class _ChatScreenState extends State<ChatScreen>
                                         msg.senderName ?? widget.displayName;
                                     final showIncomingAvatar =
                                         !msg.isOutgoing && !groupedWithNext;
+                                    final msgIdLower =
+                                        msg.msgId.toLowerCase();
+                                    final shouldAnimateEntrance =
+                                        _animatingMsgIds.contains(msgIdLower);
 
-                                      return Column(
+                                      return DrimMessageEntrance(
                                         key: ValueKey<String>(msg.msgId),
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
+                                        animate: shouldAnimateEntrance,
+                                        isOutgoing: msg.isOutgoing,
+                                        reduceMotion:
+                                            widget.controller.reduceMotion,
+                                        onCompleted: () {
+                                          _animatingMsgIds.remove(msgIdLower);
+                                        },
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
                                           if (separator != null)
                                             _TimeSeparatorHeader(info: separator),
                                           if (msg.kind == RichMessageKind.system)
@@ -1224,6 +1280,7 @@ class _ChatScreenState extends State<ChatScreen>
                                               ),
                                             ),
                                         ],
+                                        ),
                                       );
                                     },
                                   ),
@@ -1303,8 +1360,8 @@ class _ChatScreenState extends State<ChatScreen>
                                         semanticLabel: l10n.attachPhotoLibrary,
                                         onTap: _toggleAttachmentMenu,
                                         child: Container(
-                                          width: 40,
-                                          height: 40,
+                                          width: 44,
+                                          height: 44,
                                           alignment: Alignment.center,
                                           decoration: BoxDecoration(
                                             color: _attachmentMenuOpen
@@ -1329,9 +1386,12 @@ class _ChatScreenState extends State<ChatScreen>
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Container(
+                                          constraints: const BoxConstraints(
+                                            minHeight: 44,
+                                          ),
                                           decoration: BoxDecoration(
                                             color: const Color(0xFF16161B),
-                                            borderRadius: BorderRadius.circular(24),
+                                            borderRadius: BorderRadius.circular(22),
                                           ),
                                           child: Row(
                                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -1359,21 +1419,34 @@ class _ChatScreenState extends State<ChatScreen>
                                                     onChanged: (_) => setState(() {}),
                                                     textInputAction: TextInputAction.send,
                                                     onSubmitted: (_) => _sendText(),
+                                                    textAlignVertical:
+                                                        TextAlignVertical.center,
                                                     style: const TextStyle(
                                                       fontSize: 15,
+                                                      height: 1.333,
                                                       color: DrimColors.inkPrimary,
+                                                    ),
+                                                    strutStyle: const StrutStyle(
+                                                      fontSize: 15,
+                                                      height: 1.333,
+                                                      forceStrutHeight: true,
                                                     ),
                                                     decoration: InputDecoration(
                                                       hintText: l10n.messageHint,
+                                                      hintStyle: const TextStyle(
+                                                        fontSize: 15,
+                                                        height: 1.333,
+                                                        color: DrimColors.inkMuted,
+                                                      ),
                                                       counterText: '',
                                                       filled: false,
                                                       isDense: true,
                                                       contentPadding:
                                                           const EdgeInsets.fromLTRB(
                                                         16,
-                                                        11,
-                                                        8,
-                                                        11,
+                                                        12,
+                                                        4,
+                                                        12,
                                                       ),
                                                       border: InputBorder.none,
                                                       enabledBorder: InputBorder.none,
@@ -1381,49 +1454,16 @@ class _ChatScreenState extends State<ChatScreen>
                                                     ),
                                                   ),
                                                 ),
-                                                Padding(
-                                                  padding: const EdgeInsets.only(
-                                                    right: 4,
-                                                    bottom: 4,
-                                                  ),
-                                                  child: _inputCtrl.text
-                                                          .trim()
-                                                          .isNotEmpty
-                                                      ? GestureDetector(
-                                                          onTap: _sendText,
-                                                          child: Container(
-                                                            width: 32,
-                                                            height: 32,
-                                                            alignment: Alignment.center,
-                                                            decoration: BoxDecoration(
-                                                              color: finish.accent,
-                                                              shape: BoxShape.circle,
-                                                            ),
-                                                            child: Icon(
-                                                              Icons.arrow_upward_rounded,
-                                                              size: 18,
-                                                              color: finish.accentInk,
-                                                            ),
-                                                          ),
-                                                        )
-                                                      : GestureDetector(
-                                                          onTap: _startVoiceRecord,
-                                                          child: Container(
-                                                            width: 32,
-                                                            height: 32,
-                                                            alignment: Alignment.center,
-                                                            decoration:
-                                                                const BoxDecoration(
-                                                              color: Color(0xFF23232A),
-                                                              shape: BoxShape.circle,
-                                                            ),
-                                                            child: const Icon(
-                                                              Icons.mic_none_rounded,
-                                                              size: 18,
-                                                              color: DrimColors.inkPrimary,
-                                                            ),
-                                                          ),
-                                                        ),
+                                                DrimComposerActionBtn(
+                                                  canSend: _inputCtrl.text
+                                                      .trim()
+                                                      .isNotEmpty,
+                                                  accent: finish.accent,
+                                                  accentInk: finish.accentInk,
+                                                  reduceMotion: widget
+                                                      .controller.reduceMotion,
+                                                  onSend: _sendText,
+                                                  onMic: _startVoiceRecord,
                                                 ),
                                               ],
                                             ],
@@ -3597,12 +3637,12 @@ class _ChatRecordingInline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 40,
+      height: 44,
       child: Row(
         children: [
           IconButton(
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             icon: const Icon(
               Icons.close_rounded,
               size: 19,
@@ -3633,12 +3673,12 @@ class _ChatRecordingInline extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.fromLTRB(4, 5, 5, 5),
             child: GestureDetector(
               onTap: onSend,
               child: Container(
-                width: 32,
-                height: 32,
+                width: 34,
+                height: 34,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: accent,
@@ -3646,7 +3686,7 @@ class _ChatRecordingInline extends StatelessWidget {
                 ),
                 child: Icon(
                   Icons.arrow_upward_rounded,
-                  size: 18,
+                  size: 19,
                   color: accentInk,
                 ),
               ),

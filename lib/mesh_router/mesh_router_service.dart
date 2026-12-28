@@ -11,10 +11,6 @@ import 'mesh_packet.dart';
 
 typedef PeerPublicKeyLookup = Future<Uint8List?> Function(String userId);
 typedef GroupSecretKeyLookup = Future<Uint8List?> Function(String groupId);
-typedef OutgoingPacketHook = Future<void> Function(
-  MeshPacket packet, {
-  required bool deliveredDirectly,
-});
 
 class IncomingDecryptedMessage {
   final String msgId;
@@ -61,7 +57,6 @@ class MeshRouterService {
   final GroupSecretKeyLookup _groupKeyLookup;
   final SeenMessageCache _seenCache;
   final DataMuleService? _dataMule;
-  OutgoingPacketHook? onOutgoingPacket;
 
   bool enableMultiHopRelay;
   int defaultTtl;
@@ -85,7 +80,6 @@ class MeshRouterService {
     GroupSecretKeyLookup? groupKeyLookup,
     SeenMessageCache? seenCache,
     DataMuleService? dataMule,
-    this.onOutgoingPacket,
     this.enableMultiHopRelay = true,
     this.defaultTtl = 6,
     this.enableCollisionJitter = true,
@@ -108,7 +102,7 @@ class MeshRouterService {
         _transport.incomingPacketsStream.listen(_onRawPacketReceived);
   }
 
-  /// Feeds an opaque zero-knowledge [MeshPacket] pulled from the Hybrid Cloud Relay
+  /// Feeds an opaque zero-knowledge [MeshPacket] (e.g. from Data Mule handoff)
   /// into the exact same deduplication, AEAD verification, and receipt pipeline.
   Future<bool> ingestExternalPacket(Uint8List rawBytes) async {
     final packet = MeshPacket.tryDecode(rawBytes);
@@ -279,8 +273,8 @@ class MeshRouterService {
         targetUserId: recipientUserId,
         packetBytes: encoded,
       );
-      if (!isEphemeralControl && onOutgoingPacket != null) {
-        unawaited(onOutgoingPacket!(packet, deliveredDirectly: true));
+      if (!isEphemeralControl) {
+        unawaited(_dataMule?.removeCustodyPacket(msgIdHex));
       }
     } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
       final nearbyCarrierIds = _transport.currentNearbyPeers
@@ -308,9 +302,6 @@ class MeshRouterService {
             ),
           );
         }
-        if (onOutgoingPacket != null) {
-          unawaited(onOutgoingPacket!(packet, deliveredDirectly: false));
-        }
       }
     } else {
       // Final attempt: direct probe in case peer's AdvName wasn't parsed yet
@@ -318,9 +309,6 @@ class MeshRouterService {
         targetUserId: recipientUserId,
         packetBytes: encoded,
       );
-      if (!isEphemeralControl && onOutgoingPacket != null) {
-        unawaited(onOutgoingPacket!(packet, deliveredDirectly: true));
-      }
     }
 
     return msgIdHex;
@@ -355,11 +343,6 @@ class MeshRouterService {
     );
     if (sent == 0) {
       throw StateError('No nearby DrimLink devices in Bluetooth range');
-    }
-    final isEphemeralControl = envelope.kind == RichMessageKind.groupHello ||
-        envelope.kind == RichMessageKind.readReceipt;
-    if (!isEphemeralControl && onOutgoingPacket != null) {
-      unawaited(onOutgoingPacket!(packet, deliveredDirectly: false));
     }
     return msgIdHex;
   }
@@ -590,16 +573,10 @@ class MeshRouterService {
           packetBytes: encoded,
         );
       } else if (enableMultiHopRelay && _transport.hasAnyNearbyPeers) {
-        final sent = await _transport.broadcastPacket(
+        await _transport.broadcastPacket(
           packetBytes: encoded,
           excludeUserIds: {me.userId},
         );
-        if (sent == 0 && onOutgoingPacket != null) {
-          await onOutgoingPacket!(ackPacket, deliveredDirectly: false);
-        }
-      } else if (onOutgoingPacket != null) {
-        // Recipient pulled via Zero-Knowledge Cloud Relay while offline from sender -> queue ACK for cloud/mule return
-        await onOutgoingPacket!(ackPacket, deliveredDirectly: false);
       }
     } catch (_) {
       // Delivery receipt is best-effort

@@ -25,8 +25,20 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
   bool _isRecording = false;
   int _recordSeconds = 0;
   Timer? _recordTimer;
+  bool _historySeeded = false;
+  final Set<String> _seenMsgIds = {};
+  final Set<String> _animatingMsgIds = {};
 
   DrimController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final m in controller.publicMeshMessages) {
+      _seenMsgIds.add(m.msgId.toLowerCase());
+    }
+    _historySeeded = true;
+  }
 
   @override
   void dispose() {
@@ -198,6 +210,19 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
         final l10n = DrimL10n.of(context);
         final finish = controller.activeFinish;
         final msgs = controller.publicMeshMessages.reversed.toList();
+        if (_historySeeded) {
+          var gotIncoming = false;
+          for (final m in msgs) {
+            final id = m.msgId.toLowerCase();
+            if (_seenMsgIds.add(id)) {
+              _animatingMsgIds.add(id);
+              if (!m.isOutgoing) gotIncoming = true;
+            }
+          }
+          if (gotIncoming && !controller.reduceMotion) {
+            HapticFeedback.selectionClick();
+          }
+        }
         final nearbyCount = controller.nearbyPeers
             .where((p) =>
                 p.userId == null ||
@@ -340,18 +365,27 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                               itemCount: msgs.length,
                               itemBuilder: (context, index) {
                                 final m = msgs[index];
-                                return _PublicMeshBubble(
+                                final idLower = m.msgId.toLowerCase();
+                                return DrimMessageEntrance(
                                   key: ValueKey(m.msgId),
-                                  message: m,
-                                  finish: finish,
-                                  isPlaying: controller.playingVoiceMsgId ==
-                                      m.msgId.toLowerCase(),
-                                  onToggleVoice: m.audioBytes != null
-                                      ? () => controller.togglePlayVoice(
-                                            m.msgId,
-                                            m.audioBytes!,
-                                          )
-                                      : null,
+                                  animate: _animatingMsgIds.contains(idLower),
+                                  isOutgoing: m.isOutgoing,
+                                  reduceMotion: controller.reduceMotion,
+                                  onCompleted: () {
+                                    _animatingMsgIds.remove(idLower);
+                                  },
+                                  child: _PublicMeshBubble(
+                                    message: m,
+                                    finish: finish,
+                                    isPlaying: controller.playingVoiceMsgId ==
+                                        idLower,
+                                    onToggleVoice: m.audioBytes != null
+                                        ? () => controller.togglePlayVoice(
+                                              m.msgId,
+                                              m.audioBytes!,
+                                            )
+                                        : null,
+                                  ),
                                 );
                               },
                             ),
@@ -373,8 +407,8 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                 DrimTouchable(
                                   onTap: () => _sendQuickSpot(isSos: false),
                                   child: Container(
-                                    width: 40,
-                                    height: 40,
+                                    width: 44,
+                                    height: 44,
                                     alignment: Alignment.center,
                                     decoration: const BoxDecoration(
                                       color: Color(0xFF1A1A20),
@@ -390,9 +424,12 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Container(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 44,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF16161B),
-                                      borderRadius: BorderRadius.circular(24),
+                                      borderRadius: BorderRadius.circular(22),
                                     ),
                                     child: Row(
                                       crossAxisAlignment:
@@ -408,21 +445,34 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                             textInputAction:
                                                 TextInputAction.send,
                                             onSubmitted: (_) => _sendText(),
+                                            textAlignVertical:
+                                                TextAlignVertical.center,
                                             style: const TextStyle(
                                               fontSize: 15,
+                                              height: 1.333,
                                               color: DrimColors.inkPrimary,
+                                            ),
+                                            strutStyle: const StrutStyle(
+                                              fontSize: 15,
+                                              height: 1.333,
+                                              forceStrutHeight: true,
                                             ),
                                             decoration: InputDecoration(
                                               hintText: l10n.publicMeshHint,
+                                              hintStyle: const TextStyle(
+                                                fontSize: 15,
+                                                height: 1.333,
+                                                color: DrimColors.inkMuted,
+                                              ),
                                               counterText: '',
                                               filled: false,
                                               isDense: true,
                                               contentPadding:
                                                   const EdgeInsets.fromLTRB(
                                                 16,
-                                                11,
-                                                8,
-                                                11,
+                                                12,
+                                                4,
+                                                12,
                                               ),
                                               border: InputBorder.none,
                                               enabledBorder: InputBorder.none,
@@ -430,51 +480,15 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                             ),
                                           ),
                                         ),
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 4,
-                                            bottom: 4,
-                                          ),
-                                          child: _inputCtrl.text
-                                                  .trim()
-                                                  .isNotEmpty
-                                              ? GestureDetector(
-                                                  onTap: _sendText,
-                                                  child: Container(
-                                                    width: 32,
-                                                    height: 32,
-                                                    alignment: Alignment.center,
-                                                    decoration: BoxDecoration(
-                                                      color: finish.accent,
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                    child: Icon(
-                                                      Icons
-                                                          .arrow_upward_rounded,
-                                                      size: 18,
-                                                      color: finish.accentInk,
-                                                    ),
-                                                  ),
-                                                )
-                                              : GestureDetector(
-                                                  onTap: _startVoiceRecord,
-                                                  child: Container(
-                                                    width: 32,
-                                                    height: 32,
-                                                    alignment: Alignment.center,
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                      color: Color(0xFF23232A),
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                    child: const Icon(
-                                                      Icons.mic_none_rounded,
-                                                      size: 18,
-                                                      color: DrimColors
-                                                          .inkPrimary,
-                                                    ),
-                                                  ),
-                                                ),
+                                        DrimComposerActionBtn(
+                                          canSend: _inputCtrl.text
+                                              .trim()
+                                              .isNotEmpty,
+                                          accent: finish.accent,
+                                          accentInk: finish.accentInk,
+                                          reduceMotion: controller.reduceMotion,
+                                          onSend: _sendText,
+                                          onMic: _startVoiceRecord,
                                         ),
                                       ],
                                     ),
@@ -677,16 +691,16 @@ class _RecordingBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.only(left: 6, right: 5),
       decoration: BoxDecoration(
         color: DrimColors.surfaceRaised,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
       ),
       child: Row(
         children: [
           IconButton(
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
             icon: const Icon(Icons.close_rounded,
                 size: 20, color: DrimColors.inkSecondary),
             onPressed: onCancel,
@@ -721,7 +735,7 @@ class _RecordingBar extends StatelessWidget {
                 color: accent,
                 shape: BoxShape.circle,
               ),
-              child: Icon(Icons.arrow_upward_rounded, size: 18, color: accentInk),
+              child: Icon(Icons.arrow_upward_rounded, size: 19, color: accentInk),
             ),
           ),
         ],

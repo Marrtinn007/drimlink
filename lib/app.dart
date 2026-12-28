@@ -209,6 +209,13 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           controller: _controller,
           initialTab: 2,
         );
+      case 'real_ios_8_chat_send_btn':
+        return ChatScreen(
+          key: const ValueKey('tour_chat_send_btn'),
+          controller: _controller,
+          peer: _tourPeer,
+          initialDraftText: 'เจอกันตรงบูธซาวด์เลย!',
+        );
       default:
         return HomeScreen(controller: _controller);
     }

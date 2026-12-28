@@ -7,9 +7,11 @@ import 'package:drimlink/identity_crypto/key_storage.dart';
 import 'package:drimlink/mesh_router/data_mule_service.dart';
 import 'package:drimlink/mesh_router/mesh_packet.dart';
 import 'package:drimlink/mesh_router/mesh_router_service.dart';
-import 'package:drimlink/mesh_router/zk_cloud_relay_service.dart';
 import 'package:drimlink/ui_storage/controller/notification_policy.dart';
 import 'package:drimlink/ui_storage/storage/models.dart';
+import 'package:drimlink/ui_storage/theme/drim_theme.dart';
+import 'package:drimlink/ui_storage/widgets/drim_primitives.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 MeshPacket _makeDummyPacket({
@@ -506,7 +508,7 @@ void main() {
     });
   });
 
-  group('Phase 3 End-to-End Pocket-Carry Data Mule & Hybrid Zero-Knowledge Cloud Fallback', () {
+  group('Phase 3 End-to-End Offline Pocket-Carry Data Mule', () {
     test('End-to-end pocket-carry Data Mule: stranger carries E2EE photo blindly, earns +1 Spark, self-spray earns 0 Spark', () async {
       final aliceCrypto = CryptoService(keyStorage: InMemoryKeyStorage());
       final charlieCrypto = CryptoService(keyStorage: InMemoryKeyStorage());
@@ -611,183 +613,164 @@ void main() {
       await aliceRouter.dispose();
       await bobRouter.dispose();
     });
+  });
 
-    test('Hybrid Zero-Knowledge Cloud Fallback: enforces offline-first delay, blinds mailboxes, wipes ciphertext on pull, and returns E2EE deliveryAck', () async {
-      var simulatedClock = DateTime(2026, 12, 28, 15, 0);
-      final relayServer = InMemoryZkRelayServer();
-      const endpoint = 'https://drimlink-zk-relay.workers.dev';
+  group('Composer Send Button Alignment & Send/Receive Bubble Animations', () {
+    testWidgets('DrimComposerActionBtn sits concentrically at exact 44px vertical center alongside + button and pill', (tester) async {
+      var canSend = false;
+      var sentCount = 0;
 
-      final aliceCrypto = CryptoService(keyStorage: InMemoryKeyStorage());
-      final bobCrypto = CryptoService(keyStorage: InMemoryKeyStorage());
-      final alice = await aliceCrypto.createIdentity(nickname: 'Alice');
-      final bob = await bobCrypto.createIdentity(nickname: 'Bob');
-
-      // Blinded mailbox tag hides raw 16-hex userId with SHA-256 (64 hex chars)
-      final bobBlindBox = await ZkCloudRelayService.computeBlindMailboxId(bob.userId);
-      expect(bobBlindBox.length, 64);
-      expect(bobBlindBox.contains(bob.userId), isFalse);
-
-      final aliceOutbox = InMemoryZkOutboxStorage();
-      final aliceCloud = ZkCloudRelayService(
-        outbox: aliceOutbox,
-        transport: relayServer.createClient(clock: () => simulatedClock),
-        enabled: true,
-        endpointUrl: endpoint,
-        fallbackDelay: const Duration(seconds: 30),
-      );
-      final aliceRouter = MeshRouterService(
-        crypto: aliceCrypto,
-        transport: BleTransportService(),
-        peerKeyLookup: (uid) async =>
-            uid == bob.userId ? bob.publicKeyBytes : null,
-        enableCollisionJitter: false,
-      );
-
-      final bobOutbox = InMemoryZkOutboxStorage();
-      final bobCloud = ZkCloudRelayService(
-        outbox: bobOutbox,
-        transport: relayServer.createClient(clock: () => simulatedClock),
-        enabled: true,
-        endpointUrl: endpoint,
-        fallbackDelay: const Duration(seconds: 30),
-      );
-      late final MeshRouterService bobRouter;
-      bobRouter = MeshRouterService(
-        crypto: bobCrypto,
-        transport: BleTransportService(),
-        peerKeyLookup: (uid) async =>
-            uid == alice.userId ? alice.publicKeyBytes : null,
-        onOutgoingPacket: (pkt, {required deliveredDirectly}) async {
-          if (!deliveredDirectly) {
-            await bobCloud.stageOutgoingPacket(pkt, now: simulatedClock);
-          }
-        },
-        enableCollisionJitter: false,
-      );
-
-      // Alice queues an E2EE message while completely offline
-      final sealed = await aliceRouter.buildDirectMeshPacket(
-        recipientUserId: bob.userId,
-        recipientPublicKeyBytes: bob.publicKeyBytes,
-        envelope: const RichPayloadEnvelope(
-          kind: RichMessageKind.text,
-          text: 'มีสัญญาณเน็ตขีดเดียว ส่งผ่าน ZK Relay สำเร็จ!',
-          senderName: 'Alice',
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                return Center(
+                  child: SizedBox(
+                    width: 360,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        DrimTouchable(
+                          onTap: () {},
+                          child: Container(
+                            key: const ValueKey('plus_btn'),
+                            width: 44,
+                            height: 44,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF1A1A20),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.add_rounded, size: 22),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Container(
+                            key: const ValueKey('composer_pill'),
+                            constraints: const BoxConstraints(minHeight: 44),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF16161B),
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    onChanged: (v) => setState(
+                                      () => canSend = v.trim().isNotEmpty,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      height: 1.333,
+                                    ),
+                                    strutStyle: const StrutStyle(
+                                      fontSize: 15,
+                                      height: 1.333,
+                                      forceStrutHeight: true,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.fromLTRB(
+                                        16,
+                                        12,
+                                        4,
+                                        12,
+                                      ),
+                                      border: InputBorder.none,
+                                    ),
+                                  ),
+                                ),
+                                DrimComposerActionBtn(
+                                  canSend: canSend,
+                                  accent: DrimFinish.voltField.accent,
+                                  accentInk: DrimFinish.voltField.accentInk,
+                                  onSend: () => sentCount++,
+                                  onMic: () {},
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ),
       );
-      await aliceCloud.stageOutgoingPacket(sealed, now: simulatedClock);
 
-      // T + 10s (< 30s fallbackDelay): Offline-First gate MUST NOT upload to cloud yet!
-      simulatedClock = simulatedClock.add(const Duration(seconds: 10));
-      final earlySync = await aliceCloud.syncCycle(
-        myUserId: alice.userId,
-        groupIds: const [],
-        router: aliceRouter,
-        now: simulatedClock,
-      );
-      expect(earlySync.uploadedOutboxMsgIds, isEmpty);
-      expect(relayServer.totalStoredCount(), 0);
+      final plusRect = tester.getRect(find.byKey(const ValueKey('plus_btn')));
+      final pillRect =
+          tester.getRect(find.byKey(const ValueKey('composer_pill')));
+      final micRect =
+          tester.getRect(find.byKey(const ValueKey('composer_mic')));
 
-      // T + 35s (>= 30s fallbackDelay), 1 bar of signal: Alice deposits opaque ciphertext!
-      simulatedClock = simulatedClock.add(const Duration(seconds: 25));
-      final uploadSync = await aliceCloud.syncCycle(
-        myUserId: alice.userId,
-        groupIds: const [],
-        router: aliceRouter,
-        now: simulatedClock,
-      );
-      expect(uploadSync.uploadedOutboxMsgIds, [sealed.msgIdHex]);
-      expect(relayServer.inspectMailbox(bobBlindBox).length, 1);
-      // Server holds ONLY raw MeshPacket ciphertext bytes
-      expect(
-        relayServer.inspectMailbox(bobBlindBox).single.packetBytes,
-        orderedEquals(sealed.encode()),
-      );
+      // Exact concentric vertical alignment (< 0.5px tolerance) + 5px right inset
+      expect(plusRect.height, closeTo(44.0, 0.5));
+      expect(pillRect.height, closeTo(44.0, 1.0));
+      expect(micRect.center.dy, closeTo(pillRect.center.dy, 0.5));
+      expect(plusRect.center.dy, closeTo(pillRect.center.dy, 0.5));
+      expect(pillRect.right - micRect.right, closeTo(5.0, 0.5));
 
-      // Bob catches 1 bar of signal: pulls, decrypts, IMMEDIATELY wipes his mailbox, and posts E2EE deliveryAck!
-      IncomingDecryptedMessage? bobReceived;
-      final bobSub = bobRouter.incomingMessages.listen((m) => bobReceived = m);
-      final bobSync = await bobCloud.syncCycle(
-        myUserId: bob.userId,
-        groupIds: const [],
-        router: bobRouter,
-        now: simulatedClock.add(const Duration(seconds: 2)),
-      );
-      await Future<void>.delayed(Duration.zero);
-      await bobSub.cancel();
+      // Typing morphs Mic -> Send button smoothly while keeping exact center alignment
+      await tester.enterText(find.byType(TextField), 'สวัสดีครับ');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
 
-      expect(bobSync.pulledAndIngestedCount, 1);
-      expect(bobSync.deletedDirectCount, 1);
-      expect(bobReceived, isNotNull);
-      expect(bobReceived!.envelope.text, 'มีสัญญาณเน็ตขีดเดียว ส่งผ่าน ZK Relay สำเร็จ!');
-      // Bob's mailbox on server is IMMEDIATELY empty (deleted upon receipt)!
-      expect(relayServer.inspectMailbox(bobBlindBox), isEmpty);
+      final sendRect =
+          tester.getRect(find.byKey(const ValueKey('composer_send')));
+      expect(sendRect.center.dy, closeTo(pillRect.center.dy, 0.5));
+      expect(pillRect.right - sendRect.right, closeTo(5.0, 0.5));
 
-      // Alice pulls her blinded mailbox -> receives Bob's E2EE deliveryAck & wipes Alice's mailbox!
-      DeliveryReceiptEvent? aliceAck;
-      final ackSub = aliceRouter.deliveryReceipts.listen((a) => aliceAck = a);
-      final alicePullAck = await aliceCloud.syncCycle(
-        myUserId: alice.userId,
-        groupIds: const [],
-        router: aliceRouter,
-        now: simulatedClock.add(const Duration(seconds: 5)),
-      );
-      await Future<void>.delayed(Duration.zero);
-      await ackSub.cancel();
-
-      expect(alicePullAck.pulledAndIngestedCount, 1);
-      expect(aliceAck, isNotNull);
-      expect(aliceAck!.acknowledgedMsgId, sealed.msgIdHex);
-      expect(relayServer.totalStoredCount(), 0);
-
-      await aliceRouter.dispose();
-      await bobRouter.dispose();
+      // Tapping Send fires callback and runs launch pulse cleanly
+      await tester.tap(find.byKey(const ValueKey('composer_send')));
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(sentCount, 1);
     });
 
-    test('Middleman Data Mule bridges aged pocket-carry custody packet to Zero-Knowledge Cloud when carrier gets internet', () async {
-      final t0 = DateTime(2026, 12, 28, 18, 0);
-      final relayServer = InMemoryZkRelayServer();
+    testWidgets('DrimMessageEntrance animates newly sent and received bubbles and settles cleanly', (tester) async {
+      var outDone = false;
+      var inDone = false;
 
-      final muleStorage = InMemoryCustodyStorage();
-      final mule = DataMuleService(storage: muleStorage);
-      final pkt = _makeDummyPacket(
-        msgByte: 0x55,
-        senderHex: '1111111111111111',
-        recipientHex: '2222222222222222',
-      );
-      await mule.acceptCustody(pkt, now: t0);
-
-      final carrierCrypto = CryptoService(keyStorage: InMemoryKeyStorage());
-      final carrier = await carrierCrypto.createIdentity(nickname: 'Carrier');
-      final carrierRouter = MeshRouterService(
-        crypto: carrierCrypto,
-        transport: BleTransportService(),
-        peerKeyLookup: (_) async => null,
-        enableCollisionJitter: false,
-      );
-      final carrierCloud = ZkCloudRelayService(
-        outbox: InMemoryZkOutboxStorage(),
-        transport: relayServer.createClient(clock: () => t0.add(const Duration(minutes: 2))),
-        dataMule: mule,
-        enabled: true,
-        endpointUrl: 'https://drimlink-zk-relay.workers.dev',
-        fallbackDelay: const Duration(seconds: 45),
-      );
-
-      final report = await carrierCloud.syncCycle(
-        myUserId: carrier.userId,
-        groupIds: const [],
-        router: carrierRouter,
-        now: t0.add(const Duration(minutes: 2)),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                DrimMessageEntrance(
+                  key: const ValueKey('out_msg'),
+                  animate: true,
+                  isOutgoing: true,
+                  onCompleted: () => outDone = true,
+                  child: const SizedBox(width: 140, height: 40),
+                ),
+                DrimMessageEntrance(
+                  key: const ValueKey('in_msg'),
+                  animate: true,
+                  isOutgoing: false,
+                  onCompleted: () => inDone = true,
+                  child: const SizedBox(width: 140, height: 40),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
 
-      expect(report.bridgedCustodyCount, 1);
-      expect(await mule.getAllPackets(), isEmpty);
-      final recipientBox =
-          await ZkCloudRelayService.computeBlindMailboxId('2222222222222222');
-      expect(relayServer.inspectMailbox(recipientBox).length, 1);
+      // Mid-animation: neither has completed yet
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(outDone, isFalse);
+      expect(inDone, isFalse);
 
-      await carrierRouter.dispose();
+      // Settled: both outgoing & incoming entrance callbacks fire and unwrap cleanly
+      await tester.pumpAndSettle();
+      expect(outDone, isTrue);
+      expect(inDone, isTrue);
     });
   });
 }

@@ -387,28 +387,12 @@ class DataMuleService {
     return sparkEarned;
   }
 
-  /// Removes a specific packet from custody (e.g. acknowledged, cancelled, or cloud-bridged).
+  /// Removes a specific packet from custody (e.g. acknowledged or cancelled).
   Future<void> removeCustodyPacket(String msgId) async {
     final clean = msgId.toLowerCase();
     _sprayedPeersByMsgId.remove(clean);
     await _storage.delete(clean);
     await refreshCount();
-  }
-
-  /// Returns custody packets older than [minAge] so a carrier with temporary internet
-  /// can bridge zero-knowledge ciphertexts to the Cloud Relay endpoint.
-  Future<List<CustodyPacketRecord>> getStalePacketsForCloudBridge({
-    required Duration minAge,
-    DateTime? now,
-  }) async {
-    if (!enabled) return const [];
-    final clock = now ?? DateTime.now();
-    await _storage.pruneExpired(clock);
-    final all = await _storage.getAll();
-    _cachedCount = all.length;
-    return all
-        .where((r) => clock.difference(r.createdAt) >= minAge)
-        .toList();
   }
 
   Future<List<CustodyPacketRecord>> getAllPackets() => _storage.getAll();

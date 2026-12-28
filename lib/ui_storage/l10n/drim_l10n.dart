@@ -447,55 +447,6 @@ class DrimL10n {
             : 'เร่งความเร็วส่งรูปและเสียงโดยไม่ใช้เน็ต สลับกลับ Bluetooth อัตโนมัติ',
       );
 
-  // ---- Hybrid Mesh-to-Cloud Zero-Knowledge Fallback ----
-  String get settingCloudFallback =>
-      t('Cloud relay fallback', 'ส่งสำรองเมื่อมีเน็ต');
-  String settingCloudFallbackSub({
-    required bool enabled,
-    required bool hasUrl,
-    required int delaySec,
-  }) {
-    if (!enabled) {
-      return t(
-        'Off · optional zero-knowledge backup when offline queue waits',
-        'ปิดอยู่ · สำรองส่งก้อนเข้ารหัสเมื่อค้างคิวและพอมีเน็ต',
-      );
-    }
-    if (!hasUrl) {
-      return t(
-        'Tap to set your Zero-Knowledge Relay URL',
-        'แตะเพื่อตั้งค่า Relay URL',
-      );
-    }
-    return t(
-      'Active · after ${_fmtDelayShort(delaySec, false)} offline wait',
-      'เปิดใช้งาน · ส่งสำรองเมื่อค้างเกิน ${_fmtDelayShort(delaySec, true)}',
-    );
-  }
-
-  static String _fmtDelayShort(int sec, bool th) {
-    if (sec < 60) return th ? '$sec วิ' : '${sec}s';
-    final m = (sec / 60).round();
-    return th ? '$m นาที' : '${m}m';
-  }
-
-  String cloudDelayLabel(int sec) => _fmtDelayShort(sec, isThai);
-  String get cloudSheetTitle =>
-      t('Cloud relay fallback', 'ส่งสำรองเมื่อมีเน็ต');
-  String get cloudSheetNote => t(
-        'Bluetooth mesh always runs first. If a message waits longer than the delay below and 1 bar of internet appears, only ciphertext is relayed and deleted immediately after receipt.',
-        'ใช้บลูทูธเมชเป็นหลักเสมอ หากข้อความค้างเกินเวลาที่ตั้งไว้และจับสัญญาณเน็ตได้ชั่วคราว แอปจะฝากเฉพาะก้อนเข้ารหัสและลบทิ้งทันทีที่ปลายทางรับแล้ว',
-      );
-  String get cloudEnableToggle =>
-      t('Enable cloud fallback', 'เปิดใช้การส่งสำรองเมื่อมีเน็ต');
-  String get cloudUrlLabel => t('Relay endpoint URL', 'Relay Endpoint URL');
-  String get cloudUrlHint => 'https://drimlink-zk-relay.workers.dev';
-  String get cloudDelayTitle =>
-      t('Wait before fallback', 'รอก่อนสลับใช้เน็ตสำรอง');
-  String get cloudSyncNow => t('Check now', 'ซิงก์ตอนนี้');
-  String get cloudSavedToast =>
-      t('Relay settings saved', 'บันทึกการตั้งค่าแล้ว');
-
   String get settingReadReceipts => t('Send read receipts', 'ส่งสถานะอ่านแล้ว');
   String get settingReadReceiptsSub => t(
         'Let paired friends see when you read their messages.',
@@ -608,14 +559,8 @@ class DrimL10n {
       );
   String get infoPrivacyBgTitle => t('Background receive & Spark', 'รับข้อความเบื้องหลัง & Spark');
   String get infoPrivacyBgBody => t(
-        'iOS keeps Bluetooth listening while locked or minimized so messages arrive with lock-screen alerts, and pocket-carry relays earn +1 Spark.',
-        'iOS เปิดรับบลูทูธแม้พับจอหรือล็อกหน้าจอพร้อมเด้งแจ้งเตือนทันที และเครื่องที่ช่วยพกฝากข้อความไปส่งต่อจะได้ +1 Spark',
-      );
-  String get infoPrivacyZkCloudTitle =>
-      t('Zero-knowledge fallback', 'ส่งสำรองแบบ Zero-Knowledge');
-  String get infoPrivacyZkCloudBody => t(
-        'Optional fallback relays only sealed ChaCha20-Poly1305 packets when offline messages wait in queue and deletes them immediately on receipt.',
-        'โหมดส่งสำรองเมื่อมีเน็ตจะรับส่งเฉพาะก้อนข้อมูลเข้ารหัส อ่านเนื้อหาไม่ได้ และลบทิ้งจากเซิร์ฟเวอร์ทันทีที่ปลายทางรับแล้ว',
+        'iOS keeps Bluetooth listening while locked or minimized so messages arrive offline with lock-screen alerts, and pocket-carry relays earn +1 Spark.',
+        'iOS เปิดรับบลูทูธแบบออฟไลน์แม้พับจอหรือล็อกหน้าจอพร้อมเด้งแจ้งเตือนทันที และเครื่องที่ช่วยพกฝากข้อความไปส่งต่อจะได้ +1 Spark',
       );
   String get infoPrivacyWipeTitle => t('Privacy shield & panic wipe', 'ม่านบังหน้าจอ & ล้างฉุกเฉิน');
   String get infoPrivacyWipeBody => t(

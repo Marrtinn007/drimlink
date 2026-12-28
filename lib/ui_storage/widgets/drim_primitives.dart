@@ -994,3 +994,255 @@ class _TabSlot extends StatelessWidget {
     );
   }
 }
+
+/// Pixel-aligned concentric Send / Mic action button inside a 44px (`radius: 22`) composer pill.
+///
+/// Geometry: `34×34` circle (`radius: 17`) with `5px` top, right, and bottom inset (`5 + 34 + 5 = 44px`,
+/// `22 - 17 = 5px` uniform concentric margin). Morphs smoothly between Mic and Send with spring scale,
+/// plus a crisp upward launch pulse when Send is tapped.
+class DrimComposerActionBtn extends StatefulWidget {
+  final bool canSend;
+  final Color accent;
+  final Color accentInk;
+  final bool reduceMotion;
+  final VoidCallback onSend;
+  final VoidCallback onMic;
+
+  const DrimComposerActionBtn({
+    super.key,
+    required this.canSend,
+    required this.accent,
+    required this.accentInk,
+    this.reduceMotion = false,
+    required this.onSend,
+    required this.onMic,
+  });
+
+  @override
+  State<DrimComposerActionBtn> createState() => _DrimComposerActionBtnState();
+}
+
+class _DrimComposerActionBtnState extends State<DrimComposerActionBtn>
+    with SingleTickerProviderStateMixin {
+  bool _pressed = false;
+  late final AnimationController _launchCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _launchCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+  }
+
+  @override
+  void dispose() {
+    _launchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    if (widget.canSend) {
+      if (!widget.reduceMotion && !MediaQuery.disableAnimationsOf(context)) {
+        _launchCtrl.forward(from: 0);
+      }
+      widget.onSend();
+    } else {
+      widget.onMic();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final noMotion =
+        widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: _handleTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 5, 5, 5),
+        child: AnimatedBuilder(
+          animation: _launchCtrl,
+          builder: (context, child) {
+            final t = _launchCtrl.value;
+            // Subtle spring pulse when launching a sent message
+            final pulse = (_launchCtrl.isAnimating && !noMotion)
+                ? (1.0 - 0.14 * math.sin(t * math.pi))
+                : 1.0;
+            final pressScale = (!noMotion && _pressed) ? 0.90 : 1.0;
+            return Transform.scale(
+              scale: pressScale * pulse,
+              child: child,
+            );
+          },
+          child: AnimatedSwitcher(
+            duration:
+                noMotion ? Duration.zero : const Duration(milliseconds: 190),
+            switchInCurve: DrimTokens.curveSpring,
+            switchOutCurve: DrimTokens.curveOut,
+            transitionBuilder: (child, anim) {
+              if (noMotion) return child;
+              return FadeTransition(
+                opacity: anim,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.72, end: 1.0).animate(anim),
+                  child: child,
+                ),
+              );
+            },
+            child: widget.canSend
+                ? Container(
+                    key: const ValueKey<String>('composer_send'),
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: widget.accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      size: 19,
+                      color: widget.accentInk,
+                    ),
+                  )
+                : Container(
+                    key: const ValueKey<String>('composer_mic'),
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF23232A),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.mic_none_rounded,
+                      size: 18,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Smooth iMessage / Instagram DM bubble entrance animation for newly sent & newly received messages.
+///
+/// - Outgoing messages spring up from bottom-right (the Send button corner).
+/// - Incoming messages spring in from bottom-left (the sender avatar corner).
+/// - Existing history messages (`animate: false`) render directly with zero wrapper overhead
+///   so swipe-to-reveal timestamps and swipe-to-reply gestures are never clipped.
+class DrimMessageEntrance extends StatefulWidget {
+  final bool animate;
+  final bool isOutgoing;
+  final bool reduceMotion;
+  final VoidCallback? onCompleted;
+  final Widget child;
+
+  const DrimMessageEntrance({
+    super.key,
+    required this.animate,
+    required this.isOutgoing,
+    this.reduceMotion = false,
+    this.onCompleted,
+    required this.child,
+  });
+
+  @override
+  State<DrimMessageEntrance> createState() => _DrimMessageEntranceState();
+}
+
+class _DrimMessageEntranceState extends State<DrimMessageEntrance>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  bool _finished = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate && !widget.reduceMotion) {
+      final c = AnimationController(
+        vsync: this,
+        duration: Duration(milliseconds: widget.isOutgoing ? 260 : 290),
+      );
+      _ctrl = c;
+      c.addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _finished = true);
+          widget.onCompleted?.call();
+        }
+      });
+      c.forward();
+    } else {
+      _finished = true;
+      if (widget.animate) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          widget.onCompleted?.call();
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _ctrl;
+    if (_finished ||
+        c == null ||
+        widget.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return widget.child;
+    }
+
+    return AnimatedBuilder(
+      animation: c,
+      builder: (context, child) {
+        final raw = c.value;
+        final opacity = Curves.easeOut.transform((raw / 0.55).clamp(0.0, 1.0));
+        final moveT = DrimTokens.curveOut.transform(raw);
+        final springT = DrimTokens.curveSpring.transform(raw);
+        final heightFactor =
+            DrimTokens.curveOut.transform((raw / 0.78).clamp(0.0, 1.0));
+
+        final dx = widget.isOutgoing ? (1.0 - moveT) * 6.0 : (1.0 - moveT) * -12.0;
+        final dy = (1.0 - moveT) * (widget.isOutgoing ? 16.0 : 12.0);
+        final scale = 0.86 + (0.14 * springT);
+
+        return ClipRect(
+          child: Align(
+            alignment: widget.isOutgoing
+                ? Alignment.bottomRight
+                : Alignment.bottomLeft,
+            heightFactor: heightFactor.clamp(0.05, 1.0),
+            child: Opacity(
+              opacity: opacity,
+              child: Transform.translate(
+                offset: Offset(dx, dy),
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: widget.isOutgoing
+                      ? Alignment.bottomRight
+                      : Alignment.bottomLeft,
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
