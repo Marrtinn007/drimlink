@@ -14,8 +14,8 @@ concurrency:
 jobs:
   build-ios-unsigned:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
-    runs-on: macos-latest
-    timeout-minutes: 30
+    runs-on: macos-15-intel
+    timeout-minutes: 35
     permissions:
       contents: write
 
@@ -407,6 +407,11 @@ jobs:
 
       - name: Install Dart & Flutter dependencies
         run: flutter pub get
+
+      - name: Static analysis & unit/widget tests
+        run: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
 
       - name: Build Android Release APK
         run: |
