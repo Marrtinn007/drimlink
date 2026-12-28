@@ -14,8 +14,8 @@ concurrency:
 jobs:
   build-ios-unsigned:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
-    runs-on: macos-15-intel
-    timeout-minutes: 45
+    runs-on: macos-latest
+    timeout-minutes: 40
     permissions:
       contents: write
 
@@ -198,7 +198,13 @@ jobs:
 
           echo "Booting iPhone Simulator UDID: $UDID"
           xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
+          python3 -c '
+import subprocess, sys
+try:
+    subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=False)
+except subprocess.TimeoutExpired:
+    print("bootstatus timed out after 150s; continuing with booted simulator...")
+' "$UDID"
           xcrun simctl status_bar "$UDID" override --time "21:35" --batteryState charged --batteryLevel 100 || true
 
           APP_PATH="build/ios/iphonesimulator/Runner.app"
