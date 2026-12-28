@@ -5,13 +5,19 @@ import 'package:flutter/services.dart';
 import '../controller/drim_controller.dart';
 import '../l10n/drim_l10n.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
 
-/// Matte OLED Drim Spark Shop where users spend earned offline relay Spark to
-/// unlock and equip Chat Themes, Luxury QR Pass Card Designs, and Avatar Frames.
+/// Matte OLED Drim Spark Shop (Discord Nitro / TikTok Live inspired) where users
+/// spend earned offline relay Spark to unlock and equip:
+/// 0 = Animated & Out-of-Frame Avatar Frames (12)
+/// 1 = Patterned & Ornamented Chat Bubble Frames (8)
+/// 2 = OLED & Animated Chat Wallpapers (8)
+/// 3 = Luxury QR Pass Cards (6)
+/// 4 = Accent & Bubble Color Themes (6)
 class SparkShopScreen extends StatefulWidget {
   final DrimController controller;
-  final int initialCategory; // 0 = QR Cards, 1 = Frames, 2 = Themes
+  final int initialCategory;
 
   const SparkShopScreen({
     super.key,
@@ -31,7 +37,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
   @override
   void initState() {
     super.initState();
-    _category = widget.initialCategory.clamp(0, 2);
+    _category = widget.initialCategory.clamp(0, 4);
   }
 
   void _showToast(String msg) {
@@ -41,48 +47,21 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _tapFinish(DrimFinish item, DrimL10n l10n) async {
-    final wasUnlocked =
-        item.sparkCost == 0 || controller.isShopItemUnlocked(item.shopKey);
-    final ok = await controller.unlockOrEquipFinish(item);
+  Future<void> _tapItem({
+    required bool alreadyUnlocked,
+    required Future<bool> Function() action,
+    required String label,
+    required DrimL10n l10n,
+  }) async {
+    final ok = await action();
     if (!ok) {
       HapticFeedback.vibrate();
       _showToast(l10n.sparkInsufficientToast);
       return;
     }
     HapticFeedback.mediumImpact();
-    if (!wasUnlocked) {
-      _showToast(l10n.sparkUnlockedToast(item.label));
-    }
-  }
-
-  Future<void> _tapQrStyle(DrimQrStyle item, DrimL10n l10n) async {
-    final wasUnlocked =
-        item.sparkCost == 0 || controller.isShopItemUnlocked(item.shopKey);
-    final ok = await controller.unlockOrEquipQrStyle(item);
-    if (!ok) {
-      HapticFeedback.vibrate();
-      _showToast(l10n.sparkInsufficientToast);
-      return;
-    }
-    HapticFeedback.mediumImpact();
-    if (!wasUnlocked) {
-      _showToast(l10n.sparkUnlockedToast(item.label));
-    }
-  }
-
-  Future<void> _tapAvatarFrame(DrimAvatarFrame item, DrimL10n l10n) async {
-    final wasUnlocked =
-        item.sparkCost == 0 || controller.isShopItemUnlocked(item.shopKey);
-    final ok = await controller.unlockOrEquipAvatarFrame(item);
-    if (!ok) {
-      HapticFeedback.vibrate();
-      _showToast(l10n.sparkInsufficientToast);
-      return;
-    }
-    HapticFeedback.mediumImpact();
-    if (!wasUnlocked) {
-      _showToast(l10n.sparkUnlockedToast(item.label));
+    if (!alreadyUnlocked) {
+      _showToast(l10n.sparkUnlockedToast(label));
     }
   }
 
@@ -94,6 +73,14 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
         final l10n = DrimL10n.of(context);
         final finish = controller.activeFinish;
         final gutter = DrimTokens.pageGutter(context);
+
+        final tabs = [
+          l10n.sparkShopTabFrames,
+          l10n.sparkShopTabBubbles,
+          l10n.sparkShopTabWallpapers,
+          l10n.sparkShopTabQr,
+          l10n.sparkShopTabThemes,
+        ];
 
         return Scaffold(
           backgroundColor: DrimColors.canvas,
@@ -150,45 +137,61 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
             top: false,
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
+                constraints: const BoxConstraints(maxWidth: 660),
                 child: Column(
                   children: [
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 16),
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: DrimColors.surface,
-                          borderRadius:
-                              BorderRadius.circular(DrimTokens.radiusPill),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _ShopTabPill(
-                                label: l10n.sparkShopTabQr,
-                                active: _category == 0,
-                                onTap: () => setState(() => _category = 0),
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: gutter),
+                        itemCount: tabs.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, idx) {
+                          final active = _category == idx;
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _category = idx);
+                            },
+                            child: AnimatedContainer(
+                              duration: DrimTokens.microFast,
+                              curve: DrimTokens.curveOut,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? DrimColors.inkPrimary
+                                    : DrimColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                                border: Border.all(
+                                  color: active
+                                      ? DrimColors.inkPrimary
+                                      : Colors.white.withAlpha(14),
+                                  width: 0.7,
+                                ),
+                              ),
+                              child: Text(
+                                tabs[idx],
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: active
+                                      ? DrimColors.inkOnLight
+                                      : DrimColors.inkSecondary,
+                                ),
                               ),
                             ),
-                            Expanded(
-                              child: _ShopTabPill(
-                                label: l10n.sparkShopTabFrames,
-                                active: _category == 1,
-                                onTap: () => setState(() => _category = 1),
-                              ),
-                            ),
-                            Expanded(
-                              child: _ShopTabPill(
-                                label: l10n.sparkShopTabThemes,
-                                active: _category == 2,
-                                onTap: () => setState(() => _category = 2),
-                              ),
-                            ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
+                    const SizedBox(height: 12),
                     Padding(
                       padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
                       child: Row(
@@ -215,8 +218,10 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                       child: SingleChildScrollView(
                         padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
                         child: switch (_category) {
-                          0 => _buildQrGrid(l10n, finish),
-                          1 => _buildFramesGrid(l10n, finish),
+                          0 => _buildFramesGrid(l10n, finish),
+                          1 => _buildBubblesGrid(l10n, finish),
+                          2 => _buildWallpapersGrid(l10n, finish),
+                          3 => _buildQrGrid(l10n, finish),
                           _ => _buildThemesGrid(l10n, finish),
                         },
                       ),
@@ -228,6 +233,98 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildFramesGrid(DrimL10n l10n, DrimFinish activeFinish) {
+    final meName = controller.identity?.nickname ?? 'DrimLink';
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 2,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: 0.84,
+      children: [
+        for (final frame in DrimAvatarFrame.values)
+          _AvatarFrameCard(
+            frame: frame,
+            meName: meName,
+            avatarBytes: controller.localAvatarBytes,
+            activeFinish: activeFinish,
+            equipped: controller.activeAvatarFrame == frame,
+            unlocked: frame.sparkCost == 0 ||
+                controller.isShopItemUnlocked(frame.shopKey),
+            l10n: l10n,
+            onTap: () => _tapItem(
+              alreadyUnlocked: frame.sparkCost == 0 ||
+                  controller.isShopItemUnlocked(frame.shopKey),
+              action: () => controller.unlockOrEquipAvatarFrame(frame),
+              label: frame.label,
+              l10n: l10n,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBubblesGrid(DrimL10n l10n, DrimFinish activeFinish) {
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 2,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: 0.94,
+      children: [
+        for (final style in DrimBubbleStyle.values)
+          _BubbleStyleCard(
+            style: style,
+            activeFinish: activeFinish,
+            equipped: controller.activeBubbleStyle == style,
+            unlocked: style.sparkCost == 0 ||
+                controller.isShopItemUnlocked(style.shopKey),
+            reduceMotion: controller.reduceMotion,
+            l10n: l10n,
+            onTap: () => _tapItem(
+              alreadyUnlocked: style.sparkCost == 0 ||
+                  controller.isShopItemUnlocked(style.shopKey),
+              action: () => controller.unlockOrEquipBubbleStyle(style),
+              label: style.label,
+              l10n: l10n,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildWallpapersGrid(DrimL10n l10n, DrimFinish activeFinish) {
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 2,
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: 0.78,
+      children: [
+        for (final wall in DrimChatWallpaper.values)
+          _WallpaperCard(
+            wallpaper: wall,
+            activeFinish: activeFinish,
+            equipped: controller.activeWallpaper == wall,
+            unlocked: wall.sparkCost == 0 ||
+                controller.isShopItemUnlocked(wall.shopKey),
+            reduceMotion: controller.reduceMotion,
+            l10n: l10n,
+            onTap: () => _tapItem(
+              alreadyUnlocked: wall.sparkCost == 0 ||
+                  controller.isShopItemUnlocked(wall.shopKey),
+              action: () => controller.unlockOrEquipWallpaper(wall),
+              label: wall.label,
+              l10n: l10n,
+            ),
+          ),
+      ],
     );
   }
 
@@ -248,33 +345,13 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                 controller.isShopItemUnlocked(style.shopKey),
             l10n: l10n,
             accent: activeFinish.accent,
-            onTap: () => _tapQrStyle(style, l10n),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildFramesGrid(DrimL10n l10n, DrimFinish activeFinish) {
-    final meName = controller.identity?.nickname ?? 'DrimLink';
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 2,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 0.90,
-      children: [
-        for (final frame in DrimAvatarFrame.values)
-          _AvatarFrameCard(
-            frame: frame,
-            meName: meName,
-            avatarBytes: controller.localAvatarBytes,
-            activeFinish: activeFinish,
-            equipped: controller.activeAvatarFrame == frame,
-            unlocked: frame.sparkCost == 0 ||
-                controller.isShopItemUnlocked(frame.shopKey),
-            l10n: l10n,
-            onTap: () => _tapAvatarFrame(frame, l10n),
+            onTap: () => _tapItem(
+              alreadyUnlocked: style.sparkCost == 0 ||
+                  controller.isShopItemUnlocked(style.shopKey),
+              action: () => controller.unlockOrEquipQrStyle(style),
+              label: style.label,
+              l10n: l10n,
+            ),
           ),
       ],
     );
@@ -287,7 +364,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
       crossAxisCount: 2,
       mainAxisSpacing: 12,
       crossAxisSpacing: 12,
-      childAspectRatio: 1.18,
+      childAspectRatio: 1.15,
       children: [
         for (final theme in DrimFinish.values)
           _ThemeShopCard(
@@ -296,50 +373,332 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
             unlocked: theme.sparkCost == 0 ||
                 controller.isShopItemUnlocked(theme.shopKey),
             l10n: l10n,
-            onTap: () => _tapFinish(theme, l10n),
+            onTap: () => _tapItem(
+              alreadyUnlocked: theme.sparkCost == 0 ||
+                  controller.isShopItemUnlocked(theme.shopKey),
+              action: () => controller.unlockOrEquipFinish(theme),
+              label: theme.label,
+              l10n: l10n,
+            ),
           ),
       ],
     );
   }
 }
 
-class _ShopTabPill extends StatelessWidget {
+class _AnimatedBadge extends StatelessWidget {
   final String label;
-  final bool active;
+  final Color accent;
+
+  const _AnimatedBadge({required this.label, required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: accent.withAlpha(30),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+          color: accent,
+        ),
+      ),
+    );
+  }
+}
+
+class _AvatarFrameCard extends StatelessWidget {
+  final DrimAvatarFrame frame;
+  final String meName;
+  final Uint8List? avatarBytes;
+  final DrimFinish activeFinish;
+  final bool equipped;
+  final bool unlocked;
+  final DrimL10n l10n;
   final VoidCallback onTap;
 
-  const _ShopTabPill({
-    required this.label,
-    required this.active,
+  const _AvatarFrameCard({
+    required this.frame,
+    required this.meName,
+    required this.avatarBytes,
+    required this.activeFinish,
+    required this.equipped,
+    required this.unlocked,
+    required this.l10n,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
+      onTap: onTap,
       child: AnimatedContainer(
         duration: DrimTokens.microFast,
-        curve: DrimTokens.curveOut,
-        height: 36,
-        alignment: Alignment.center,
+        padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: active ? DrimColors.surfaceHover : Colors.transparent,
-          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? DrimColors.inkPrimary : DrimColors.inkSecondary,
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+          border: Border.all(
+            color: equipped ? activeFinish.accent : DrimColors.hairline,
+            width: equipped ? 1.6 : 0.8,
           ),
+        ),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: frame.isAnimated
+                  ? _AnimatedBadge(
+                      label: l10n.sparkAnimatedTag,
+                      accent: activeFinish.accent,
+                    )
+                  : const SizedBox(height: 16),
+            ),
+            const Spacer(),
+            DrimAvatar(
+              label: meName,
+              avatarBytes: avatarBytes,
+              size: 62,
+              onlineDotCutout: DrimColors.surface,
+              finish: activeFinish,
+              frame: frame,
+            ),
+            const Spacer(),
+            Text(
+              frame.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _ShopStatusChip(
+              equipped: equipped,
+              unlocked: unlocked,
+              cost: frame.sparkCost,
+              accent: activeFinish.accent,
+              l10n: l10n,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BubbleStyleCard extends StatelessWidget {
+  final DrimBubbleStyle style;
+  final DrimFinish activeFinish;
+  final bool equipped;
+  final bool unlocked;
+  final bool reduceMotion;
+  final DrimL10n l10n;
+  final VoidCallback onTap;
+
+  const _BubbleStyleCard({
+    required this.style,
+    required this.activeFinish,
+    required this.equipped,
+    required this.unlocked,
+    required this.reduceMotion,
+    required this.l10n,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: DrimTokens.microFast,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+          border: Border.all(
+            color: equipped ? activeFinish.accent : DrimColors.hairline,
+            width: equipped ? 1.6 : 0.8,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: style.isAnimated
+                  ? _AnimatedBadge(
+                      label: l10n.sparkAnimatedTag,
+                      accent: style.previewTint,
+                    )
+                  : const SizedBox(height: 16),
+            ),
+            const Spacer(),
+            Center(
+              child: DrimBubbleDecorator(
+                style: style,
+                finish: activeFinish,
+                borderRadius: BorderRadius.circular(18),
+                maxWidth: 140,
+                reduceMotion: reduceMotion,
+                builder: (txtColor) => Text(
+                  l10n.finishPreviewOutgoing,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: txtColor,
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+            Text(
+              style.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 7),
+            _ShopStatusChip(
+              equipped: equipped,
+              unlocked: unlocked,
+              cost: style.sparkCost,
+              accent: activeFinish.accent,
+              l10n: l10n,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WallpaperCard extends StatelessWidget {
+  final DrimChatWallpaper wallpaper;
+  final DrimFinish activeFinish;
+  final bool equipped;
+  final bool unlocked;
+  final bool reduceMotion;
+  final DrimL10n l10n;
+  final VoidCallback onTap;
+
+  const _WallpaperCard({
+    required this.wallpaper,
+    required this.activeFinish,
+    required this.equipped,
+    required this.unlocked,
+    required this.reduceMotion,
+    required this.l10n,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: DrimTokens.microFast,
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+          border: Border.all(
+            color: equipped ? activeFinish.accent : DrimColors.hairline,
+            width: equipped ? 1.6 : 0.8,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    DrimChatWallpaperBackdrop(
+                      wallpaper: wallpaper,
+                      accent: activeFinish.accent,
+                      reduceMotion: reduceMotion,
+                    ),
+                    // Mini mock bubbles so user judges legibility immediately
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              width: 58,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF23232C),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              width: 68,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: activeFinish.bubbleFill,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (wallpaper.isAnimated)
+                      Positioned(
+                        top: 7,
+                        right: 7,
+                        child: _AnimatedBadge(
+                          label: l10n.sparkAnimatedTag,
+                          accent: activeFinish.accent,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              wallpaper.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            _ShopStatusChip(
+              equipped: equipped,
+              unlocked: unlocked,
+              cost: wallpaper.sparkCost,
+              accent: activeFinish.accent,
+              l10n: l10n,
+            ),
+          ],
         ),
       ),
     );
@@ -393,7 +752,16 @@ class _QrStyleCard extends StatelessWidget {
                         fit: BoxFit.cover,
                       )
                     else
-                      const ColoredBox(color: Color(0xFF131318)),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF131318),
+                          border: Border.all(
+                            color: style.borderColor,
+                            width: 1.5,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
                     Center(
                       child: Container(
                         width: 58,
@@ -431,79 +799,6 @@ class _QrStyleCard extends StatelessWidget {
               unlocked: unlocked,
               cost: style.sparkCost,
               accent: accent,
-              l10n: l10n,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AvatarFrameCard extends StatelessWidget {
-  final DrimAvatarFrame frame;
-  final String meName;
-  final Uint8List? avatarBytes;
-  final DrimFinish activeFinish;
-  final bool equipped;
-  final bool unlocked;
-  final DrimL10n l10n;
-  final VoidCallback onTap;
-
-  const _AvatarFrameCard({
-    required this.frame,
-    required this.meName,
-    required this.avatarBytes,
-    required this.activeFinish,
-    required this.equipped,
-    required this.unlocked,
-    required this.l10n,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: DrimTokens.microFast,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: DrimColors.surface,
-          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
-          border: Border.all(
-            color: equipped ? activeFinish.accent : DrimColors.hairline,
-            width: equipped ? 1.6 : 0.8,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            DrimAvatar(
-              label: meName,
-              avatarBytes: avatarBytes,
-              size: 62,
-              onlineDotCutout: DrimColors.surface,
-              finish: activeFinish,
-              frame: frame,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              frame.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: DrimColors.inkPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            _ShopStatusChip(
-              equipped: equipped,
-              unlocked: unlocked,
-              cost: frame.sparkCost,
-              accent: activeFinish.accent,
               l10n: l10n,
             ),
           ],

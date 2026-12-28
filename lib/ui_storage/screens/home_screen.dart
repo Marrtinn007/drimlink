@@ -50,6 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   StreamSubscription<DrimNotificationTappedEvent>? _notifTapSub;
+  StreamSubscription<String>? _nudgeSub;
 
   DrimController get controller => widget.controller;
 
@@ -58,6 +59,21 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _tabIndex = widget.initialTab.clamp(0, 2);
     _notifTapSub = controller.notificationTapStream.listen(_handleNotificationTap);
+    _nudgeSub = controller.incomingNudgeStream.listen(_handleIncomingNudge);
+  }
+
+  Future<void> _handleIncomingNudge(String senderName) async {
+    if (!mounted) return;
+    HapticFeedback.heavyImpact();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    HapticFeedback.mediumImpact();
+    if (!mounted) return;
+    final l10n = DrimL10n.of(context);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(l10n.nudgeReceivedBanner(senderName))),
+      );
   }
 
   void _handleNotificationTap(DrimNotificationTappedEvent tap) {
@@ -94,6 +110,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _notifTapSub?.cancel();
+    _nudgeSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -278,6 +295,73 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _editStatusDialog(BuildContext context) async {
+    final l10n = DrimL10n.of(context);
+    final ctrl = TextEditingController(text: controller.localStatusText);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        title: Text(
+          l10n.signalStatusDialogTitle,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.inkPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 36,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          decoration: InputDecoration(
+            hintText: l10n.signalStatusDialogHint,
+            filled: true,
+            fillColor: DrimColors.surface,
+            counterText: '',
+          ),
+        ),
+        actions: [
+          if (controller.localStatusText.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: Text(
+                l10n.signalStatusClear,
+                style: const TextStyle(color: DrimColors.danger),
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(
+              l10n.save,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next != null) {
+      HapticFeedback.selectionClick();
+      await controller.updateLocalStatus(next);
+    }
+  }
+
   void _showRemoveSheet(BuildContext context, _InboxEntry item) {
     final l10n = DrimL10n.of(context);
     HapticFeedback.mediumImpact();
@@ -391,6 +475,26 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: DrimColors.canvas,
           body: Stack(
             children: [
+              // Signature subtle atmospheric horizon glow unique to DrimLink
+              Positioned(
+                top: -110,
+                right: -90,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 290,
+                    height: 290,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          finish.accent.withAlpha(24),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               Positioned.fill(
                 child: IndexedStack(
                   index: _tabIndex,
@@ -529,7 +633,20 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(l10n.tabChats, style: DrimType.largeTitle),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    DrimBrandMark(
+                                      size: 26,
+                                      accent: finish.accent,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Text(
+                                      l10n.tabChats,
+                                      style: DrimType.largeTitle,
+                                    ),
+                                  ],
+                                ),
                                 const SizedBox(height: 3),
                                 GestureDetector(
                                   onTap: () {
@@ -1219,6 +1336,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final proximityLabel = peer.rssi >= -62
         ? l10n.veryClose
         : (peer.rssi >= -78 ? l10n.inRange : l10n.meshRange);
+    final peerStatus = matchedContact != null
+        ? controller.statusForPeer(matchedContact.userId)
+        : null;
+    final subLine = peerStatus != null
+        ? '$peerStatus · $proximityLabel'
+        : proximityLabel;
 
     return InkWell(
       borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
@@ -1264,7 +1387,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   Text(
-                    proximityLabel,
+                    subLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12.5,
                       color: DrimColors.inkSecondary,
@@ -1273,16 +1398,59 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            Text(
-              matchedContact != null ? l10n.nearbyPaired : l10n.nearbyUnpaired,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: matchedContact != null
-                    ? DrimColors.signalLive
-                    : DrimColors.inkSecondary,
+            if (matchedContact != null) ...[
+              GestureDetector(
+                onTap: () async {
+                  HapticFeedback.mediumImpact();
+                  await controller.sendNudge(matchedContact);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content:
+                            Text(l10n.nudgeSentToast(matchedContact.nickname)),
+                      ),
+                    );
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: finish.accentMuted,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.bolt_rounded,
+                        size: 13,
+                        color: finish.accent,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        l10n.nudgeAction,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: finish.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+            ] else
+              Text(
+                l10n.nearbyUnpaired,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: DrimColors.inkSecondary,
+                ),
+              ),
           ],
         ),
       ),
@@ -1820,6 +1988,55 @@ class _HomeScreenState extends State<HomeScreen> {
                           color: DrimColors.inkPrimary,
                         ),
                       ),
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: () => _editStatusDialog(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: DrimColors.surface,
+                            borderRadius:
+                                BorderRadius.circular(DrimTokens.radiusPill),
+                            border: Border.all(
+                              color: controller.localStatusText.isNotEmpty
+                                  ? finish.accent.withAlpha(65)
+                                  : DrimColors.hairline,
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: controller.localStatusText.isNotEmpty
+                                      ? finish.accent
+                                      : DrimColors.inkMuted,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                controller.localStatusText.isNotEmpty
+                                    ? controller.localStatusText
+                                    : l10n.signalStatusPlaceholder,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: controller.localStatusText.isNotEmpty
+                                      ? DrimColors.inkPrimary
+                                      : DrimColors.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 14),
                       Row(
                         mainAxisSize: MainAxisSize.min,
@@ -2033,7 +2250,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         MaterialPageRoute(
                           builder: (_) => SparkShopScreen(
                             controller: controller,
-                            initialCategory: 2,
+                            initialCategory: 4,
                           ),
                         ),
                       );

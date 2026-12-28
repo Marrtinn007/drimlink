@@ -43,8 +43,12 @@ class DrimController extends ChangeNotifier {
   static const _kPrefRetentionDays = 'message_retention_days_v1';
   static const _kPrefQrStyle = 'equipped_qr_style_v1';
   static const _kPrefAvatarFrame = 'equipped_avatar_frame_v1';
+  static const _kPrefBubbleStyle = 'equipped_bubble_style_v1';
+  static const _kPrefWallpaper = 'equipped_chat_wallpaper_v1';
   static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
   static const _kPrefBiometricLock = 'biometric_app_lock_v1';
+  static const _kPrefPermissionsDone = 'permissions_setup_done_v1';
+  static const _kPrefStatusText = 'local_status_text_v1';
 
   /// Fixed deterministic room ID & key for Nearby public `#mesh` broadcast chat.
   static const String publicMeshGroupId = '0000000000000001';
@@ -65,12 +69,21 @@ class DrimController extends ChangeNotifier {
   DrimFinish _activeFinish = DrimFinish.voltField;
   DrimQrStyle _activeQrStyle = DrimQrStyle.obsidian;
   DrimAvatarFrame _activeAvatarFrame = DrimAvatarFrame.none;
+  DrimBubbleStyle _activeBubbleStyle = DrimBubbleStyle.matteClassic;
+  DrimChatWallpaper _activeWallpaper = DrimChatWallpaper.pureOled;
   Set<String> _unlockedShopKeys = {
     DrimFinish.voltField.shopKey,
     DrimQrStyle.obsidian.shopKey,
     DrimAvatarFrame.none.shopKey,
+    DrimBubbleStyle.matteClassic.shopKey,
+    DrimChatWallpaper.pureOled.shopKey,
   };
   bool _biometricLockEnabled = false;
+  bool _permissionsSetupDone = false;
+  String _localStatusText = '';
+  final Map<String, String> _peerStatusById = {};
+  final StreamController<String> _incomingNudgeController =
+      StreamController<String>.broadcast();
 
   bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
@@ -164,12 +177,21 @@ class DrimController extends ChangeNotifier {
   LocalIdentity? get identity => _identity;
   Uint8List? get localAvatarBytes => _localAvatarBytes;
   bool get isOnboarded => _identity != null;
+  bool get needsPermissionsSetup => _identity != null && !_permissionsSetupDone;
   bool get usingHardwareKeychain => _crypto.usingHardwareKeychain;
   DrimFinish get activeFinish => _activeFinish;
   DrimQrStyle get activeQrStyle => _activeQrStyle;
   DrimAvatarFrame get activeAvatarFrame => _activeAvatarFrame;
+  DrimBubbleStyle get activeBubbleStyle => _activeBubbleStyle;
+  DrimChatWallpaper get activeWallpaper => _activeWallpaper;
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
+  String get localStatusText => _localStatusText;
+  String? statusForPeer(String userId) {
+    final s = _peerStatusById[userId.toLowerCase()];
+    return (s != null && s.isNotEmpty) ? s : null;
+  }
+  Stream<String> get incomingNudgeStream => _incomingNudgeController.stream;
   bool isShopItemUnlocked(String shopKey) =>
       _unlockedShopKeys.contains(shopKey);
   bool get bleReceiveEnabled => _bleReceiveEnabled;
@@ -325,7 +347,7 @@ class DrimController extends ChangeNotifier {
       userId: peerId,
       nickname: 'Mint',
       publicKeyBytes: fakePeerKey,
-      avatarFrameId: DrimAvatarFrame.cobaltPulse.id,
+      avatarFrameId: DrimAvatarFrame.catEarsNeon.id,
     );
     await _db.markPeerMutual(peerId);
     await _db.setPeerPinned(peerId, pinned: true);
@@ -426,14 +448,21 @@ class DrimController extends ChangeNotifier {
       reactorUserId: _identity!.userId,
       emoji: '❤️',
     );
-    _sparkBalance = 45;
+    _sparkBalance = 65;
+    _localStatusText = 'Front row 🎸';
+    _peerStatusById[peerId] = 'หน้าบูธซาวด์';
     _activeQrStyle = DrimQrStyle.voltCircuit;
-    _activeAvatarFrame = DrimAvatarFrame.voltHalo;
+    _activeAvatarFrame = DrimAvatarFrame.goldCrown;
+    _activeBubbleStyle = DrimBubbleStyle.catEarFrame;
+    _activeWallpaper = DrimChatWallpaper.auroraNight;
     _unlockedShopKeys = {
       ..._defaultFreeShopKeys(),
       DrimFinish.titaniumIce.shopKey,
       DrimQrStyle.voltCircuit.shopKey,
+      DrimAvatarFrame.goldCrown.shopKey,
       DrimAvatarFrame.voltHalo.shopKey,
+      DrimBubbleStyle.catEarFrame.shopKey,
+      DrimChatWallpaper.auroraNight.shopKey,
     };
 
     await _db.insertMessage(
@@ -540,8 +569,18 @@ class DrimController extends ChangeNotifier {
       final savedFrame = await _db.getPref(_kPrefAvatarFrame);
       _activeAvatarFrame = DrimAvatarFrame.fromId(savedFrame);
 
+      final savedBubble = await _db.getPref(_kPrefBubbleStyle);
+      _activeBubbleStyle = DrimBubbleStyle.fromId(savedBubble);
+
+      final savedWall = await _db.getPref(_kPrefWallpaper);
+      _activeWallpaper = DrimChatWallpaper.fromId(savedWall);
+
       final bioRaw = await _db.getPref(_kPrefBiometricLock);
       _biometricLockEnabled = bioRaw == '1';
+
+      _localStatusText = (await _db.getPref(_kPrefStatusText))?.trim() ?? '';
+
+      final permRaw = await _db.getPref(_kPrefPermissionsDone);
 
       _unlockedShopKeys = _defaultFreeShopKeys()..add(_activeFinish.shopKey);
       final unlockedRaw = await _db.getPref(_kPrefUnlockedShop);
@@ -559,7 +598,9 @@ class DrimController extends ChangeNotifier {
       }
       _unlockedShopKeys
         ..add(_activeQrStyle.shopKey)
-        ..add(_activeAvatarFrame.shopKey);
+        ..add(_activeAvatarFrame.shopKey)
+        ..add(_activeBubbleStyle.shopKey)
+        ..add(_activeWallpaper.shopKey);
 
       final avRaw = await _db.getPref(_kPrefAvatar);
       if (avRaw != null && avRaw.isNotEmpty) {
@@ -614,6 +655,9 @@ class DrimController extends ChangeNotifier {
           int.tryParse((await _db.getPref(_kPrefSparks)) ?? '') ?? 25;
 
       _identity = await _crypto.initialize();
+      // Upgrading users who already have an identity skip first-install permissions wizard.
+      _permissionsSetupDone =
+          permRaw == '1' || (_identity != null && permRaw == null);
       await _db.requeueStaleSendingMessages();
       _contacts = await _db.getPeersWithLatestMessage();
       _blockedContacts = await _db.getBlockedPeers();
@@ -633,7 +677,7 @@ class DrimController extends ChangeNotifier {
             await _db.getGroupMembers(g.groupId);
       }
 
-      if (_identity != null) {
+      if (_identity != null && _permissionsSetupDone) {
         await _startMeshStack(_identity!);
         unawaited(_ble.nativePlatform.requestNotificationPermission());
       }
@@ -661,6 +705,10 @@ class DrimController extends ChangeNotifier {
           if (q.sparkCost == 0) q.shopKey,
         for (final a in DrimAvatarFrame.values)
           if (a.sparkCost == 0) a.shopKey,
+        for (final b in DrimBubbleStyle.values)
+          if (b.sparkCost == 0) b.shopKey,
+        for (final w in DrimChatWallpaper.values)
+          if (w.sparkCost == 0) w.shopKey,
       };
 
   Future<void> _persistUnlockedShop() async {
@@ -723,10 +771,60 @@ class DrimController extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> unlockOrEquipBubbleStyle(DrimBubbleStyle style) async {
+    final unlocked =
+        style.sparkCost == 0 || _unlockedShopKeys.contains(style.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < style.sparkCost) return false;
+      _sparkBalance -= style.sparkCost;
+      _unlockedShopKeys.add(style.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    _activeBubbleStyle = style;
+    notifyListeners();
+    await _db.setPref(_kPrefBubbleStyle, style.id);
+    return true;
+  }
+
+  Future<bool> unlockOrEquipWallpaper(DrimChatWallpaper wall) async {
+    final unlocked =
+        wall.sparkCost == 0 || _unlockedShopKeys.contains(wall.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < wall.sparkCost) return false;
+      _sparkBalance -= wall.sparkCost;
+      _unlockedShopKeys.add(wall.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    _activeWallpaper = wall;
+    notifyListeners();
+    await _db.setPref(_kPrefWallpaper, wall.id);
+    return true;
+  }
+
   Future<void> setBiometricLockEnabled(bool value) async {
     _biometricLockEnabled = value;
     notifyListeners();
     await _db.setPref(_kPrefBiometricLock, value ? '1' : '0');
+  }
+
+  Future<void> updateLocalStatus(String text) async {
+    final clean = text.trim();
+    final clipped = clean.length > 36 ? clean.substring(0, 36) : clean;
+    _localStatusText = clipped;
+    notifyListeners();
+    await _db.setPref(_kPrefStatusText, clipped);
+    unawaited(_broadcastProfileSyncToNearbyFriends());
+  }
+
+  /// Sends a tactile 1-tap Offline Nudge (`⚡`) to buzz a friend's phone over BLE mesh.
+  Future<void> sendNudge(PeerContact peer) async {
+    await sendToPeer(
+      peer: peer,
+      kind: RichMessageKind.nudge,
+      text: '⚡',
+    );
   }
 
   Future<void> togglePinPeer(String userId) async {
@@ -1173,8 +1271,13 @@ class DrimController extends ChangeNotifier {
     _activeFinish = DrimFinish.voltField;
     _activeQrStyle = DrimQrStyle.obsidian;
     _activeAvatarFrame = DrimAvatarFrame.none;
+    _activeBubbleStyle = DrimBubbleStyle.matteClassic;
+    _activeWallpaper = DrimChatWallpaper.pureOled;
     _unlockedShopKeys = _defaultFreeShopKeys();
     _biometricLockEnabled = false;
+    _permissionsSetupDone = false;
+    _localStatusText = '';
+    _peerStatusById.clear();
     _bleReceiveEnabled = true;
     _multiHopEnabled = true;
     _wifiBurstEnabled = true;
@@ -1214,13 +1317,24 @@ class DrimController extends ChangeNotifier {
   }) async {
     final created = await _crypto.createIdentity(nickname: nickname);
     _identity = created;
+    _permissionsSetupDone = false;
+    await _db.setPref(_kPrefPermissionsDone, '0');
     if (avatarBytes != null && avatarBytes.isNotEmpty) {
       _localAvatarBytes = avatarBytes;
       await _db.setPref(_kPrefAvatar, base64Encode(avatarBytes));
     }
     notifyListeners();
-    await _startMeshStack(created);
-    unawaited(_ble.nativePlatform.requestNotificationPermission());
+  }
+
+  /// Marks the first-launch Permissions Setup wizard complete and starts the BLE mesh stack.
+  Future<void> completePermissionsSetup() async {
+    _permissionsSetupDone = true;
+    await _db.setPref(_kPrefPermissionsDone, '1');
+    notifyListeners();
+    final me = _identity;
+    if (me != null) {
+      await _startMeshStack(me);
+    }
   }
 
   /// Updates the user's profile avatar and syncs it encrypted over BLE to nearby friends.
@@ -1267,6 +1381,7 @@ class DrimController extends ChangeNotifier {
       senderName: me.nickname,
       avatarBytes: _localAvatarBytes,
       avatarFrameId: _activeAvatarFrame.id,
+      statusText: _localStatusText,
     );
     for (final friend in _contacts) {
       if (_ble.isUserNearby(friend.userId)) {
@@ -1512,6 +1627,7 @@ class DrimController extends ChangeNotifier {
           senderName: me.nickname,
           avatarBytes: _localAvatarBytes,
           avatarFrameId: _activeAvatarFrame.id,
+          statusText: _localStatusText,
         ),
         ttlOverride: 2,
       );
@@ -2118,7 +2234,15 @@ class DrimController extends ChangeNotifier {
       await _db.markPeerMutual(senderId);
     }
 
-    // Sync peer avatar/nickname/frame whenever present
+    // Sync peer avatar/nickname/frame/status whenever present
+    if (env.statusText != null) {
+      final cleanStatus = env.statusText!.trim();
+      if (cleanStatus.isEmpty) {
+        _peerStatusById.remove(senderId);
+      } else {
+        _peerStatusById[senderId] = cleanStatus;
+      }
+    }
     if (env.avatarBytes != null ||
         env.avatarFrameId != null ||
         (env.senderName != null && env.senderName!.isNotEmpty)) {
@@ -2304,6 +2428,10 @@ class DrimController extends ChangeNotifier {
       return;
     }
 
+    if (env.kind == RichMessageKind.nudge && !_incomingNudgeController.isClosed) {
+      _incomingNudgeController.add(resolvedName);
+    }
+
     final chatMsg = ChatMessage(
       msgId: incoming.msgId,
       conversationId: convId,
@@ -2431,6 +2559,7 @@ class DrimController extends ChangeNotifier {
     _wifiPeersSub?.cancel();
     _voiceEndedSub?.cancel();
     _groupDisbandedController.close();
+    _incomingNudgeController.close();
     _router.dispose();
     _ble.dispose();
     super.dispose();

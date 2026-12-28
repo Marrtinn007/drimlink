@@ -95,6 +95,8 @@ class DrimLinkBlePlugin :
         private const val REQ_PHOTO_PERMS = 7402
         private const val REQ_NOTIF_PERMS = 7403
         private const val REQ_AUDIO_PERMS = 7404
+        private const val REQ_CAM_PERM = 7405
+        private const val REQ_MIC_PERM = 7406
         private const val CHANNEL_MESSAGES = "drimlink_messages"
         private const val CHANNEL_SOS = "drimlink_sos"
     }
@@ -143,6 +145,8 @@ class DrimLinkBlePlugin :
     private var pendingPhotoPermResult: MethodChannel.Result? = null
     private var pendingNotifPermResult: MethodChannel.Result? = null
     private var pendingAudioPermResult: MethodChannel.Result? = null
+    private var pendingCamPermResult: MethodChannel.Result? = null
+    private var pendingMicPermResult: MethodChannel.Result? = null
     private var pendingStartAfterBlePerm: (() -> Unit)? = null
 
     // Offline Voice Messages (MediaRecorder / MediaPlayer)
@@ -417,6 +421,28 @@ class DrimLinkBlePlugin :
             "authenticateBiometrics" -> result.success(true)
             "shareTextFile" -> handleShareTextFile(call, result)
 
+            // First-Launch Permissions Status & Requests
+            "getPermissionsStatus" -> handleGetPermissionsStatus(result)
+            "requestBluetoothPermission" -> {
+                if (hasBlePermissions()) {
+                    result.success("granted")
+                } else {
+                    requestBlePermissions()
+                    result.success("notDetermined")
+                }
+            }
+            "requestCameraPermission" -> handleRequestSinglePermission(
+                Manifest.permission.CAMERA,
+                REQ_CAM_PERM,
+                result
+            )
+            "requestMicrophonePermission" -> handleRequestSinglePermission(
+                Manifest.permission.RECORD_AUDIO,
+                REQ_MIC_PERM,
+                result
+            )
+            "openAppSettings" -> handleOpenAppSettings(result)
+
             else -> result.notImplemented()
         }
     }
@@ -495,6 +521,20 @@ class DrimLinkBlePlugin :
                         cb.success(false)
                     }
                 }
+                return true
+            }
+
+            REQ_CAM_PERM -> {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                pendingCamPermResult?.success(if (granted) "granted" else "denied")
+                pendingCamPermResult = null
+                return true
+            }
+
+            REQ_MIC_PERM -> {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                pendingMicPermResult?.success(if (granted) "granted" else "denied")
+                pendingMicPermResult = null
                 return true
             }
         }
@@ -1449,6 +1489,61 @@ class DrimLinkBlePlugin :
         }
     }
 
+    private fun handleGetPermissionsStatus(result: MethodChannel.Result) {
+        val bt = if (hasBlePermissions()) "granted" else "notDetermined"
+        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        } else {
+            "granted"
+        }
+        val photos = if (ContextCompat.checkSelfPermission(context, photoReadPermission()) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        val cam = if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        val mic = if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        result.success(
+            mapOf(
+                "bluetooth" to bt,
+                "notifications" to notif,
+                "photos" to photos,
+                "camera" to cam,
+                "microphone" to mic
+            )
+        )
+    }
+
+    private fun handleRequestSinglePermission(
+        permission: String,
+        reqCode: Int,
+        result: MethodChannel.Result
+    ) {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            result.success("granted")
+            return
+        }
+        val act = activity
+        if (act == null) {
+            result.success("denied")
+            return
+        }
+        if (reqCode == REQ_CAM_PERM) pendingCamPermResult = result
+        if (reqCode == REQ_MIC_PERM) pendingMicPermResult = result
+        ActivityCompat.requestPermissions(act, arrayOf(permission), reqCode)
+    }
+
+    private fun handleOpenAppSettings(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (activity ?: context).startActivity(intent)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
+        }
+    }
+
     private fun handleShareTextFile(call: MethodCall, result: MethodChannel.Result) {
         val content = call.argument<String>("content")
         val fileName = call.argument<String>("fileName") ?: "drimlink_backup.drim"
@@ -1473,6 +1568,61 @@ class DrimLinkBlePlugin :
             }
             val host = activity ?: context
             host.startActivity(chooser)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
+        }
+    }
+
+    private fun handleGetPermissionsStatus(result: MethodChannel.Result) {
+        val bt = if (hasBlePermissions()) "granted" else "notDetermined"
+        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        } else {
+            "granted"
+        }
+        val photos = if (ContextCompat.checkSelfPermission(context, photoReadPermission()) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        val cam = if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        val mic = if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        result.success(
+            mapOf(
+                "bluetooth" to bt,
+                "notifications" to notif,
+                "photos" to photos,
+                "camera" to cam,
+                "microphone" to mic
+            )
+        )
+    }
+
+    private fun handleRequestSinglePermission(
+        permission: String,
+        reqCode: Int,
+        result: MethodChannel.Result
+    ) {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            result.success("granted")
+            return
+        }
+        val act = activity
+        if (act == null) {
+            result.success("denied")
+            return
+        }
+        if (reqCode == REQ_CAM_PERM) pendingCamPermResult = result
+        if (reqCode == REQ_MIC_PERM) pendingMicPermResult = result
+        ActivityCompat.requestPermissions(act, arrayOf(permission), reqCode)
+    }
+
+    private fun handleOpenAppSettings(result: MethodChannel.Result) {
+        try {
+            val intent = Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (activity ?: context).startActivity(intent)
             result.success(true)
         } catch (_: Exception) {
             result.success(false)

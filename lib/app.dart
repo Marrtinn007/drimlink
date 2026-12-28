@@ -10,10 +10,12 @@ import 'ui_storage/l10n/drim_l10n.dart';
 import 'ui_storage/screens/chat_screen.dart';
 import 'ui_storage/screens/home_screen.dart';
 import 'ui_storage/screens/onboarding_screen.dart';
+import 'ui_storage/screens/permissions_setup_screen.dart';
 import 'ui_storage/screens/qr_pair_screen.dart';
 import 'ui_storage/screens/spark_shop_screen.dart';
 import 'ui_storage/storage/models.dart';
 import 'ui_storage/theme/drim_theme.dart';
+import 'ui_storage/widgets/drim_launch_intro.dart';
 
 /// Compile-time flag (false in all production .ipa builds; true only in CI iOS Simulator screenshot step).
 const bool _kScreenshotTourMode =
@@ -38,6 +40,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   bool _biometricLocked = false;
   bool _biometricPromptActive = false;
   bool _didBackgroundSinceUnlock = false;
+  bool _showLaunchIntro = !_kScreenshotTourMode;
 
   @override
   void initState() {
@@ -176,74 +179,88 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
             final showShield = _controller.hideScreenInAppSwitcher &&
                 _appObscured &&
                 !_kScreenshotTourMode;
-            if (!showShield && !showBiometricGate) {
+            final showIntro = _showLaunchIntro && !_kScreenshotTourMode;
+            if (!showShield && !showBiometricGate && !showIntro) {
               return child ?? const SizedBox.shrink();
             }
             final l10n = DrimL10n.of(context);
             return Stack(
               children: [
                 child ?? const SizedBox.shrink(),
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: DrimColors.canvas,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            showBiometricGate
-                                ? Icons.fingerprint_rounded
-                                : Icons.lock_outline_rounded,
-                            size: 44,
-                            color: showBiometricGate
-                                ? finish.accent
-                                : DrimColors.inkSecondary,
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            showBiometricGate
-                                ? l10n.biometricLockedTitle
-                                : 'DrimLink',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                              color: DrimColors.inkPrimary,
-                              decoration: TextDecoration.none,
-                              letterSpacing: -0.3,
+                if (showShield || showBiometricGate)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: DrimColors.canvas,
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              showBiometricGate
+                                  ? Icons.fingerprint_rounded
+                                  : Icons.lock_outline_rounded,
+                              size: 44,
+                              color: showBiometricGate
+                                  ? finish.accent
+                                  : DrimColors.inkSecondary,
                             ),
-                          ),
-                          if (showBiometricGate) ...[
-                            const SizedBox(height: 22),
-                            GestureDetector(
-                              onTap: _triggerBiometricUnlock,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 22,
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: DrimColors.inkPrimary,
-                                  borderRadius: BorderRadius.circular(
-                                    DrimTokens.radiusPill,
+                            const SizedBox(height: 14),
+                            Text(
+                              showBiometricGate
+                                  ? l10n.biometricLockedTitle
+                                  : 'DrimLink',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: DrimColors.inkPrimary,
+                                decoration: TextDecoration.none,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            if (showBiometricGate) ...[
+                              const SizedBox(height: 22),
+                              GestureDetector(
+                                onTap: _triggerBiometricUnlock,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                    vertical: 12,
                                   ),
-                                ),
-                                child: Text(
-                                  l10n.biometricUnlockButton,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: DrimColors.inkOnLight,
-                                    decoration: TextDecoration.none,
+                                  decoration: BoxDecoration(
+                                    color: DrimColors.inkPrimary,
+                                    borderRadius: BorderRadius.circular(
+                                      DrimTokens.radiusPill,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    l10n.biometricUnlockButton,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: DrimColors.inkOnLight,
+                                      decoration: TextDecoration.none,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                if (showIntro)
+                  Positioned.fill(
+                    child: DrimLaunchIntroOverlay(
+                      accent: finish.accent,
+                      reduceMotion: _controller.reduceMotion,
+                      onFinished: () {
+                        if (mounted) {
+                          setState(() => _showLaunchIntro = false);
+                        }
+                      },
+                    ),
+                  ),
               ],
             );
           },
@@ -306,6 +323,30 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           controller: _controller,
           initialCategory: 0,
         );
+      case 'real_ios_10_permissions':
+        return PermissionsSetupScreen(
+          key: const ValueKey('tour_permissions'),
+          controller: _controller,
+          initialPreviewStates: const {
+            'bluetooth': 'granted',
+            'notifications': 'granted',
+            'photos': 'denied',
+            'camera': 'notDetermined',
+            'microphone': 'notDetermined',
+          },
+        );
+      case 'real_ios_11_shop_bubbles':
+        return SparkShopScreen(
+          key: const ValueKey('tour_shop_bubbles'),
+          controller: _controller,
+          initialCategory: 1,
+        );
+      case 'real_ios_12_shop_walls':
+        return SparkShopScreen(
+          key: const ValueKey('tour_shop_walls'),
+          controller: _controller,
+          initialCategory: 2,
+        );
       default:
         return HomeScreen(controller: _controller);
     }
@@ -328,6 +369,9 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
     }
     if (!_controller.isOnboarded) {
       return OnboardingScreen(controller: _controller);
+    }
+    if (_controller.needsPermissionsSetup) {
+      return PermissionsSetupScreen(controller: _controller);
     }
     return HomeScreen(controller: _controller);
   }

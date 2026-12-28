@@ -12,6 +12,7 @@ import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
+import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
 import '../widgets/ig_photo_viewer.dart';
 import 'qr_pair_screen.dart';
@@ -81,6 +82,7 @@ class _ChatScreenState extends State<ChatScreen>
   double _retractStartOffset = 0.0;
   double _edgePopOffset = 0.0;
   bool _isEdgePopping = false;
+  _BodyDragMode _bodyDragMode = _BodyDragMode.undecided;
   int _lastMsgCount = 0;
   bool _historySeeded = false;
   final Set<String> _seenMsgIds = {};
@@ -303,10 +305,30 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _onHorizontalDragStart(DragStartDetails details) {
     _retractCtrl.stop();
+    _bodyDragMode = _BodyDragMode.undecided;
     _dragAccum = _revealOffset;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    if (_bodyDragMode == _BodyDragMode.undecided) {
+      if (details.delta.dx > 0.5 && Navigator.canPop(context)) {
+        _bodyDragMode = _BodyDragMode.popBack;
+        _isEdgePopping = true;
+      } else if (details.delta.dx < -0.5) {
+        _bodyDragMode = _BodyDragMode.timestamp;
+      } else {
+        return;
+      }
+    }
+
+    if (_bodyDragMode == _BodyDragMode.popBack) {
+      final next = (_edgePopOffset + details.delta.dx).clamp(0.0, 280.0);
+      if (next != _edgePopOffset) {
+        setState(() => _edgePopOffset = next);
+      }
+      return;
+    }
+
     // Dragging finger left (delta.dx < 0) increases reveal offset
     _dragAccum = (_dragAccum - details.delta.dx).clamp(0.0, 160.0);
     // Smooth rubber-band curve capping at _maxRevealWidth (64px)
@@ -317,7 +339,45 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
-  void _onHorizontalDragEnd([DragEndDetails? _]) {
+  void _onHorizontalDragEnd([DragEndDetails? details]) {
+    if (_bodyDragMode == _BodyDragMode.popBack) {
+      final vel = details?.primaryVelocity ?? 0.0;
+      final shouldPop = _edgePopOffset >= 74.0 || vel >= 380.0;
+      _bodyDragMode = _BodyDragMode.undecided;
+      _isEdgePopping = false;
+      if (shouldPop && Navigator.canPop(context)) {
+        HapticFeedback.selectionClick();
+        Navigator.of(context).maybePop();
+      } else if (_edgePopOffset != 0.0) {
+        setState(() => _edgePopOffset = 0.0);
+      }
+      return;
+    }
+    _bodyDragMode = _BodyDragMode.undecided;
+    if (_revealOffset <= 0.5) {
+      if (_revealOffset != 0) setState(() => _revealOffset = 0);
+      return;
+    }
+    _retractStartOffset = _revealOffset;
+    _retractCtrl.forward(from: 0);
+  }
+
+  void _onTimestampOnlyDragStart(DragStartDetails details) {
+    _retractCtrl.stop();
+    _bodyDragMode = _BodyDragMode.timestamp;
+    _dragAccum = _revealOffset;
+  }
+
+  void _onTimestampOnlyDragUpdate(DragUpdateDetails details) {
+    _dragAccum = (_dragAccum - details.delta.dx).clamp(0.0, 160.0);
+    final damped = _maxRevealWidth * (1.0 - math.exp(-_dragAccum / 52.0));
+    setState(() {
+      _revealOffset = damped.clamp(0.0, _maxRevealWidth);
+    });
+  }
+
+  void _onTimestampOnlyDragEnd() {
+    _bodyDragMode = _BodyDragMode.undecided;
     if (_revealOffset <= 0.5) {
       if (_revealOffset != 0) setState(() => _revealOffset = 0);
       return;
@@ -1034,7 +1094,10 @@ class _ChatScreenState extends State<ChatScreen>
         final totalMembers = widget.isGroup
             ? widget.controller.membersForGroup(widget.group!.groupId).length
             : 0;
-        final String subtitle = widget.isGroup
+        final peerLiveStatus = !widget.isGroup && livePeer != null
+            ? widget.controller.statusForPeer(livePeer.userId)
+            : null;
+        final String baseSubtitle = widget.isGroup
             ? (totalMembers > 0
                 ? l10n.groupMembersSummary(totalMembers, onlineMembers)
                 : (anyMeshNodes > 0 ? l10n.activeNearby : l10n.offline))
@@ -1043,6 +1106,9 @@ class _ChatScreenState extends State<ChatScreen>
                 : (anyMeshNodes > 0 && widget.controller.multiHopEnabled
                     ? l10n.meshRange
                     : l10n.offline));
+        final String subtitle = peerLiveStatus != null
+            ? '$peerLiveStatus · $baseSubtitle'
+            : baseSubtitle;
 
         // Precompute stable key -> reverse index map so reverse ListView never reuses shifted Elements.
         final reverseIndexById = <String, int>{
@@ -1110,6 +1176,9 @@ class _ChatScreenState extends State<ChatScreen>
                 .toList()
             : const <({String nickname, Uint8List? avatarBytes})>[];
 
+        final activeBubbleStyle = widget.controller.activeBubbleStyle;
+        final activeWallpaper = widget.controller.activeWallpaper;
+
         return Stack(
           children: [
             AnimatedContainer(
@@ -1118,6 +1187,17 @@ class _ChatScreenState extends State<ChatScreen>
                   : const Duration(milliseconds: 180),
               curve: DrimTokens.curveOut,
               transform: Matrix4.translationValues(_edgePopOffset, 0, 0),
+              decoration: _edgePopOffset > 1
+                  ? BoxDecoration(
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withAlpha(180),
+                          blurRadius: 24,
+                          offset: const Offset(-6, 0),
+                        ),
+                      ],
+                    )
+                  : null,
               child: Scaffold(
           backgroundColor: DrimColors.canvas,
           appBar: AppBar(
@@ -1234,6 +1314,13 @@ class _ChatScreenState extends State<ChatScreen>
                 onPointerCancel: (e) => _onPointerEndForKeyboard(e.pointer),
                 child: Stack(
                   children: [
+                    Positioned.fill(
+                      child: DrimChatWallpaperBackdrop(
+                        wallpaper: activeWallpaper,
+                        accent: finish.accent,
+                        reduceMotion: widget.controller.reduceMotion,
+                      ),
+                    ),
                     Column(
                       children: [
                         if (txProgress != null)
@@ -1373,29 +1460,28 @@ class _ChatScreenState extends State<ChatScreen>
                           ),
 
                         // Bottom-anchored message stream:
-                        // - Left edge (x <= 36px) yields 100% to native iOS swipe-back
-                        // - Inner swipe right on a bubble triggers IG-style Reply
-                        // - Inner swipe left reveals timestamps on the right margin
+                        // - Swiping right on empty space (or left bezel) exits cleanly back to Chats
+                        // - Swiping right directly on a friend's bubble triggers Reply
+                        // - Swiping left directly on your own bubble triggers Reply-to-self
+                        // - Swiping left on empty space reveals timestamps on the right margin
                         Expanded(
                           child: RawGestureDetector(
                             behavior: HitTestBehavior.translucent,
                             gestures: <Type, GestureRecognizerFactory>{
-                              if (messages.isNotEmpty)
-                                _EdgeSafeHorizontalDragRecognizer:
-                                    GestureRecognizerFactoryWithHandlers<
-                                        _EdgeSafeHorizontalDragRecognizer>(
-                                  () => _EdgeSafeHorizontalDragRecognizer(
-                                    leftEdgeExclusion: 48.0,
-                                  ),
-                                  (instance) {
-                                    instance
-                                      ..onStart = _onHorizontalDragStart
-                                      ..onUpdate = _onHorizontalDragUpdate
-                                      ..onEnd = _onHorizontalDragEnd
-                                      ..onCancel =
-                                          () => _onHorizontalDragEnd();
-                                  },
+                              _EdgeSafeHorizontalDragRecognizer:
+                                  GestureRecognizerFactoryWithHandlers<
+                                      _EdgeSafeHorizontalDragRecognizer>(
+                                () => _EdgeSafeHorizontalDragRecognizer(
+                                  leftEdgeExclusion: 32.0,
                                 ),
+                                (instance) {
+                                  instance
+                                    ..onStart = _onHorizontalDragStart
+                                    ..onUpdate = _onHorizontalDragUpdate
+                                    ..onEnd = _onHorizontalDragEnd
+                                    ..onCancel = () => _onHorizontalDragEnd();
+                                },
+                              ),
                             },
                             child: GestureDetector(
                               behavior: HitTestBehavior.translucent,
@@ -1538,6 +1624,7 @@ class _ChatScreenState extends State<ChatScreen>
                                             _SwipeRevealMessageRow(
                                               message: msg,
                                               finish: finish,
+                                              bubbleStyle: activeBubbleStyle,
                                               l10n: l10n,
                                               myNickname: widget.controller
                                                   .identity?.nickname,
@@ -1556,6 +1643,12 @@ class _ChatScreenState extends State<ChatScreen>
                                                   .controller.reduceMotion,
                                               onSwipeReplySelf: () =>
                                                   _startReply(msg),
+                                              onPopDragStart:
+                                                  _onHorizontalDragStart,
+                                              onPopDragUpdate:
+                                                  _onHorizontalDragUpdate,
+                                              onPopDragEnd:
+                                                  _onHorizontalDragEnd,
                                               revealOffset: _revealOffset,
                                               maxRevealWidth: _maxRevealWidth,
                                               groupedWithPrev: groupedWithPrev,
@@ -1667,146 +1760,147 @@ class _ChatScreenState extends State<ChatScreen>
                                                   : null,
                                             )
                                           else
-                                            _SwipeableMessageItem(
-                                              canReply: msg.status !=
-                                                  ChatMessageStatus.recalled,
+                                            _SwipeRevealMessageRow(
+                                              message: msg,
+                                              finish: finish,
+                                              bubbleStyle: activeBubbleStyle,
+                                              l10n: l10n,
+                                              myNickname: widget.controller
+                                                  .identity?.nickname,
+                                              peerFallbackName:
+                                                  widget.displayName,
+                                              highlighted:
+                                                  _highlightedMsgId ==
+                                                      msg.msgId.toLowerCase(),
+                                              imageProvider:
+                                                  _imageProviderFor(msg),
+                                              replyImageProvider:
+                                                  replyImageProvider,
+                                              showIncomingAvatar:
+                                                  showIncomingAvatar,
+                                              incomingAvatarLabel:
+                                                  incomingAvatarLabel,
+                                              incomingAvatarBytes:
+                                                  incomingAvatarBytes,
+                                              incomingAvatarFrame:
+                                                  incomingAvatarFrame,
+                                              canSwipeReplyIncoming:
+                                                  msg.status !=
+                                                      ChatMessageStatus
+                                                          .recalled,
                                               reduceMotion: widget
                                                   .controller.reduceMotion,
-                                              onSwipeReply: () =>
+                                              onSwipeReplyIncoming: () =>
                                                   _startReply(msg),
                                               onTimestampDragStart:
-                                                  _onHorizontalDragStart,
+                                                  _onTimestampOnlyDragStart,
                                               onTimestampDragUpdate:
-                                                  _onHorizontalDragUpdate,
+                                                  _onTimestampOnlyDragUpdate,
                                               onTimestampDragEnd:
-                                                  _onHorizontalDragEnd,
-                                              child: _SwipeRevealMessageRow(
-                                                message: msg,
-                                                finish: finish,
-                                                l10n: l10n,
-                                                myNickname: widget.controller
-                                                    .identity?.nickname,
-                                                peerFallbackName:
-                                                    widget.displayName,
-                                                highlighted:
-                                                    _highlightedMsgId ==
-                                                        msg.msgId.toLowerCase(),
-                                                imageProvider:
-                                                    _imageProviderFor(msg),
-                                                replyImageProvider:
-                                                    replyImageProvider,
-                                                showIncomingAvatar:
-                                                    showIncomingAvatar,
-                                                incomingAvatarLabel:
-                                                    incomingAvatarLabel,
-                                                incomingAvatarBytes:
-                                                    incomingAvatarBytes,
-                                                incomingAvatarFrame:
-                                                    incomingAvatarFrame,
-                                                revealOffset: _revealOffset,
-                                                maxRevealWidth: _maxRevealWidth,
-                                                groupedWithPrev:
-                                                    groupedWithPrev,
-                                                tightBottom: groupedWithNext,
-                                                showGroupAuthor: showAuthor,
-                                                isLatestOutgoing:
-                                                    msg.msgId ==
-                                                        terminalReceiptMsgId,
-                                                groupReadCount: widget.isGroup
-                                                    ? widget.controller
-                                                        .groupReadCountFor(
-                                                        widget.group!.groupId,
+                                                  _onTimestampOnlyDragEnd,
+                                              revealOffset: _revealOffset,
+                                              maxRevealWidth: _maxRevealWidth,
+                                              groupedWithPrev:
+                                                  groupedWithPrev,
+                                              tightBottom: groupedWithNext,
+                                              showGroupAuthor: showAuthor,
+                                              isLatestOutgoing:
+                                                  msg.msgId ==
+                                                      terminalReceiptMsgId,
+                                              groupReadCount: widget.isGroup
+                                                  ? widget.controller
+                                                      .groupReadCountFor(
+                                                      widget.group!.groupId,
+                                                      msg.msgId,
+                                                    )
+                                                  : 0,
+                                              onTapReplyQuote: (targetId) =>
+                                                  _onTapReplyQuote(
+                                                targetId,
+                                                messages,
+                                              ),
+                                              onTapImage: (msg.status !=
+                                                          ChatMessageStatus
+                                                              .recalled &&
+                                                      msg.imageBytes !=
+                                                          null &&
+                                                      msg.imageBytes!
+                                                          .isNotEmpty)
+                                                  ? () => _openIgPhotoViewer(
+                                                        context,
+                                                        imageMessages,
                                                         msg.msgId,
                                                       )
-                                                    : 0,
-                                                onTapReplyQuote: (targetId) =>
-                                                    _onTapReplyQuote(
-                                                  targetId,
-                                                  messages,
-                                                ),
-                                                onTapImage: (msg.status !=
-                                                            ChatMessageStatus
-                                                                .recalled &&
-                                                        msg.imageBytes !=
-                                                            null &&
-                                                        msg.imageBytes!
-                                                            .isNotEmpty)
-                                                    ? () => _openIgPhotoViewer(
-                                                          context,
-                                                          imageMessages,
-                                                          msg.msgId,
-                                                        )
-                                                    : null,
-                                                isPlayingVoice: widget
-                                                        .controller
-                                                        .playingVoiceMsgId ==
-                                                    msg.msgId.toLowerCase(),
-                                                onToggleVoice: (msg.status !=
-                                                            ChatMessageStatus
-                                                                .recalled &&
-                                                        msg.audioBytes !=
-                                                            null &&
-                                                        msg.audioBytes!
-                                                            .isNotEmpty)
-                                                    ? () => widget.controller
-                                                        .togglePlayVoice(
-                                                          msg.msgId,
-                                                          msg.audioBytes!,
-                                                        )
-                                                    : null,
-                                                onLongPress: () =>
-                                                    _showMessageActions(
-                                                        context, msg),
-                                                reactions: msgReactions,
-                                                onDoubleTapHeart: msg.status !=
-                                                        ChatMessageStatus
-                                                            .recalled
-                                                    ? () {
-                                                        HapticFeedback
-                                                            .lightImpact();
-                                                        widget.controller
-                                                            .toggleReaction(
-                                                          conversationId: widget
-                                                              .conversationId,
-                                                          isGroup:
-                                                              widget.isGroup,
-                                                          targetMsgId:
-                                                              msg.msgId,
-                                                          emoji: '❤️',
-                                                        );
-                                                      }
-                                                    : null,
-                                                onTapReactionEmoji: (emoji) {
-                                                  HapticFeedback
-                                                      .selectionClick();
-                                                  widget.controller
-                                                      .toggleReaction(
-                                                    conversationId:
-                                                        widget.conversationId,
-                                                    isGroup: widget.isGroup,
-                                                    targetMsgId: msg.msgId,
-                                                    emoji: emoji,
-                                                  );
-                                                },
-                                                onSosQuickReply: msg.kind ==
-                                                        RichMessageKind.sos
-                                                    ? (txt) =>
-                                                        _sendSosQuickReply(
-                                                          msg,
-                                                          txt,
-                                                        )
-                                                    : null,
-                                                onCancelPending: null,
-                                                onRetry: (msg.status ==
-                                                            ChatMessageStatus
-                                                                .failed ||
-                                                        msg.status ==
-                                                            ChatMessageStatus
-                                                                .queued)
-                                                    ? () => widget.controller
-                                                        .retryMessage(msg)
-                                                    : null,
-                                              ),
+                                                  : null,
+                                              isPlayingVoice: widget
+                                                      .controller
+                                                      .playingVoiceMsgId ==
+                                                  msg.msgId.toLowerCase(),
+                                              onToggleVoice: (msg.status !=
+                                                          ChatMessageStatus
+                                                              .recalled &&
+                                                      msg.audioBytes !=
+                                                          null &&
+                                                      msg.audioBytes!
+                                                          .isNotEmpty)
+                                                  ? () => widget.controller
+                                                      .togglePlayVoice(
+                                                        msg.msgId,
+                                                        msg.audioBytes!,
+                                                      )
+                                                  : null,
+                                              onLongPress: () =>
+                                                  _showMessageActions(
+                                                      context, msg),
+                                              reactions: msgReactions,
+                                              onDoubleTapHeart: msg.status !=
+                                                      ChatMessageStatus
+                                                          .recalled
+                                                  ? () {
+                                                      HapticFeedback
+                                                          .lightImpact();
+                                                      widget.controller
+                                                          .toggleReaction(
+                                                        conversationId: widget
+                                                            .conversationId,
+                                                        isGroup:
+                                                            widget.isGroup,
+                                                        targetMsgId:
+                                                            msg.msgId,
+                                                        emoji: '❤️',
+                                                      );
+                                                    }
+                                                  : null,
+                                              onTapReactionEmoji: (emoji) {
+                                                HapticFeedback
+                                                    .selectionClick();
+                                                widget.controller
+                                                    .toggleReaction(
+                                                  conversationId:
+                                                      widget.conversationId,
+                                                  isGroup: widget.isGroup,
+                                                  targetMsgId: msg.msgId,
+                                                  emoji: emoji,
+                                                );
+                                              },
+                                              onSosQuickReply: msg.kind ==
+                                                      RichMessageKind.sos
+                                                  ? (txt) =>
+                                                      _sendSosQuickReply(
+                                                        msg,
+                                                        txt,
+                                                      )
+                                                  : null,
+                                              onCancelPending: null,
+                                              onRetry: (msg.status ==
+                                                          ChatMessageStatus
+                                                              .failed ||
+                                                      msg.status ==
+                                                          ChatMessageStatus
+                                                              .queued)
+                                                  ? () => widget.controller
+                                                      .retryMessage(msg)
+                                                  : null,
                                             ),
                                         ],
                                         ),
@@ -2206,7 +2300,7 @@ class _ChatScreenState extends State<ChatScreen>
                 left: 0,
                 top: 0,
                 bottom: 0,
-                width: 48,
+                width: 32,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onHorizontalDragStart: (_) {
@@ -2858,7 +2952,7 @@ class _ChatScreenState extends State<ChatScreen>
                       },
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _SheetActionCard(
                       icon: Icons.photo_library_outlined,
@@ -2870,6 +2964,18 @@ class _ChatScreenState extends State<ChatScreen>
                       },
                     ),
                   ),
+                  if (livePeer != null) ...[
+                    const SizedBox(width: 8),
+                    _SheetActionCard(
+                      icon: Icons.bolt_rounded,
+                      label: l10n.nudgeAction,
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        HapticFeedback.heavyImpact();
+                        await widget.controller.sendNudge(livePeer);
+                      },
+                    ),
+                  ],
                 ],
               ),
               if (livePeer != null) ...[
@@ -3024,27 +3130,27 @@ class _TimeSeparatorHeader extends StatelessWidget {
     if (info.isNewDay) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Row(
-          children: [
-            const Expanded(
-              child: Divider(height: 1, color: DrimColors.hairline),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                info.label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: DrimColors.inkMuted,
-                  fontFeatures: DrimType.tabular,
-                ),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xCC14141A),
+              borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+              border: Border.all(
+                color: Colors.white.withAlpha(14),
+                width: 0.6,
               ),
             ),
-            const Expanded(
-              child: Divider(height: 1, color: DrimColors.hairline),
+            child: Text(
+              info.label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: DrimColors.inkSecondary,
+                fontFeatures: DrimType.tabular,
+              ),
             ),
-          ],
+          ),
         ),
       );
     }
@@ -3099,6 +3205,8 @@ class _SystemEventPill extends StatelessWidget {
 }
 
 enum _MsgDragMode { undecided, reply, timestamp }
+
+enum _BodyDragMode { undecided, timestamp, popBack }
 
 /// Horizontal drag recognizer that ignores pointers starting inside the iOS
 /// left-edge back-swipe zone (`dx <= leftEdgeExclusion`), allowing native
@@ -3244,12 +3352,12 @@ class _SwipeableMessageItemState extends State<_SwipeableMessageItem>
   Widget build(BuildContext context) {
     final progress = (_replyOffset / _replyTrigger).clamp(0.0, 1.0);
     return RawGestureDetector(
-      behavior: HitTestBehavior.translucent,
+      behavior: HitTestBehavior.opaque,
       gestures: <Type, GestureRecognizerFactory>{
         _EdgeSafeHorizontalDragRecognizer:
             GestureRecognizerFactoryWithHandlers<
                 _EdgeSafeHorizontalDragRecognizer>(
-          () => _EdgeSafeHorizontalDragRecognizer(leftEdgeExclusion: 36.0),
+          () => _EdgeSafeHorizontalDragRecognizer(leftEdgeExclusion: 32.0),
           (instance) {
             instance
               ..onStart = _onDragStart
@@ -3260,6 +3368,7 @@ class _SwipeableMessageItemState extends State<_SwipeableMessageItem>
         ),
       },
       child: Stack(
+        clipBehavior: Clip.none,
         alignment: Alignment.centerLeft,
         children: [
           if (_replyOffset > 2)
@@ -3395,6 +3504,7 @@ class _ComposerReplyBar extends StatelessWidget {
 class _SwipeRevealMessageRow extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
+  final DrimBubbleStyle bubbleStyle;
   final DrimL10n l10n;
   final String? myNickname;
   final String peerFallbackName;
@@ -3410,8 +3520,16 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final ValueChanged<String>? onTapReactionEmoji;
   final ValueChanged<String>? onSosQuickReply;
   final bool canSwipeReplySelf;
+  final bool canSwipeReplyIncoming;
   final bool reduceMotion;
   final VoidCallback? onSwipeReplySelf;
+  final VoidCallback? onSwipeReplyIncoming;
+  final GestureDragStartCallback? onTimestampDragStart;
+  final GestureDragUpdateCallback? onTimestampDragUpdate;
+  final VoidCallback? onTimestampDragEnd;
+  final GestureDragStartCallback? onPopDragStart;
+  final GestureDragUpdateCallback? onPopDragUpdate;
+  final GestureDragEndCallback? onPopDragEnd;
   final double revealOffset;
   final double maxRevealWidth;
   final bool groupedWithPrev;
@@ -3430,6 +3548,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   const _SwipeRevealMessageRow({
     required this.message,
     required this.finish,
+    this.bubbleStyle = DrimBubbleStyle.matteClassic,
     required this.l10n,
     this.myNickname,
     required this.peerFallbackName,
@@ -3445,8 +3564,16 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.onTapReactionEmoji,
     this.onSosQuickReply,
     this.canSwipeReplySelf = false,
+    this.canSwipeReplyIncoming = false,
     this.reduceMotion = false,
     this.onSwipeReplySelf,
+    this.onSwipeReplyIncoming,
+    this.onTimestampDragStart,
+    this.onTimestampDragUpdate,
+    this.onTimestampDragEnd,
+    this.onPopDragStart,
+    this.onPopDragUpdate,
+    this.onPopDragEnd,
     required this.revealOffset,
     required this.maxRevealWidth,
     required this.groupedWithPrev,
@@ -3501,6 +3628,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       child: _CleanBubbleBody(
         message: message,
         finish: finish,
+        bubbleStyle: bubbleStyle,
+        reduceMotion: reduceMotion,
         l10n: l10n,
         imageProvider: imageProvider,
         groupedWithPrev: hasReply ? false : groupedWithPrev,
@@ -3582,6 +3711,19 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       bubbleCore = _OutgoingBubbleSwipeReply(
         reduceMotion: reduceMotion,
         onSwipeReply: onSwipeReplySelf!,
+        onPopDragStart: onPopDragStart,
+        onPopDragUpdate: onPopDragUpdate,
+        onPopDragEnd: onPopDragEnd,
+        child: bubbleCore,
+      );
+    } else if (!isMe && canSwipeReplyIncoming && onSwipeReplyIncoming != null) {
+      bubbleCore = _SwipeableMessageItem(
+        canReply: true,
+        reduceMotion: reduceMotion,
+        onSwipeReply: onSwipeReplyIncoming!,
+        onTimestampDragStart: onTimestampDragStart ?? (_) {},
+        onTimestampDragUpdate: onTimestampDragUpdate ?? (_) {},
+        onTimestampDragEnd: onTimestampDragEnd ?? () {},
         child: bubbleCore,
       );
     }
@@ -3951,6 +4093,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
 class _CleanBubbleBody extends StatelessWidget {
   final ChatMessage message;
   final DrimFinish finish;
+  final DrimBubbleStyle bubbleStyle;
+  final bool reduceMotion;
   final DrimL10n l10n;
   final ImageProvider? imageProvider;
   final bool groupedWithPrev;
@@ -3964,6 +4108,8 @@ class _CleanBubbleBody extends StatelessWidget {
   const _CleanBubbleBody({
     required this.message,
     required this.finish,
+    this.bubbleStyle = DrimBubbleStyle.matteClassic,
+    this.reduceMotion = false,
     required this.l10n,
     this.imageProvider,
     required this.groupedWithPrev,
@@ -4021,8 +4167,39 @@ class _CleanBubbleBody extends StatelessWidget {
     final isSos = message.kind == RichMessageKind.sos;
     final isPin = message.kind == RichMessageKind.pin;
     final isVoice = message.kind == RichMessageKind.voice;
+    final isNudge = message.kind == RichMessageKind.nudge;
     final hasImage =
         message.imageBytes != null && message.imageBytes!.isNotEmpty;
+
+    // Signature Offline Nudge pill (`⚡`)
+    if (isNudge) {
+      final label = isMe
+          ? l10n.nudgeOutgoingLabel
+          : l10n.nudgeIncomingLabel(message.senderName ?? '');
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: finish.accentMuted,
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+          border: Border.all(color: finish.accent.withAlpha(115), width: 1.0),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.bolt_rounded, size: 17, color: finish.accent),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: finish.accent,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     // Offline Voice Note bubble with animated left-to-right waveform progress
     if (isVoice) {
@@ -4213,57 +4390,62 @@ class _CleanBubbleBody extends StatelessWidget {
       );
     }
 
-    // Borderless organic chat bubble with subtle hairline depth on dark OLED
-    final Color fill = isMe ? finish.bubbleFill : const Color(0xFF1B1B22);
-    final Color textColor = isMe ? finish.bubbleInk : DrimColors.inkPrimary;
-
-    final Widget content = Container(
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width * 0.74,
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: radius,
-        border: isMe
-            ? null
-            : Border.all(color: Colors.white.withAlpha(14), width: 0.65),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (hasImage) ...[
-            GestureDetector(
-              onTap: onTapImage,
-              child: Hero(
-                tag: 'img_${message.msgId}',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
-                    child: Image(
-                      image: imageProvider ?? MemoryImage(message.imageBytes!),
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
+    // Borderless organic chat bubble (with optional Spark Shop bubble style & ornaments on outgoing!)
+    final maxW = MediaQuery.sizeOf(context).width * 0.74;
+    Widget buildInnerContent(Color textColor) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (hasImage) ...[
+              GestureDetector(
+                onTap: onTapImage,
+                child: Hero(
+                  tag: 'img_${message.msgId}',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: Image(
+                        image: imageProvider ?? MemoryImage(message.imageBytes!),
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (message.body.isNotEmpty) const SizedBox(height: 8),
-          ],
-          if (message.body.isNotEmpty)
-            Text(
-              message.body,
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.38,
-                color: textColor,
+              if (message.body.isNotEmpty) const SizedBox(height: 8),
+            ],
+            if (message.body.isNotEmpty)
+              Text(
+                message.body,
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.38,
+                  color: textColor,
+                ),
               ),
+          ],
+        );
+
+    final Widget content = isMe
+        ? DrimBubbleDecorator(
+            style: bubbleStyle,
+            finish: finish,
+            borderRadius: radius,
+            maxWidth: maxW,
+            reduceMotion: reduceMotion,
+            builder: buildInnerContent,
+          )
+        : Container(
+            constraints: BoxConstraints(maxWidth: maxW),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1B1B22),
+              borderRadius: radius,
+              border: Border.all(color: Colors.white.withAlpha(14), width: 0.65),
             ),
-        ],
-      ),
-    );
+            child: buildInnerContent(DrimColors.inkPrimary),
+          );
 
     if (onRetry != null) {
       return GestureDetector(onTap: onRetry, child: content);
@@ -4666,15 +4848,21 @@ class _ChatRecordingInline extends StatelessWidget {
 }
 
 /// Captures leftward drags directly on an outgoing bubble to trigger reply-to-self,
-/// while letting drags on empty space or incoming rows fall through to timestamp reveal.
+/// while forwarding rightward drags to the chat screen's swipe-back-to-Home gesture.
 class _OutgoingBubbleSwipeReply extends StatefulWidget {
   final bool reduceMotion;
   final VoidCallback onSwipeReply;
+  final GestureDragStartCallback? onPopDragStart;
+  final GestureDragUpdateCallback? onPopDragUpdate;
+  final GestureDragEndCallback? onPopDragEnd;
   final Widget child;
 
   const _OutgoingBubbleSwipeReply({
     required this.reduceMotion,
     required this.onSwipeReply,
+    this.onPopDragStart,
+    this.onPopDragUpdate,
+    this.onPopDragEnd,
     required this.child,
   });
 
@@ -4689,6 +4877,7 @@ class _OutgoingBubbleSwipeReplyState extends State<_OutgoingBubbleSwipeReply>
   static const double _maxShift = 64.0;
 
   late final AnimationController _snapBackCtrl;
+  _MsgDragMode _mode = _MsgDragMode.undecided;
   double _accum = 0.0;
   double _shift = 0.0;
   double _snapStart = 0.0;
@@ -4714,12 +4903,34 @@ class _OutgoingBubbleSwipeReplyState extends State<_OutgoingBubbleSwipeReply>
 
   void _onDragStart(DragStartDetails details) {
     _snapBackCtrl.stop();
+    _mode = _MsgDragMode.undecided;
     _accum = _shift;
     _crossedHaptic = false;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    // Only pull left (delta.dx < 0)
+    if (_mode == _MsgDragMode.undecided) {
+      if (details.delta.dx < -0.5) {
+        _mode = _MsgDragMode.reply;
+      } else if (details.delta.dx > 0.5 && widget.onPopDragStart != null) {
+        _mode = _MsgDragMode.timestamp; // reuse enum slot for forwarded swipe-back
+        widget.onPopDragStart!(
+          DragStartDetails(
+            globalPosition: details.globalPosition,
+            localPosition: details.localPosition,
+          ),
+        );
+      } else {
+        return;
+      }
+    }
+
+    if (_mode == _MsgDragMode.timestamp) {
+      widget.onPopDragUpdate?.call(details);
+      return;
+    }
+
+    // Pull left (delta.dx < 0) to reply-to-self
     _accum = (_accum - details.delta.dx).clamp(0.0, 140.0);
     final damped =
         (_maxShift * (1.0 - math.exp(-_accum / 52.0))).clamp(0.0, _maxShift);
@@ -4732,7 +4943,13 @@ class _OutgoingBubbleSwipeReplyState extends State<_OutgoingBubbleSwipeReply>
     setState(() => _shift = damped);
   }
 
-  void _onDragEnd([DragEndDetails? _]) {
+  void _onDragEnd([DragEndDetails? details]) {
+    if (_mode == _MsgDragMode.timestamp) {
+      _mode = _MsgDragMode.undecided;
+      widget.onPopDragEnd?.call(details ?? DragEndDetails());
+      return;
+    }
+    _mode = _MsgDragMode.undecided;
     final triggered = _shift >= _replyTrigger;
     if (triggered) {
       widget.onSwipeReply();

@@ -207,6 +207,8 @@ class ChatMessage {
         return body.isNotEmpty ? body : 'เปลี่ยนชื่อกลุ่มแล้ว';
       case RichMessageKind.reaction:
         return '';
+      case RichMessageKind.nudge:
+        return '⚡ สะกิด';
       case RichMessageKind.system:
         return body;
       case RichMessageKind.readReceipt:

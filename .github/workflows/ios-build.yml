@@ -237,6 +237,9 @@ jobs:
           capture_screen "real_ios_7_profile"
           capture_screen "real_ios_8_chat_send_btn"
           capture_screen "real_ios_9_spark_shop"
+          capture_screen "real_ios_10_permissions"
+          capture_screen "real_ios_11_shop_bubbles"
+          capture_screen "real_ios_12_shop_walls"
 
           xcrun simctl shutdown "$UDID" || true
 

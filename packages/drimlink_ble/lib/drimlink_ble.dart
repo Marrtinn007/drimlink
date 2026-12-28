@@ -597,4 +597,60 @@ class DrimLinkBle {
       return false;
     }
   }
+
+  // MARK: - First-Launch Permission Setup Bridge
+
+  /// Returns current native permission states: `'granted' | 'denied' | 'notDetermined'`
+  /// for keys: `'bluetooth'`, `'notifications'`, `'photos'`, `'camera'`, `'microphone'`.
+  Future<Map<String, String>> getPermissionsStatus() async {
+    try {
+      final raw = await _methods
+          .invokeMapMethod<String, dynamic>('getPermissionsStatus');
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry(k, v?.toString() ?? 'notDetermined'));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<String> requestBluetoothPermission() async {
+    try {
+      return (await _methods.invokeMethod<String>(
+            'requestBluetoothPermission',
+          )) ??
+          'notDetermined';
+    } catch (_) {
+      return 'denied';
+    }
+  }
+
+  Future<String> requestCameraPermission() async {
+    try {
+      return (await _methods.invokeMethod<String>(
+            'requestCameraPermission',
+          )) ??
+          'denied';
+    } catch (_) {
+      return 'denied';
+    }
+  }
+
+  Future<String> requestMicrophonePermission() async {
+    try {
+      return (await _methods.invokeMethod<String>(
+            'requestMicrophonePermission',
+          )) ??
+          'denied';
+    } catch (_) {
+      return 'denied';
+    }
+  }
+
+  Future<bool> openAppSettings() async {
+    try {
+      return (await _methods.invokeMethod<bool>('openAppSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

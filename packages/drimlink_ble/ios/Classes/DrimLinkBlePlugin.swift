@@ -815,6 +815,132 @@ public class DrimLinkBlePlugin: NSObject,
         }
       }
 
+    // MARK: - First-Launch Permissions Status & Requests
+
+    case "getPermissionsStatus":
+      let btStatus: String = {
+        switch CBManager.authorization {
+        case .allowedAlways: return "granted"
+        case .denied, .restricted: return "denied"
+        case .notDetermined: return "notDetermined"
+        @unknown default: return "notDetermined"
+        }
+      }()
+      let photoStatus: String = {
+        let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        switch s {
+        case .authorized, .limited: return "granted"
+        case .denied, .restricted: return "denied"
+        case .notDetermined: return "notDetermined"
+        @unknown default: return "notDetermined"
+        }
+      }()
+      let camStatus: String = {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return "granted"
+        case .denied, .restricted: return "denied"
+        case .notDetermined: return "notDetermined"
+        @unknown default: return "notDetermined"
+        }
+      }()
+      let micStatus: String = {
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted: return "granted"
+        case .denied: return "denied"
+        case .undetermined: return "notDetermined"
+        @unknown default: return "notDetermined"
+        }
+      }()
+      UNUserNotificationCenter.current().getNotificationSettings { settings in
+        let notifStatus: String
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: notifStatus = "granted"
+        case .denied: notifStatus = "denied"
+        case .notDetermined: notifStatus = "notDetermined"
+        @unknown default: notifStatus = "notDetermined"
+        }
+        DispatchQueue.main.async {
+          result([
+            "bluetooth": btStatus,
+            "notifications": notifStatus,
+            "photos": photoStatus,
+            "camera": camStatus,
+            "microphone": micStatus
+          ])
+        }
+      }
+
+    case "requestBluetoothPermission":
+      let auth = CBManager.authorization
+      if auth == .allowedAlways {
+        result("granted")
+        return
+      }
+      if auth == .denied || auth == .restricted {
+        result("denied")
+        return
+      }
+      // Instantiate CBCentralManager to trigger the native iOS Bluetooth permission dialog
+      if centralManager == nil {
+        centralManager = CBCentralManager(
+          delegate: self,
+          queue: nil,
+          options: [CBCentralManagerOptionShowPowerAlertKey: true]
+        )
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        switch CBManager.authorization {
+        case .allowedAlways: result("granted")
+        case .denied, .restricted: result("denied")
+        default: result("notDetermined")
+        }
+      }
+
+    case "requestCameraPermission":
+      let current = AVCaptureDevice.authorizationStatus(for: .video)
+      if current == .authorized {
+        result("granted")
+        return
+      }
+      if current == .denied || current == .restricted {
+        result("denied")
+        return
+      }
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async {
+          result(granted ? "granted" : "denied")
+        }
+      }
+
+    case "requestMicrophonePermission":
+      let current = AVAudioSession.sharedInstance().recordPermission
+      if current == .granted {
+        result("granted")
+        return
+      }
+      if current == .denied {
+        result("denied")
+        return
+      }
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        DispatchQueue.main.async {
+          result(granted ? "granted" : "denied")
+        }
+      }
+
+    case "openAppSettings":
+      DispatchQueue.main.async {
+        guard let url = URL(string: UIApplication.openSettingsURLString),
+              UIApplication.shared.canOpenURL(url)
+        else {
+          result(false)
+          return
+        }
+        UIApplication.shared.open(url, options: [:]) { ok in
+          result(ok)
+        }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }

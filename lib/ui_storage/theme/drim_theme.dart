@@ -144,6 +144,22 @@ enum DrimQrStyle {
     assetPath: 'assets/shop/qr_crimson_carbon.png',
     borderColor: Color(0x66FF5A47),
     badgeTint: Color(0xFFFF5A47),
+  ),
+  goldDeco(
+    id: 'gold_deco',
+    label: 'Gold Edition',
+    sparkCost: 25,
+    assetPath: null,
+    borderColor: Color(0x88F59E0B),
+    badgeTint: Color(0xFFFDE047),
+  ),
+  holoMatrix(
+    id: 'holo_matrix',
+    label: 'Holo Prism',
+    sparkCost: 30,
+    assetPath: 'assets/shop/qr_aurora_prism.png',
+    borderColor: Color(0x88C8FF2E),
+    badgeTint: Color(0xFFC8FF2E),
   );
 
   final String id;
@@ -172,53 +188,102 @@ enum DrimQrStyle {
   }
 }
 
-/// Minimalist glowing avatar ring frames unlocked in the Drim Spark Shop.
+/// Avatar frames & out-of-frame animated decorations (Discord Nitro / TikTok Live inspired).
 enum DrimAvatarFrame {
   none(
     id: 'none',
     label: 'Clean',
     sparkCost: 0,
+    isAnimated: false,
     colors: [],
   ),
   voltHalo(
     id: 'volt_halo',
     label: 'Volt Halo',
     sparkCost: 10,
+    isAnimated: true,
     colors: [Color(0xFFC8FF2E), Color(0xFF34D399)],
   ),
   cobaltPulse(
     id: 'cobalt_pulse',
     label: 'Cobalt Pulse',
     sparkCost: 12,
+    isAnimated: false,
     colors: [Color(0xFF38BDF8), Color(0xFF0A84FF)],
   ),
   infraredRing(
     id: 'infrared_ring',
     label: 'Infrared Ring',
     sparkCost: 15,
+    isAnimated: false,
     colors: [Color(0xFFFF5A47), Color(0xFFF59E0B)],
   ),
   goldCrown(
     id: 'gold_crown',
     label: 'Gold Crown',
     sparkCost: 20,
+    isAnimated: true,
     colors: [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFEA580C)],
   ),
   prismEdge(
     id: 'prism_edge',
     label: 'Prism Edge',
-    sparkCost: 25,
+    sparkCost: 22,
+    isAnimated: true,
     colors: [
       Color(0xFFC8FF2E),
       Color(0xFF0A84FF),
       Color(0xFFA855F7),
       Color(0xFFFF5A47),
     ],
+  ),
+  cyberHorns(
+    id: 'cyber_horns',
+    label: 'Cyber Horns',
+    sparkCost: 25,
+    isAnimated: true,
+    colors: [Color(0xFFEC4899), Color(0xFFA855F7), Color(0xFF6366F1)],
+  ),
+  catEarsNeon(
+    id: 'cat_ears_neon',
+    label: 'Neon Ears',
+    sparkCost: 25,
+    isAnimated: true,
+    colors: [Color(0xFF22D3EE), Color(0xFFC8FF2E)],
+  ),
+  angelHalo(
+    id: 'angel_halo',
+    label: 'Angel Halo',
+    sparkCost: 30,
+    isAnimated: true,
+    colors: [Color(0xFFFEF08A), Color(0xFFFFFFFF), Color(0xFF93C5FD)],
+  ),
+  flameAura(
+    id: 'flame_aura',
+    label: 'Flame Aura',
+    sparkCost: 30,
+    isAnimated: true,
+    colors: [Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFDE047)],
+  ),
+  orbitStars(
+    id: 'orbit_stars',
+    label: 'Star Orbit',
+    sparkCost: 35,
+    isAnimated: true,
+    colors: [Color(0xFF818CF8), Color(0xFF38BDF8), Color(0xFFC084FC)],
+  ),
+  sakuraDrift(
+    id: 'sakura_drift',
+    label: 'Sakura Drift',
+    sparkCost: 35,
+    isAnimated: true,
+    colors: [Color(0xFFF9A8D4), Color(0xFFF472B6), Color(0xFFFDE68A)],
   );
 
   final String id;
   final String label;
   final int sparkCost;
+  final bool isAnimated;
   final List<Color> colors;
 
   String get shopKey => 'frame:$id';
@@ -227,6 +292,7 @@ enum DrimAvatarFrame {
     required this.id,
     required this.label,
     required this.sparkCost,
+    required this.isAnimated,
     required this.colors,
   });
 
@@ -235,6 +301,173 @@ enum DrimAvatarFrame {
       if (f.id == raw) return f;
     }
     return DrimAvatarFrame.none;
+  }
+}
+
+/// Decorative chat message bubble frames with patterns, animated shimmer, and
+/// out-of-frame ornaments (TikTok / Discord style).
+enum DrimBubbleStyle {
+  matteClassic(
+    id: 'classic',
+    label: 'Matte Classic',
+    sparkCost: 0,
+    isAnimated: false,
+    previewTint: Color(0xFFF5F5F7),
+  ),
+  neonOutline(
+    id: 'neon_outline',
+    label: 'Neon Outline',
+    sparkCost: 10,
+    isAnimated: false,
+    previewTint: Color(0xFFC8FF2E),
+  ),
+  cyberCircuit(
+    id: 'cyber_circuit',
+    label: 'Cyber Circuit',
+    sparkCost: 15,
+    isAnimated: false,
+    previewTint: Color(0xFF38BDF8),
+  ),
+  holoShimmer(
+    id: 'holo_shimmer',
+    label: 'Holo Shimmer',
+    sparkCost: 18,
+    isAnimated: true,
+    previewTint: Color(0xFFA855F7),
+  ),
+  ribbonHeart(
+    id: 'ribbon_heart',
+    label: 'Ribbon Pop',
+    sparkCost: 20,
+    isAnimated: true,
+    previewTint: Color(0xFFF472B6),
+  ),
+  catEarFrame(
+    id: 'cat_ear_frame',
+    label: 'Neko Bubble',
+    sparkCost: 22,
+    isAnimated: false,
+    previewTint: Color(0xFF22D3EE),
+  ),
+  crownVip(
+    id: 'crown_vip',
+    label: 'Crown VIP',
+    sparkCost: 25,
+    isAnimated: true,
+    previewTint: Color(0xFFFDE047),
+  ),
+  starlightCosmic(
+    id: 'starlight_cosmic',
+    label: 'Starlight',
+    sparkCost: 30,
+    isAnimated: true,
+    previewTint: Color(0xFF818CF8),
+  );
+
+  final String id;
+  final String label;
+  final int sparkCost;
+  final bool isAnimated;
+  final Color previewTint;
+
+  String get shopKey => 'bubble:$id';
+
+  const DrimBubbleStyle({
+    required this.id,
+    required this.label,
+    required this.sparkCost,
+    required this.isAnimated,
+    required this.previewTint,
+  });
+
+  static DrimBubbleStyle fromId(String? raw) {
+    for (final s in DrimBubbleStyle.values) {
+      if (s.id == raw) return s;
+    }
+    return DrimBubbleStyle.matteClassic;
+  }
+}
+
+/// Matte OLED & Animated Chat Wallpapers unlocked in the Drim Spark Shop.
+enum DrimChatWallpaper {
+  pureOled(
+    id: 'pure_oled',
+    label: 'Pure OLED',
+    sparkCost: 0,
+    isAnimated: false,
+    swatch: Color(0xFF0A0A0D),
+  ),
+  topoMesh(
+    id: 'topo_mesh',
+    label: 'Topo Contour',
+    sparkCost: 10,
+    isAnimated: false,
+    swatch: Color(0xFF1F2B1A),
+  ),
+  starfieldDrift(
+    id: 'starfield',
+    label: 'Starfield',
+    sparkCost: 15,
+    isAnimated: true,
+    swatch: Color(0xFF14182C),
+  ),
+  cyberGrid(
+    id: 'cyber_grid',
+    label: 'Cyber Grid',
+    sparkCost: 15,
+    isAnimated: false,
+    swatch: Color(0xFF102230),
+  ),
+  auroraNight(
+    id: 'aurora_night',
+    label: 'Aurora Night',
+    sparkCost: 20,
+    isAnimated: true,
+    swatch: Color(0xFF1A1433),
+  ),
+  neonRain(
+    id: 'neon_rain',
+    label: 'Neon Rain',
+    sparkCost: 20,
+    isAnimated: true,
+    swatch: Color(0xFF0F2129),
+  ),
+  sakuraNight(
+    id: 'sakura_night',
+    label: 'Sakura Night',
+    sparkCost: 25,
+    isAnimated: true,
+    swatch: Color(0xFF281320),
+  ),
+  hexMatrix(
+    id: 'hex_matrix',
+    label: 'Hex Matrix',
+    sparkCost: 25,
+    isAnimated: false,
+    swatch: Color(0xFF142420),
+  );
+
+  final String id;
+  final String label;
+  final int sparkCost;
+  final bool isAnimated;
+  final Color swatch;
+
+  String get shopKey => 'wall:$id';
+
+  const DrimChatWallpaper({
+    required this.id,
+    required this.label,
+    required this.sparkCost,
+    required this.isAnimated,
+    required this.swatch,
+  });
+
+  static DrimChatWallpaper fromId(String? raw) {
+    for (final w in DrimChatWallpaper.values) {
+      if (w.id == raw) return w;
+    }
+    return DrimChatWallpaper.pureOled;
   }
 }
 

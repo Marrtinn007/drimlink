@@ -9,6 +9,8 @@ import 'package:drimlink/identity_crypto/key_storage.dart';
 import 'package:drimlink/mesh_router/mesh_router_service.dart';
 import 'package:drimlink/ui_storage/controller/notification_policy.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
+import 'package:drimlink/ui_storage/widgets/drim_chat_cosmetics.dart';
+import 'package:drimlink/ui_storage/widgets/drim_launch_intro.dart';
 import 'package:drimlink/ui_storage/widgets/drim_primitives.dart';
 
 void main() {
@@ -184,6 +186,96 @@ void main() {
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.byType(DrimAvatar), findsOneWidget);
       expect(find.byType(DrimRadarBreathingRipple), findsOneWidget);
+    });
+
+    testWidgets('DrimLaunchIntroOverlay plays Netflix-style intro and invokes onFinished', (
+      tester,
+    ) async {
+      var finished = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DrimLaunchIntroOverlay(
+            accent: DrimFinish.voltField.accent,
+            reduceMotion: false,
+            onFinished: () => finished = true,
+          ),
+        ),
+      );
+      expect(find.text('DRIMLINK'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(finished, isFalse);
+      await tester.pumpAndSettle();
+      expect(finished, isTrue);
+    });
+
+    testWidgets('All 12 Avatar Frames, 8 Bubble Styles, and 8 Wallpapers render with zero errors', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DrimTheme.build(DrimFinish.voltField),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      for (final frame in DrimAvatarFrame.values)
+                        DrimAvatar(
+                          label: 'M',
+                          size: 54,
+                          showOnlineDot: true,
+                          finish: DrimFinish.voltField,
+                          frame: frame,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final bubble in DrimBubbleStyle.values)
+                        DrimBubbleDecorator(
+                          style: bubble,
+                          finish: DrimFinish.voltField,
+                          borderRadius: BorderRadius.circular(20),
+                          maxWidth: 180,
+                          builder: (c) => Text(
+                            bubble.label,
+                            style: TextStyle(color: c),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  for (final wall in DrimChatWallpaper.values)
+                    SizedBox(
+                      width: 140,
+                      height: 80,
+                      child: DrimChatWallpaperBackdrop(
+                        wallpaper: wall,
+                        accent: DrimFinish.voltField.accent,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(find.byType(DrimAvatar), findsNWidgets(DrimAvatarFrame.values.length));
+      expect(
+        find.byType(DrimBubbleDecorator),
+        findsNWidgets(DrimBubbleStyle.values.length),
+      );
+      expect(
+        find.byType(DrimChatWallpaperBackdrop),
+        findsNWidgets(DrimChatWallpaper.values.length),
+      );
     });
   });
 }

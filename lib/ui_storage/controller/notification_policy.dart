@@ -59,6 +59,7 @@ class NotificationDecisionEngine {
       case RichMessageKind.voice:
       case RichMessageKind.pin:
       case RichMessageKind.sos:
+      case RichMessageKind.nudge:
       case RichMessageKind.groupJoin:
       case RichMessageKind.groupDisband:
         break;
@@ -66,7 +67,7 @@ class NotificationDecisionEngine {
 
     final isGroup = incoming.groupId != null;
     final convId = (incoming.groupId ?? incoming.senderUserId).toLowerCase();
-    final isSos = env.kind == RichMessageKind.sos;
+    final isSos = env.kind == RichMessageKind.sos || env.kind == RichMessageKind.nudge;
 
     if (hidePreviews) {
       return LocalNotificationPayload(
@@ -120,6 +121,10 @@ class NotificationDecisionEngine {
         body = isThai
             ? 'หัวกลุ่มได้ยุบกลุ่มนี้แล้ว'
             : 'The owner disbanded this group';
+      case RichMessageKind.nudge:
+        body = isThai
+            ? '⚡ $resolvedSenderName สะกิดเรียกคุณ!'
+            : '⚡ $resolvedSenderName nudged you!';
       case RichMessageKind.text:
         body = '$prefix${env.text}';
       default:

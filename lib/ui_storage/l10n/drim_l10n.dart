@@ -650,9 +650,12 @@ class DrimL10n {
   // Drim Spark Shop
   String get sparkShopTitle => t('Spark Shop', 'ร้านค้า Drim Spark');
   String get sparkShopCta => t('Shop', 'ร้านค้า');
-  String get sparkShopTabThemes => t('Themes', 'ธีมแชท');
+  String get sparkShopTabThemes => t('Themes', 'ธีมสี');
   String get sparkShopTabQr => t('QR Cards', 'การ์ด QR');
   String get sparkShopTabFrames => t('Frames', 'กรอบโปรไฟล์');
+  String get sparkShopTabBubbles => t('Bubbles', 'กรอบข้อความ');
+  String get sparkShopTabWallpapers => t('Wallpapers', 'พื้นหลังแชท');
+  String get sparkAnimatedTag => t('Live', 'ขยับได้');
   String get sparkFree => t('Free', 'ฟรี');
   String get sparkEquipped => t('Equipped', 'ใช้งานอยู่');
   String get sparkOwned => t('Owned', 'มีแล้ว');
@@ -664,6 +667,64 @@ class DrimL10n {
       );
   String sparkUnlockedToast(String name) =>
       isThai ? 'ปลดล็อกและใช้งาน "$name" แล้ว' : 'Unlocked & equipped "$name"';
+
+  // ---- First-Launch Permissions Setup ----
+  String get permSetupTitle => t('Allow permissions', 'อนุญาตการเข้าถึง');
+  String get permSetupSubtitle => t(
+        'Turn on each switch so DrimLink can discover nearby friends, alert you offline, and share photos or voice notes.',
+        'เปิดสวิตช์แต่ละรายการเพื่อให้ DrimLink ค้นหาเพื่อนใกล้ตัว แจ้งเตือนแบบออฟไลน์ และส่งรูปหรือข้อความเสียงได้ครบ',
+      );
+  String permProgressCount(int granted, int total) =>
+      isThai ? 'อนุญาตแล้ว $granted/$total' : '$granted/$total allowed';
+  String get permBluetoothTitle => t('Bluetooth', 'บลูทูธ (Bluetooth)');
+  String get permBluetoothSub => t(
+        'Required to discover nearby friends and chat offline',
+        'จำเป็นสำหรับค้นหาเพื่อนใกล้ตัวและส่งข้อความออฟไลน์',
+      );
+  String get permNotifTitle => t('Notifications', 'การแจ้งเตือน');
+  String get permNotifSub => t(
+        'Deliver offline message & SOS alerts on the lock screen',
+        'เด้งแจ้งเตือนข้อความและ SOS บนหน้าจอล็อก',
+      );
+  String get permPhotosTitle => t('Photos', 'คลังรูปภาพ');
+  String get permPhotosSub => t(
+        'Pick profile pictures and send encrypted photos',
+        'เลือกรูปโปรไฟล์และส่งรูปภาพเข้ารหัสในแชท',
+      );
+  String get permCameraTitle => t('Camera', 'กล้องถ่ายรูป');
+  String get permCameraSub => t(
+        'Scan friend & group QR passes and take photos',
+        'สแกน QR เพื่อน/กลุ่ม และถ่ายรูปส่งในแชท',
+      );
+  String get permMicTitle => t('Microphone', 'ไมโครโฟน');
+  String get permMicSub => t(
+        'Record encrypted offline voice messages',
+        'อัดข้อความเสียงแบบออฟไลน์',
+      );
+  String get permDeniedHint => t(
+        'Not allowed · Tap to open Settings',
+        'ไม่ได้รับอนุญาต · แตะเพื่อเปิดการตั้งค่า',
+      );
+  String get permEnableAllHint => t(
+        'Allow all items above to continue',
+        'กรุณาเปิดอนุญาตให้ครบทุกรายการเพื่อไปต่อ',
+      );
+  String get permContinueCta => t('Continue', 'ไปต่อ');
+
+  // ---- Signature Status & Offline Nudge ----
+  String get signalStatusPlaceholder => t('Set live status…', 'ตั้งสถานะสั้นๆ…');
+  String get signalStatusDialogTitle => t('Live offline status', 'สถานะออฟไลน์ของคุณ');
+  String get signalStatusDialogHint =>
+      t('e.g. Front row 🎸 or Gate B', 'เช่น อยู่หน้าเวทีซ้าย 🎸 หรือ รอหน้าประตู 2');
+  String get signalStatusClear => t('Clear', 'ล้างสถานะ');
+  String get nudgeAction => t('Nudge', 'สะกิด');
+  String nudgeSentToast(String name) =>
+      isThai ? '⚡ สะกิด $name แล้ว' : '⚡ Nudged $name';
+  String nudgeReceivedBanner(String name) =>
+      isThai ? '⚡ $name สะกิดเรียกคุณ!' : '⚡ $name nudged you!';
+  String get nudgeOutgoingLabel => t('You nudged', 'คุณสะกิดเรียก');
+  String nudgeIncomingLabel(String name) =>
+      isThai ? '$name สะกิดเรียกคุณ' : '$name nudged you';
 }
 
 class _DrimL10nDelegate extends LocalizationsDelegate<DrimL10n> {

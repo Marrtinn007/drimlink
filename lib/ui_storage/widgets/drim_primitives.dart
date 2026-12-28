@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/drim_theme.dart';
+import 'drim_avatar_decorations.dart';
 
 /// Tactile press wrapper respecting iOS 44pt touch target & Reduced Motion.
 class DrimTouchable extends StatefulWidget {
@@ -122,32 +123,83 @@ class _DrimBrandMarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    final stroke = (w * 0.105).clamp(1.8, 4.5);
+    const bg = Color(0xFF0B0B0F);
+    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
 
-    final linkPaint = Paint()
+    canvas.save();
+    canvas.translate(w * 0.476, w * 0.524);
+    canvas.rotate(-math.pi / 4);
+
+    final stroke = (w * 0.052).clamp(2.0, 26.0);
+    final cutStroke = stroke * 1.85;
+    final len = w * 0.365;
+    final h = w * 0.197;
+    final off = w * 0.116;
+
+    final leftR = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(-off, 0), width: len, height: h),
+      Radius.circular(h / 2),
+    );
+    final rightR = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(off, 0), width: len, height: h),
+      Radius.circular(h / 2),
+    );
+
+    final fgPaint = Paint()
       ..color = DrimColors.inkPrimary
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
-    final r1 = RRect.fromRectAndRadius(
-      Rect.fromLTWH(w * 0.08, w * 0.24, w * 0.54, w * 0.34),
-      Radius.circular(w * 0.17),
+    final cutPaint = Paint()
+      ..color = bg
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = cutStroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawRRect(leftR, fgPaint);
+    canvas.drawRRect(rightR, fgPaint);
+
+    // Top half: left link weaves OVER right link
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(-w, -w, w * 2, w));
+    canvas.drawRRect(leftR, cutPaint);
+    canvas.drawRRect(leftR, fgPaint);
+    canvas.restore();
+
+    // Bottom half: right link weaves OVER left link
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(-w, 0, w * 2, w));
+    canvas.drawRRect(rightR, cutPaint);
+    canvas.drawRRect(rightR, fgPaint);
+    canvas.restore();
+
+    // Wireless mesh wave arc
+    final arcCx = off + (len / 2) - (h / 2);
+    final arcR = (h / 2) + w * 0.082;
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(arcCx, 0), radius: arcR),
+      -1.08,
+      2.16,
+      false,
+      Paint()
+        ..color = DrimColors.inkPrimary
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke * 0.84
+        ..strokeCap = StrokeCap.round,
     );
-    final r2 = RRect.fromRectAndRadius(
-      Rect.fromLTWH(w * 0.38, w * 0.42, w * 0.54, w * 0.34),
-      Radius.circular(w * 0.17),
-    );
 
-    canvas.drawRRect(r1, linkPaint);
-    canvas.drawRRect(r2, linkPaint);
-
-    final dotPaint = Paint()..color = accent;
+    // Signature Volt Spark dot
+    final dotCx = -off - (len / 2) + (h / 2) + w * 0.005;
     canvas.drawCircle(
-      Offset(w * 0.50, w * 0.50),
-      (w * 0.105).clamp(2.2, 5.0),
-      dotPaint,
+      Offset(dotCx, 0),
+      w * 0.039,
+      Paint()..color = accent,
     );
+
+    canvas.restore();
   }
 
   @override
@@ -229,24 +281,11 @@ class DrimAvatar extends StatelessWidget {
     );
 
     final Widget circle = hasFrame
-        ? Container(
-            width: size,
-            height: size,
-            padding: EdgeInsets.all(ringStroke),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: SweepGradient(
-                colors: [...frame.colors, frame.colors.first],
-              ),
-            ),
-            child: Container(
-              padding: EdgeInsets.all(innerGap),
-              decoration: BoxDecoration(
-                color: onlineDotCutout,
-                shape: BoxShape.circle,
-              ),
-              child: coreCircle,
-            ),
+        ? DrimAvatarFrameRing(
+            frame: frame,
+            size: size,
+            cutoutColor: onlineDotCutout,
+            child: coreCircle,
           )
         : coreCircle;
 
@@ -1367,15 +1406,34 @@ class _RadarRipplePainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height / 2);
     final maxR = (size.width / 2) - 10.0;
     const minR = 30.0;
+
+    // Signature slow rotating radar sweep cone (subtle atmospheric beam)
+    final sweepAngle = progress * math.pi * 2.0;
+    final sweepRect = Rect.fromCircle(center: center, radius: maxR);
+    final sweepPaint = Paint()
+      ..shader = SweepGradient(
+        startAngle: 0.0,
+        endAngle: math.pi * 0.42,
+        colors: [
+          Colors.transparent,
+          accent.withAlpha(14),
+          accent.withAlpha(34),
+        ],
+        stops: const [0.0, 0.72, 1.0],
+        transform: GradientRotation(sweepAngle),
+      ).createShader(sweepRect);
+    canvas.drawCircle(center, maxR, sweepPaint);
+
+    // Expanding breathing ripple rings
     for (var i = 0; i < 2; i++) {
       final t = (progress + i * 0.5) % 1.0;
       final eased = Curves.easeOut.transform(t);
       final radius = minR + (maxR - minR) * eased;
-      final alpha = ((1.0 - t) * (1.0 - t) * 46).round().clamp(0, 48);
+      final alpha = ((1.0 - t) * (1.0 - t) * 44).round().clamp(0, 46);
       if (alpha <= 0) continue;
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
+        ..strokeWidth = 1.35
         ..color = accent.withAlpha(alpha);
       canvas.drawCircle(center, radius, paint);
     }
