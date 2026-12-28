@@ -3032,108 +3032,130 @@ class _FinishPreviewCard extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: DrimTokens.microFast,
-        padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: DrimColors.surface,
+          color: finish.surfaceColor,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: selected ? finish.accent : Colors.transparent,
-            width: 1.6,
+            color: selected ? finish.accent : DrimColors.hairline,
+            width: selected ? 1.6 : 0.8,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Miniature live incoming + outgoing bubble preview
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: DrimColors.surfaceRaised,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  l10n.finishPreviewIncoming,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: DrimColors.inkPrimary,
-                  ),
-                ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16.5),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DrimThemeAtmosphere(
+                finish: finish,
+                compact: true,
+                intensity: 1.0,
               ),
-            ),
-            const SizedBox(height: 5),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: finish.bubbleFill,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  l10n.finishPreviewOutgoing,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: finish.bubbleInk,
-                  ),
-                ),
-              ),
-            ),
-            const Spacer(),
-            Row(
-              children: [
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: finish.accent,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    finish.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: DrimColors.inkPrimary,
-                    ),
-                  ),
-                ),
-                if (selected)
-                  Icon(
-                    Icons.check_circle_rounded,
-                    size: 16,
-                    color: finish.accent,
-                  )
-                else if (!unlocked)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: DrimColors.surfaceRaised,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '${finish.sparkCost}⚡',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: DrimColors.inkSecondary,
-                        fontFeatures: DrimType.tabular,
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: finish.surfaceRaisedColor.withAlpha(235),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          l10n.finishPreviewIncoming,
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: DrimColors.inkPrimary,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ],
+                    const SizedBox(height: 5),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: finish.bubbleFill,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          l10n.finishPreviewOutgoing,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: finish.bubbleInk,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Row(
+                      children: [
+                        Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: finish.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            finish.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: DrimColors.inkPrimary,
+                            ),
+                          ),
+                        ),
+                        if (selected)
+                          Icon(
+                            Icons.check_circle_rounded,
+                            size: 16,
+                            color: finish.accent,
+                          )
+                        else if (!unlocked)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: finish.surfaceRaisedColor.withAlpha(235),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${finish.sparkCost}⚡',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: DrimColors.inkSecondary,
+                                fontFeatures: DrimType.tabular,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
