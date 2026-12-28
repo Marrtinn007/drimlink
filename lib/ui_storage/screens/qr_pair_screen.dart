@@ -330,6 +330,10 @@ class _QrPairScreenState extends State<QrPairScreen> {
     required String qrUri,
     required double gutter,
   }) {
+    final qrStyle = widget.controller.activeQrStyle;
+    final avatarFrame =
+        isGroup ? DrimAvatarFrame.none : widget.controller.activeAvatarFrame;
+
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
@@ -338,105 +342,155 @@ class _QrPairScreenState extends State<QrPairScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Apple Wallet-style Backstage Pass (clean matte OLED)
+              // Apple Wallet-style Backstage Pass (matte OLED + optional Spark Shop card art)
               RepaintBoundary(
                 key: _qrCardKey,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF131318),
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                  child: Column(
-                    children: [
-                      // Lanyard cutout slot
-                      Container(
-                        width: 48,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF131318),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                        color: qrStyle.borderColor,
+                        width: qrStyle.assetPath != null ? 1.2 : 0.8,
                       ),
-                      const SizedBox(height: 22),
-                      DrimAvatar(
-                        label: title,
-                        avatarBytes: avatarBytes,
-                        size: 56,
-                        finish: finish,
-                        isGroup: isGroup,
-                      ),
-                      const SizedBox(height: 11),
-                      Text(
-                        title,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
-                          color: DrimColors.inkPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isGroup ? l10n.qrGroupLabel : l10n.qrPersonalLabel,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: DrimColors.inkMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: QrImageView(
-                              data: qrUri,
-                              version: QrVersions.auto,
-                              size: 206,
-                              gapless: true,
-                              errorCorrectionLevel: QrErrorCorrectLevel.H,
+                    ),
+                    child: Stack(
+                      children: [
+                        if (qrStyle.assetPath != null)
+                          Positioned.fill(
+                            child: Image.asset(
+                              qrStyle.assetPath!,
+                              fit: BoxFit.cover,
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                            child: DrimBrandMark(size: 32, accent: finish.accent),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      Row(
-                        children: [
-                          for (var i = 0; i < 18; i++)
-                            Expanded(
-                              child: Container(
-                                height: 1,
-                                margin: const EdgeInsets.symmetric(horizontal: 2),
-                                color: Colors.white.withAlpha(24),
+                        if (qrStyle.assetPath != null)
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.black.withAlpha(70),
+                                    Colors.black.withAlpha(32),
+                                    Colors.black.withAlpha(110),
+                                  ],
+                                ),
                               ),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'DrimLink',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.4,
-                          color: DrimColors.inkMuted,
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                          child: Column(
+                            children: [
+                              // Lanyard cutout slot
+                              Container(
+                                width: 48,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: Colors.black,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                              const SizedBox(height: 22),
+                              DrimAvatar(
+                                label: title,
+                                avatarBytes: avatarBytes,
+                                size: 58,
+                                onlineDotCutout: const Color(0xFF131318),
+                                finish: finish,
+                                frame: avatarFrame,
+                                isGroup: isGroup,
+                              ),
+                              const SizedBox(height: 11),
+                              Text(
+                                title,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isGroup
+                                    ? l10n.qrGroupLabel
+                                    : l10n.qrPersonalLabel,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: DrimColors.inkSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: QrImageView(
+                                      data: qrUri,
+                                      version: QrVersions.auto,
+                                      size: 206,
+                                      gapless: true,
+                                      errorCorrectionLevel:
+                                          QrErrorCorrectLevel.H,
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: DrimBrandMark(
+                                      size: 32,
+                                      accent: finish.accent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 20),
+                              Row(
+                                children: [
+                                  for (var i = 0; i < 18; i++)
+                                    Expanded(
+                                      child: Container(
+                                        height: 1,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 2,
+                                        ),
+                                        color: Colors.white.withAlpha(28),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                qrStyle.assetPath != null
+                                    ? 'DrimLink · ${qrStyle.label}'
+                                    : 'DrimLink',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.4,
+                                  color: qrStyle.assetPath != null
+                                      ? qrStyle.badgeTint
+                                      : DrimColors.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

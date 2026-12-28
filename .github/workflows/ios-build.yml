@@ -92,6 +92,7 @@ jobs:
           set_plist_string "NSPhotoLibraryUsageDescription" "DrimLink accesses photos you select to set your profile picture or send encrypted images over Bluetooth."
           set_plist_string "NSPhotoLibraryAddUsageDescription" "DrimLink saves photos and QR passes to your Photo Library when you tap Save."
           set_plist_string "NSMicrophoneUsageDescription" "DrimLink uses the microphone to record offline encrypted voice messages."
+          set_plist_string "NSFaceIDUsageDescription" "DrimLink uses Face ID to unlock your encrypted offline chats."
           set_plist_string "NSLocalNetworkUsageDescription" "DrimLink uses local peer-to-peer Wi-Fi to transfer high-resolution photos and voice notes offline without internet."
 
           # Ensure NSBonjourServices includes _drimlink._tcp for MultipeerConnectivity P2P Wi-Fi Burst
@@ -235,6 +236,7 @@ jobs:
           capture_screen "real_ios_6_group_chat"
           capture_screen "real_ios_7_profile"
           capture_screen "real_ios_8_chat_send_btn"
+          capture_screen "real_ios_9_spark_shop"
 
           xcrun simctl shutdown "$UDID" || true
 

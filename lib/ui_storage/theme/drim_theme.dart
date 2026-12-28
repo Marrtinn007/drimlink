@@ -1,13 +1,14 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 
-/// Curated matte OLED cosmetic finishes (Drim Spark customization foundation).
-/// IDs ('volt', 'titanium', 'infrared', 'amber') are preserved for SQLite migration.
+/// Curated matte OLED cosmetic finishes (Drim Spark Shop unlocks).
+/// IDs ('volt', 'titanium', 'infrared', 'amber', 'violet', 'emerald') are preserved for SQLite migration.
 enum DrimFinish {
   voltField(
     id: 'volt',
     label: 'Mono Volt',
     edition: 'Standard',
+    sparkCost: 0,
     accent: Color(0xFFC8FF2E),
     accentInk: Color(0xFF0A0A0D),
     accentMuted: Color(0xFF1F2612),
@@ -19,6 +20,7 @@ enum DrimFinish {
     id: 'titanium',
     label: 'Cobalt Air',
     edition: 'Night pack',
+    sparkCost: 10,
     accent: Color(0xFF0A84FF),
     accentInk: Color(0xFFFFFFFF),
     accentMuted: Color(0xFF102033),
@@ -30,6 +32,7 @@ enum DrimFinish {
     id: 'infrared',
     label: 'Coral Stage',
     edition: 'Backstage',
+    sparkCost: 15,
     accent: Color(0xFFFF5A47),
     accentInk: Color(0xFFFFFFFF),
     accentMuted: Color(0xFF2B1614),
@@ -41,17 +44,43 @@ enum DrimFinish {
     id: 'amber',
     label: 'Amber Gold',
     edition: 'Festival',
+    sparkCost: 15,
     accent: Color(0xFFF59E0B),
     accentInk: Color(0xFF0A0A0D),
     accentMuted: Color(0xFF2A1F0C),
     bubbleFill: Color(0xFFF59E0B),
     bubbleInk: Color(0xFF0A0A0D),
     bubbleBorder: null,
+  ),
+  cyberViolet(
+    id: 'violet',
+    label: 'Cyber Violet',
+    edition: 'Spark edition',
+    sparkCost: 20,
+    accent: Color(0xFFA855F7),
+    accentInk: Color(0xFFFFFFFF),
+    accentMuted: Color(0xFF231433),
+    bubbleFill: Color(0xFF8B5CF6),
+    bubbleInk: Color(0xFFFFFFFF),
+    bubbleBorder: null,
+  ),
+  emeraldMesh(
+    id: 'emerald',
+    label: 'Emerald Mesh',
+    edition: 'Relay legend',
+    sparkCost: 25,
+    accent: Color(0xFF10B981),
+    accentInk: Color(0xFF051A13),
+    accentMuted: Color(0xFF0E2920),
+    bubbleFill: Color(0xFF10B981),
+    bubbleInk: Color(0xFF051A13),
+    bubbleBorder: null,
   );
 
   final String id;
   final String label;
   final String edition;
+  final int sparkCost;
   final Color accent;
   final Color accentInk;
   final Color accentMuted;
@@ -59,10 +88,13 @@ enum DrimFinish {
   final Color bubbleInk;
   final Color? bubbleBorder;
 
+  String get shopKey => 'finish:$id';
+
   const DrimFinish({
     required this.id,
     required this.label,
     required this.edition,
+    required this.sparkCost,
     required this.accent,
     required this.accentInk,
     required this.accentMuted,
@@ -76,6 +108,133 @@ enum DrimFinish {
       if (f.id == raw) return f;
     }
     return DrimFinish.voltField;
+  }
+}
+
+/// Premium QR Pass card styles unlocked in the Drim Spark Shop.
+enum DrimQrStyle {
+  obsidian(
+    id: 'obsidian',
+    label: 'Obsidian Matte',
+    sparkCost: 0,
+    assetPath: null,
+    borderColor: Color(0x18FFFFFF),
+    badgeTint: Color(0xFF9A9AA3),
+  ),
+  voltCircuit(
+    id: 'volt_circuit',
+    label: 'Volt Circuit',
+    sparkCost: 10,
+    assetPath: 'assets/shop/qr_volt_circuit.png',
+    borderColor: Color(0x66C8FF2E),
+    badgeTint: Color(0xFFC8FF2E),
+  ),
+  auroraPrism(
+    id: 'aurora_prism',
+    label: 'Aurora Prism',
+    sparkCost: 15,
+    assetPath: 'assets/shop/qr_aurora_prism.png',
+    borderColor: Color(0x660A84FF),
+    badgeTint: Color(0xFF38BDF8),
+  ),
+  crimsonCarbon(
+    id: 'crimson_carbon',
+    label: 'Crimson Carbon',
+    sparkCost: 20,
+    assetPath: 'assets/shop/qr_crimson_carbon.png',
+    borderColor: Color(0x66FF5A47),
+    badgeTint: Color(0xFFFF5A47),
+  );
+
+  final String id;
+  final String label;
+  final int sparkCost;
+  final String? assetPath;
+  final Color borderColor;
+  final Color badgeTint;
+
+  String get shopKey => 'qr:$id';
+
+  const DrimQrStyle({
+    required this.id,
+    required this.label,
+    required this.sparkCost,
+    required this.assetPath,
+    required this.borderColor,
+    required this.badgeTint,
+  });
+
+  static DrimQrStyle fromId(String? raw) {
+    for (final s in DrimQrStyle.values) {
+      if (s.id == raw) return s;
+    }
+    return DrimQrStyle.obsidian;
+  }
+}
+
+/// Minimalist glowing avatar ring frames unlocked in the Drim Spark Shop.
+enum DrimAvatarFrame {
+  none(
+    id: 'none',
+    label: 'Clean',
+    sparkCost: 0,
+    colors: [],
+  ),
+  voltHalo(
+    id: 'volt_halo',
+    label: 'Volt Halo',
+    sparkCost: 10,
+    colors: [Color(0xFFC8FF2E), Color(0xFF34D399)],
+  ),
+  cobaltPulse(
+    id: 'cobalt_pulse',
+    label: 'Cobalt Pulse',
+    sparkCost: 12,
+    colors: [Color(0xFF38BDF8), Color(0xFF0A84FF)],
+  ),
+  infraredRing(
+    id: 'infrared_ring',
+    label: 'Infrared Ring',
+    sparkCost: 15,
+    colors: [Color(0xFFFF5A47), Color(0xFFF59E0B)],
+  ),
+  goldCrown(
+    id: 'gold_crown',
+    label: 'Gold Crown',
+    sparkCost: 20,
+    colors: [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFEA580C)],
+  ),
+  prismEdge(
+    id: 'prism_edge',
+    label: 'Prism Edge',
+    sparkCost: 25,
+    colors: [
+      Color(0xFFC8FF2E),
+      Color(0xFF0A84FF),
+      Color(0xFFA855F7),
+      Color(0xFFFF5A47),
+    ],
+  );
+
+  final String id;
+  final String label;
+  final int sparkCost;
+  final List<Color> colors;
+
+  String get shopKey => 'frame:$id';
+
+  const DrimAvatarFrame({
+    required this.id,
+    required this.label,
+    required this.sparkCost,
+    required this.colors,
+  });
+
+  static DrimAvatarFrame fromId(String? raw) {
+    for (final f in DrimAvatarFrame.values) {
+      if (f.id == raw) return f;
+    }
+    return DrimAvatarFrame.none;
   }
 }
 

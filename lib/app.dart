@@ -11,6 +11,7 @@ import 'ui_storage/screens/chat_screen.dart';
 import 'ui_storage/screens/home_screen.dart';
 import 'ui_storage/screens/onboarding_screen.dart';
 import 'ui_storage/screens/qr_pair_screen.dart';
+import 'ui_storage/screens/spark_shop_screen.dart';
 import 'ui_storage/storage/models.dart';
 import 'ui_storage/theme/drim_theme.dart';
 
@@ -34,6 +35,9 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   GroupRoom? _tourGroup;
   bool _tourReady = false;
   bool _appObscured = false;
+  bool _biometricLocked = false;
+  bool _biometricPromptActive = false;
+  bool _didBackgroundSinceUnlock = false;
 
   @override
   void initState() {
@@ -49,13 +53,38 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
     if (obscured != _appObscured && mounted) {
       setState(() => _appObscured = obscured);
     }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_controller.biometricLockEnabled &&
+          _controller.isOnboarded &&
+          !_kScreenshotTourMode) {
+        _didBackgroundSinceUnlock = true;
+        if (!_biometricLocked && mounted) {
+          setState(() => _biometricLocked = true);
+        }
+      }
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_controller.refreshUiPreferences());
+      if (_biometricLocked &&
+          _didBackgroundSinceUnlock &&
+          !_biometricPromptActive) {
+        _didBackgroundSinceUnlock = false;
+        unawaited(_triggerBiometricUnlock());
+      }
     }
   }
 
   Future<void> _initApp() async {
     await _controller.bootstrap();
+    if (!_kScreenshotTourMode &&
+        _controller.isOnboarded &&
+        _controller.biometricLockEnabled) {
+      if (mounted) {
+        setState(() => _biometricLocked = true);
+      }
+      unawaited(_triggerBiometricUnlock());
+    }
     if (_kScreenshotTourMode) {
       final seeded = await _controller.seedScreenshotTourData();
       _tourPeer = seeded.peer;
@@ -64,6 +93,21 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
         setState(() => _tourReady = true);
       }
       _startTourCommandWatcher();
+    }
+  }
+
+  Future<void> _triggerBiometricUnlock() async {
+    if (_biometricPromptActive || !_biometricLocked) return;
+    _biometricPromptActive = true;
+    try {
+      final ok = await _controller.nativePlatform.authenticateBiometrics(
+        reason: 'Unlock DrimLink encrypted chats',
+      );
+      if (ok && mounted) {
+        setState(() => _biometricLocked = false);
+      }
+    } finally {
+      _biometricPromptActive = false;
     }
   }
 
@@ -125,14 +169,21 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
             return const Locale('en');
           },
           builder: (context, child) {
+            final showBiometricGate = _biometricLocked &&
+                _controller.biometricLockEnabled &&
+                _controller.isOnboarded &&
+                !_kScreenshotTourMode;
             final showShield = _controller.hideScreenInAppSwitcher &&
                 _appObscured &&
                 !_kScreenshotTourMode;
-            if (!showShield) return child ?? const SizedBox.shrink();
+            if (!showShield && !showBiometricGate) {
+              return child ?? const SizedBox.shrink();
+            }
+            final l10n = DrimL10n.of(context);
             return Stack(
               children: [
                 child ?? const SizedBox.shrink(),
-                const Positioned.fill(
+                Positioned.fill(
                   child: ColoredBox(
                     color: DrimColors.canvas,
                     child: Center(
@@ -140,14 +191,20 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.lock_outline_rounded,
-                            size: 38,
-                            color: DrimColors.inkSecondary,
+                            showBiometricGate
+                                ? Icons.fingerprint_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 44,
+                            color: showBiometricGate
+                                ? finish.accent
+                                : DrimColors.inkSecondary,
                           ),
-                          SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           Text(
-                            'DrimLink',
-                            style: TextStyle(
+                            showBiometricGate
+                                ? l10n.biometricLockedTitle
+                                : 'DrimLink',
+                            style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w600,
                               color: DrimColors.inkPrimary,
@@ -155,6 +212,33 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
                               letterSpacing: -0.3,
                             ),
                           ),
+                          if (showBiometricGate) ...[
+                            const SizedBox(height: 22),
+                            GestureDetector(
+                              onTap: _triggerBiometricUnlock,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 22,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: DrimColors.inkPrimary,
+                                  borderRadius: BorderRadius.circular(
+                                    DrimTokens.radiusPill,
+                                  ),
+                                ),
+                                child: Text(
+                                  l10n.biometricUnlockButton,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: DrimColors.inkOnLight,
+                                    decoration: TextDecoration.none,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -215,6 +299,12 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
           controller: _controller,
           peer: _tourPeer,
           initialDraftText: 'เจอกันตรงบูธซาวด์เลย!',
+        );
+      case 'real_ios_9_spark_shop':
+        return SparkShopScreen(
+          key: const ValueKey('tour_spark_shop'),
+          controller: _controller,
+          initialCategory: 0,
         );
       default:
         return HomeScreen(controller: _controller);

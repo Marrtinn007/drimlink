@@ -185,11 +185,11 @@ class DrimL10n {
   String get cancelShort => t('Cancel', 'ยกเลิก');
   String get statusSending => t('Sending…', 'กำลังส่ง…');
   String get statusQueued =>
-      t('Waiting · recipient offline', 'รอส่ง · อีกฝ่ายออฟไลน์');
+      t('Waiting for friend to open app', 'รอเพื่อนเปิดแอป');
   String get statusSentAwaitingDelivery =>
-      t('Sent · awaiting delivery', 'ส่งออกแล้ว · รอถึงปลายทาง');
+      t('Relaying · waiting for delivery', 'ส่งออกแล้ว · รอเครื่องเพื่อนรับ');
   String get statusSentGroup => t('Sent to mesh', 'ส่งเข้าเมชแล้ว');
-  String get statusFailed => t('Failed · tap to retry', 'ส่งไม่สำเร็จ · แตะลองใหม่');
+  String get statusFailed => t('Not sent · tap to retry', 'ส่งไม่สำเร็จ · แตะลองใหม่');
   String get statusRead => t('Read', 'อ่านแล้ว');
   String statusReadBy(int count) =>
       isThai ? 'อ่านแล้ว $count' : 'Read by $count';
@@ -584,6 +584,86 @@ class DrimL10n {
   String get legendBlockedSub => t('Silently dropped', 'ซ่อนและไม่รับเข้า');
   String get legendSos => t('SOS alert', 'แจ้งฉุกเฉิน SOS');
   String get legendSosSub => t('Urgent beacon', 'สัญญาณขอความช่วยเหลือ');
+
+  // ---- Phase 4 Signature Edition ----
+  String get pinChat => t('Pin to top', 'ปักหมุดไว้บนสุด');
+  String get unpinChat => t('Unpin', 'เลิกปักหมุด');
+  String get renameGroupTitle => t('Rename group', 'เปลี่ยนชื่อกลุ่ม');
+  String get renameGroupHint => t('New group name', 'ชื่อกลุ่มใหม่');
+  String get searchInChat => t('Search in chat', 'ค้นหาข้อความในแชท');
+  String get searchInChatHint => t('Search messages…', 'ค้นหาข้อความ…');
+  String get searchNoResults => t('No matches', 'ไม่พบข้อความ');
+  String get sharedPhotosTitle => t('Shared photos', 'คลังรูปภาพรวม');
+  String get sharedPhotosEmpty =>
+      t('No photos shared in this chat yet.', 'ยังไม่มีรูปภาพในห้องแชทนี้');
+  String get spotCustomHint =>
+      t('Or type custom spot name…', 'หรือพิมพ์ชื่อจุดนัดพบเอง…');
+  String get sosQuickComing => t('On my way', 'กำลังไปหา');
+  String get sosQuickSafe => t("I'm safe", 'ปลอดภัยแล้ว');
+
+  // Face ID / Touch ID App Lock
+  String get settingBiometricLock => t('Face ID / Touch ID lock', 'ล็อกแอปด้วย Face ID / Touch ID');
+  String get settingBiometricLockSub => t(
+        'Require Face ID, Touch ID, or passcode when opening DrimLink.',
+        'ยืนยันตัวตนด้วย Face ID, Touch ID หรือรหัสเครื่องทุกครั้งที่เปิดแอป',
+      );
+  String get biometricUnlockReason =>
+      t('Unlock DrimLink encrypted chats', 'ปลดล็อกแชทเข้ารหัส DrimLink');
+  String get biometricLockedTitle => t('DrimLink is locked', 'DrimLink ถูกล็อกอยู่');
+  String get biometricUnlockButton => t('Unlock with Face ID', 'ปลดล็อกด้วย Face ID');
+  String get biometricUnavailableToast => t(
+        'Device passcode or biometrics not configured.',
+        'เครื่องนี้ยังไม่ได้ตั้งค่า Face ID / Touch ID หรือรหัสผ่านเครื่อง',
+      );
+
+  // Offline Encrypted Backup / Restore
+  String get settingBackupTitle => t('Offline encrypted backup', 'สำรอง / กู้คืนแบบออฟไลน์');
+  String get settingBackupSub => t(
+        'Export or restore keys, friends, groups, and Spark.',
+        'ส่งออกหรือกู้คืนคีย์ รายชื่อเพื่อน กลุ่ม และแต้ม Spark',
+      );
+  String get backupExportTab => t('Export', 'สำรองข้อมูล');
+  String get backupRestoreTab => t('Restore', 'กู้คืนข้อมูล');
+  String get backupPassphraseHint =>
+      t('Passphrase (min 4 characters)', 'รหัสผ่านป้องกันไฟล์ (อย่างน้อย 4 ตัวอักษร)');
+  String get backupExportNote => t(
+        'Encrypted locally with PBKDF2 + ChaCha20-Poly1305. Save the .drim file or copy it before reinstalling via Sideloadly.',
+        'เข้ารหัสในเครื่องด้วย PBKDF2 + ChaCha20-Poly1305 บันทึกไฟล์ .drim หรือคัดลอกเก็บไว้ก่อนลงแอปใหม่ผ่าน Sideloadly',
+      );
+  String get backupGenerateCta => t('Create encrypted backup', 'สร้างไฟล์สำรองเข้ารหัส');
+  String get backupShareFile => t('Share .drim file', 'แชร์ไฟล์ .drim');
+  String get backupCopyCode => t('Copy backup text', 'คัดลอกโค้ดสำรอง');
+  String get backupCopiedToast =>
+      t('Encrypted backup copied', 'คัดลอกข้อมูลสำรองเข้ารหัสแล้ว');
+  String get backupPasteHint =>
+      t('Paste DRIMBACKUP1:… text here', 'วางข้อความ DRIMBACKUP1:… ที่นี่');
+  String get backupRestoreCta => t('Restore backup', 'กู้คืนข้อมูล');
+  String backupRestoredToast(int peers, int groups) => t(
+        'Restored $peers friends & $groups groups',
+        'กู้คืนเพื่อน $peers คน และกลุ่ม $groups กลุ่มแล้ว',
+      );
+  String get backupInvalidToast => t(
+        'Wrong passphrase or corrupted backup data.',
+        'รหัสผ่านไม่ถูกต้องหรือข้อมูลสำรองไม่สมบูรณ์',
+      );
+
+  // Drim Spark Shop
+  String get sparkShopTitle => t('Spark Shop', 'ร้านค้า Drim Spark');
+  String get sparkShopCta => t('Shop', 'ร้านค้า');
+  String get sparkShopTabThemes => t('Themes', 'ธีมแชท');
+  String get sparkShopTabQr => t('QR Cards', 'การ์ด QR');
+  String get sparkShopTabFrames => t('Frames', 'กรอบโปรไฟล์');
+  String get sparkFree => t('Free', 'ฟรี');
+  String get sparkEquipped => t('Equipped', 'ใช้งานอยู่');
+  String get sparkOwned => t('Owned', 'มีแล้ว');
+  String sparkUnlockFor(int cost) =>
+      isThai ? 'แลก $cost Spark' : 'Unlock · $cost Spark';
+  String get sparkInsufficientToast => t(
+        'Not enough Spark yet. Relay offline messages to earn more!',
+        'Spark ยังไม่พอ ช่วยเปิดรับและส่งต่อข้อความออฟไลน์เพื่อสะสมเพิ่ม',
+      );
+  String sparkUnlockedToast(String name) =>
+      isThai ? 'ปลดล็อกและใช้งาน "$name" แล้ว' : 'Unlocked & equipped "$name"';
 }
 
 class _DrimL10nDelegate extends LocalizationsDelegate<DrimL10n> {

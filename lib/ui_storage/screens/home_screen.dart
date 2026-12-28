@@ -19,6 +19,7 @@ import 'friends_screen.dart';
 import 'guide_info_screen.dart';
 import 'public_mesh_screen.dart';
 import 'qr_pair_screen.dart';
+import 'spark_shop_screen.dart';
 import 'storage_screen.dart';
 
 /// DrimLink v3 Clean Matte OLED 3-tab shell:
@@ -281,6 +282,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final l10n = DrimL10n.of(context);
     HapticFeedback.mediumImpact();
     final name = item.group?.name ?? item.peer!.nickname;
+    final pinned = item.isPinned;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surfaceRaised,
@@ -294,6 +296,28 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ListTile(
+                leading: Icon(
+                  pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  color: DrimColors.inkPrimary,
+                ),
+                title: Text(
+                  pinned ? l10n.unpinChat : l10n.pinChat,
+                  style: const TextStyle(
+                    color: DrimColors.inkPrimary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  HapticFeedback.selectionClick();
+                  if (item.group != null) {
+                    await controller.togglePinGroup(item.group!.groupId);
+                  } else {
+                    await controller.togglePinPeer(item.peer!.userId);
+                  }
+                },
+              ),
               if (item.peer != null)
                 ListTile(
                   leading: const Icon(
@@ -458,7 +482,10 @@ class _HomeScreenState extends State<HomeScreen> {
           isOnline: controller.nearbyStatusFor(p.userId) != null,
         ),
       ),
-    ]..sort((a, b) => b.sortAt.compareTo(a.sortAt));
+    ]..sort((a, b) {
+        if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+        return b.sortAt.compareTo(a.sortAt);
+      });
 
     if (_filter == _InboxFilter.unread) {
       entries = entries.where((e) => e.unreadCount > 0).toList();
@@ -504,27 +531,40 @@ class _HomeScreenState extends State<HomeScreen> {
                               children: [
                                 Text(l10n.tabChats, style: DrimType.largeTitle),
                                 const SizedBox(height: 3),
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: BoxDecoration(
-                                        color: statusColor,
-                                        shape: BoxShape.circle,
+                                GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() => _tabIndex = 1);
+                                  },
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: statusColor,
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      statusText,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: DrimColors.inkSecondary,
-                                        fontFeatures: DrimType.tabular,
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        statusText,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                          color: DrimColors.inkSecondary,
+                                          fontFeatures: DrimType.tabular,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 2),
+                                      const Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 15,
+                                        color: DrimColors.inkMuted,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -544,14 +584,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Borderless matte pill search bar
+                      // Borderless matte pill search bar with crisp micro hairline
                       Container(
                         height: 44,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF141418),
+                          color: const Color(0xFF141419),
                           borderRadius:
                               BorderRadius.circular(DrimTokens.radiusPill),
+                          border: Border.all(
+                            color: Colors.white.withAlpha(14),
+                            width: 0.7,
+                          ),
                         ),
                         child: Row(
                           children: [
@@ -833,6 +877,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
+                        DrimRadarBreathingRipple(
+                          size: 288,
+                          accent: finish.accent,
+                          active: controller.bleReceiveEnabled && ble.isReady,
+                          reduceMotion: controller.reduceMotion,
+                        ),
                         CustomPaint(
                           size: const Size(288, 288),
                           painter: _RadarRingsPainter(),
@@ -853,6 +903,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             avatarBytes: controller.localAvatarBytes,
                             size: 54,
                             finish: finish,
+                            frame: controller.activeAvatarFrame,
                           ),
                         ),
                         // Nearby peers plotted cleanly on concentric rings
@@ -1114,13 +1165,43 @@ class _HomeScreenState extends State<HomeScreen> {
             _openQrScreen(context, initialTab: 1);
           }
         },
-        child: DrimAvatar(
-          label: name,
-          avatarBytes: matchedContact?.avatarBytes,
-          size: 42,
-          showOnlineDot: true,
-          onlineDotCutout: DrimColors.canvas,
-          finish: finish,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DrimAvatar(
+              label: name,
+              avatarBytes: matchedContact?.avatarBytes,
+              size: 42,
+              showOnlineDot: true,
+              onlineDotCutout: DrimColors.canvas,
+              finish: finish,
+              frame: DrimAvatarFrame.fromId(matchedContact?.avatarFrameId),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 74),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xDD141419),
+                borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                border: Border.all(
+                  color: Colors.white.withAlpha(18),
+                  width: 0.6,
+                ),
+              ),
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: DrimColors.inkPrimary,
+                  height: 1.15,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1165,6 +1246,7 @@ class _HomeScreenState extends State<HomeScreen> {
               showOnlineDot: true,
               onlineDotCutout: DrimColors.surface,
               finish: finish,
+              frame: DrimAvatarFrame.fromId(matchedContact?.avatarFrameId),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -1300,6 +1382,324 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _toggleBiometricLock(BuildContext context, bool value) async {
+    final l10n = DrimL10n.of(context);
+    if (!value) {
+      await controller.setBiometricLockEnabled(false);
+      return;
+    }
+    final available = await controller.nativePlatform.canAuthenticateBiometrics();
+    if (!available) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.biometricUnavailableToast)),
+        );
+      }
+      return;
+    }
+    final ok = await controller.nativePlatform.authenticateBiometrics(
+      reason: l10n.biometricUnlockReason,
+    );
+    if (ok) {
+      HapticFeedback.mediumImpact();
+      await controller.setBiometricLockEnabled(true);
+    }
+  }
+
+  void _openBackupSheet(BuildContext context, DrimFinish finish) {
+    final l10n = DrimL10n.of(context);
+    int mode = 0; // 0 = Export, 1 = Restore
+    final passCtrl = TextEditingController();
+    final restoreCtrl = TextEditingController();
+    String? generatedBackup;
+    String? errorMsg;
+    bool busy = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DrimColors.surfaceRaised,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            16,
+            20,
+            MediaQuery.viewInsetsOf(ctx).bottom +
+                MediaQuery.paddingOf(ctx).bottom +
+                20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: DrimColors.hairline,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Text(
+                  l10n.settingBackupTitle,
+                  style: DrimType.title,
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: DrimColors.surface,
+                    borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _ProfileSegmentBtn(
+                          label: l10n.backupExportTab,
+                          active: mode == 0,
+                          onTap: () => setModal(() {
+                            mode = 0;
+                            errorMsg = null;
+                          }),
+                        ),
+                      ),
+                      Expanded(
+                        child: _ProfileSegmentBtn(
+                          label: l10n.backupRestoreTab,
+                          active: mode == 1,
+                          onTap: () => setModal(() {
+                            mode = 1;
+                            errorMsg = null;
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (mode == 0) ...[
+                  Text(l10n.backupExportNote, style: DrimType.meta),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      hintText: l10n.backupPassphraseHint,
+                      filled: true,
+                      fillColor: DrimColors.surface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            if (passCtrl.text.trim().length < 4) {
+                              setModal(
+                                () => errorMsg = l10n.backupPassphraseHint,
+                              );
+                              return;
+                            }
+                            setModal(() {
+                              busy = true;
+                              errorMsg = null;
+                            });
+                            try {
+                              final out = await controller
+                                  .exportEncryptedBackup(passCtrl.text);
+                              setModal(() {
+                                generatedBackup = out;
+                                busy = false;
+                              });
+                              HapticFeedback.mediumImpact();
+                            } catch (e) {
+                              setModal(() {
+                                errorMsg = e.toString();
+                                busy = false;
+                              });
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      backgroundColor: finish.accent,
+                      foregroundColor: finish.accentInk,
+                      shape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
+                      ),
+                    ),
+                    child: Text(
+                      l10n.backupGenerateCta,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (generatedBackup != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              await controller.nativePlatform.shareTextFile(
+                                content: generatedBackup!,
+                                fileName: 'drimlink_backup.drim',
+                              );
+                            },
+                            icon: const Icon(Icons.ios_share_rounded, size: 17),
+                            label: Text(l10n.backupShareFile),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                              backgroundColor: DrimColors.inkPrimary,
+                              foregroundColor: DrimColors.inkOnLight,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(text: generatedBackup!),
+                              );
+                              HapticFeedback.lightImpact();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(l10n.backupCopiedToast)),
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 17),
+                            label: Text(l10n.backupCopyCode),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                              backgroundColor: DrimColors.surface,
+                              foregroundColor: DrimColors.inkPrimary,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  DrimTokens.radiusPill,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ] else ...[
+                  TextField(
+                    controller: restoreCtrl,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: InputDecoration(
+                      hintText: l10n.backupPasteHint,
+                      filled: true,
+                      fillColor: DrimColors.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      hintText: l10n.backupPassphraseHint,
+                      filled: true,
+                      fillColor: DrimColors.surface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            setModal(() {
+                              busy = true;
+                              errorMsg = null;
+                            });
+                            try {
+                              final stats =
+                                  await controller.restoreEncryptedBackup(
+                                backupString: restoreCtrl.text,
+                                passphrase: passCtrl.text,
+                              );
+                              HapticFeedback.mediumImpact();
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      l10n.backupRestoredToast(
+                                        stats.peers,
+                                        stats.groups,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }
+                            } catch (_) {
+                              setModal(() {
+                                errorMsg = l10n.backupInvalidToast;
+                                busy = false;
+                              });
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      backgroundColor: DrimColors.inkPrimary,
+                      foregroundColor: DrimColors.inkOnLight,
+                      shape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
+                      ),
+                    ),
+                    child: Text(
+                      l10n.backupRestoreCta,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    errorMsg!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: DrimColors.danger,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      passCtrl.dispose();
+      restoreCtrl.dispose();
+    });
+  }
+
   String _currentLanguageLabel(DrimL10n l10n) {
     switch (controller.appLanguage) {
       case 'en':
@@ -1382,6 +1782,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 avatarBytes: controller.localAvatarBytes,
                                 size: 88,
                                 finish: finish,
+                                frame: controller.activeAvatarFrame,
                               ),
                               Positioned(
                                 right: 0,
@@ -1479,86 +1880,174 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 28),
 
-                // Matte Drim Spark Card
+                // Matte Luxury Drim Spark Card with Spark Shop CTA
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     color: DrimColors.surface,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        finish.accent.withAlpha(24),
+                        DrimColors.surface,
+                        DrimColors.surface,
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
                     borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+                    border: Border.all(
+                      color: finish.accent.withAlpha(42),
+                      width: 0.9,
+                    ),
                   ),
-                  child: Row(
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l10n.sparkTitle,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: DrimColors.inkSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${controller.sparkBalance}',
+                                  l10n.sparkTitle,
                                   style: const TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w700,
-                                    color: DrimColors.inkPrimary,
-                                    fontFeatures: DrimType.tabular,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: DrimColors.inkSecondary,
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(height: 4),
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Text(
+                                      '${controller.sparkBalance}',
+                                      style: const TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
+                                        color: DrimColors.inkPrimary,
+                                        fontFeatures: DrimType.tabular,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Spark',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: finish.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
                                 Text(
-                                  'Spark',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: finish.accent,
+                                  l10n.sparkSubtitle,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: DrimColors.inkMuted,
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              l10n.sparkSubtitle,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: DrimColors.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          _MiniStatChip(
-                            label: l10n.sparkCustodyLabel,
-                            value: '${controller.custodyCount}',
                           ),
-                          const SizedBox(height: 8),
-                          _MiniStatChip(
-                            label: l10n.sparkRelayedLabel,
-                            value: '${controller.relayedCount}',
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _MiniStatChip(
+                                label: l10n.sparkCustodyLabel,
+                                value: '${controller.custodyCount}',
+                              ),
+                              const SizedBox(height: 8),
+                              _MiniStatChip(
+                                label: l10n.sparkRelayedLabel,
+                                value: '${controller.relayedCount}',
+                              ),
+                            ],
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 14),
+                      DrimTouchable(
+                        haptic: true,
+                        onTap: () {
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  SparkShopScreen(controller: controller),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          width: double.infinity,
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: DrimColors.surfaceRaised,
+                            borderRadius:
+                                BorderRadius.circular(DrimTokens.radiusPill),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.storefront_rounded,
+                                size: 17,
+                                color: finish.accent,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                l10n.sparkShopTitle,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 17,
+                                color: DrimColors.inkMuted,
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 24),
 
-                // 2x2 Live Bubble Preview Finish Cards
-                DrimSectionHeader(title: l10n.finishesTitle),
+                // Live Bubble Preview Finish Cards (tapping locked items unlocks via Spark)
+                DrimSectionHeader(
+                  title: l10n.finishesTitle,
+                  trailing: GestureDetector(
+                    onTap: () {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => SparkShopScreen(
+                            controller: controller,
+                            initialCategory: 2,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Text(
+                      l10n.sparkShopCta,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: finish.accent,
+                      ),
+                    ),
+                  ),
+                ),
                 GridView.count(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -1571,10 +2060,21 @@ class _HomeScreenState extends State<HomeScreen> {
                       _FinishPreviewCard(
                         finish: f,
                         selected: f == finish,
+                        unlocked: f.sparkCost == 0 ||
+                            controller.isShopItemUnlocked(f.shopKey),
                         l10n: l10n,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          controller.selectFinish(f);
+                        onTap: () async {
+                          final ok = await controller.unlockOrEquipFinish(f);
+                          if (!ok && context.mounted) {
+                            HapticFeedback.vibrate();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(l10n.sparkInsufficientToast),
+                              ),
+                            );
+                          } else {
+                            HapticFeedback.selectionClick();
+                          }
                         },
                       ),
                   ],
@@ -1729,6 +2229,21 @@ class _HomeScreenState extends State<HomeScreen> {
                         subtitle: l10n.settingHideSwitcherSub,
                         value: controller.hideScreenInAppSwitcher,
                         onChanged: controller.setHideScreenInAppSwitcher,
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingToggleRow(
+                        icon: Icons.fingerprint_rounded,
+                        title: l10n.settingBiometricLock,
+                        subtitle: l10n.settingBiometricLockSub,
+                        value: controller.biometricLockEnabled,
+                        onChanged: (v) => _toggleBiometricLock(context, v),
+                      ),
+                      const DrimDivider(indent: 52),
+                      _SettingNavRow(
+                        icon: Icons.key_rounded,
+                        title: l10n.settingBackupTitle,
+                        subtitle: l10n.settingBackupSub,
+                        onTap: () => _openBackupSheet(context, finish),
                       ),
                       const DrimDivider(indent: 52),
                       InkWell(
@@ -2025,6 +2540,7 @@ class _InboxEntry {
       _InboxEntry._(group: group, sortAt: sortAt, isOnline: isOnline);
 
   int get unreadCount => group?.unreadCount ?? peer?.unreadCount ?? 0;
+  bool get isPinned => group?.isPinned ?? peer?.isPinned ?? false;
   String? get rawPreview => group?.lastMessagePreview ?? peer?.lastMessagePreview;
 }
 
@@ -2082,6 +2598,7 @@ class _CleanInboxTile extends StatelessWidget {
                       size: 54,
                       showOnlineDot: entry.isOnline,
                       finish: finish,
+                      frame: DrimAvatarFrame.fromId(entry.peer!.avatarFrameId),
                     ),
               const SizedBox(width: 14),
               Expanded(
@@ -2104,6 +2621,14 @@ class _CleanInboxTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (entry.isPinned) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.push_pin_rounded,
+                            size: 13,
+                            color: finish.accent.withAlpha(210),
+                          ),
+                        ],
                         if (lastAt != null) ...[
                           const SizedBox(width: 8),
                           Text(
@@ -2140,11 +2665,28 @@ class _CleanInboxTile extends StatelessWidget {
                         if (unread) ...[
                           const SizedBox(width: 10),
                           Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF0A84FF),
-                              shape: BoxShape.circle,
+                            constraints: const BoxConstraints(
+                              minWidth: 20,
+                              minHeight: 20,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: finish.accent,
+                              borderRadius:
+                                  BorderRadius.circular(DrimTokens.radiusPill),
+                            ),
+                            child: Text(
+                              entry.unreadCount > 99
+                                  ? '99+'
+                                  : '${entry.unreadCount}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: finish.accentInk,
+                                height: 1.0,
+                                fontFeatures: DrimType.tabular,
+                              ),
                             ),
                           ),
                         ],
@@ -2267,12 +2809,14 @@ class _MiniStatChip extends StatelessWidget {
 class _FinishPreviewCard extends StatelessWidget {
   final DrimFinish finish;
   final bool selected;
+  final bool unlocked;
   final DrimL10n l10n;
   final VoidCallback onTap;
 
   const _FinishPreviewCard({
     required this.finish,
     required this.selected,
+    required this.unlocked,
     required this.l10n,
     required this.onTap,
   });
@@ -2363,6 +2907,24 @@ class _FinishPreviewCard extends StatelessWidget {
                     Icons.check_circle_rounded,
                     size: 16,
                     color: finish.accent,
+                  )
+                else if (!unlocked)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: DrimColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${finish.sparkCost}⚡',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: DrimColors.inkSecondary,
+                        fontFeatures: DrimType.tabular,
+                      ),
+                    ),
                   ),
               ],
             ),

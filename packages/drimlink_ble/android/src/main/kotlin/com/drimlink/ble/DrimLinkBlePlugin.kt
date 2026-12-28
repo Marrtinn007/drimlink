@@ -412,6 +412,11 @@ class DrimLinkBlePlugin :
                 result.success(true)
             }
 
+            // Native Biometrics & Offline Backup Share
+            "canAuthenticateBiometrics" -> result.success(false)
+            "authenticateBiometrics" -> result.success(true)
+            "shareTextFile" -> handleShareTextFile(call, result)
+
             else -> result.notImplemented()
         }
     }
@@ -1434,6 +1439,36 @@ class DrimLinkBlePlugin :
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(intent, "Share QR").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val host = activity ?: context
+            host.startActivity(chooser)
+            result.success(true)
+        } catch (_: Exception) {
+            result.success(false)
+        }
+    }
+
+    private fun handleShareTextFile(call: MethodCall, result: MethodChannel.Result) {
+        val content = call.argument<String>("content")
+        val fileName = call.argument<String>("fileName") ?: "drimlink_backup.drim"
+        if (content.isNullOrEmpty()) {
+            result.success(false)
+            return
+        }
+        try {
+            val sharedDir = File(context.cacheDir, "shared")
+            if (!sharedDir.exists()) sharedDir.mkdirs()
+            val outFile = File(sharedDir, fileName)
+            outFile.writeText(content, Charsets.UTF_8)
+
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Export DrimLink Backup").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val host = activity ?: context

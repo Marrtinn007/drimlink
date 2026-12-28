@@ -92,6 +92,31 @@ class CryptoService {
     await _keyStorage.deleteIdentity();
   }
 
+  /// Restores a verified cryptographic identity from an offline encrypted `.drim` backup.
+  Future<LocalIdentity> restoreIdentity(LocalIdentity identity) async {
+    if (identity.publicKeyBytes.length != 32 ||
+        identity.privateKeySeed.length != 32) {
+      throw const FormatException('Invalid X25519 key length in backup');
+    }
+    final keyPair = await _x25519.newKeyPairFromSeed(identity.privateKeySeed);
+    final extractedPub = Uint8List.fromList((await keyPair.extractPublicKey()).bytes);
+    final derivedId = await deriveUserIdFromPublicKey(extractedPub);
+    if (derivedId != identity.userId.toLowerCase()) {
+      throw const FormatException('Backup private key does not match identity ID');
+    }
+    final verified = LocalIdentity(
+      userId: derivedId,
+      nickname: identity.nickname.trim().isEmpty ? 'DrimLink' : identity.nickname.trim(),
+      publicKeyBytes: extractedPub,
+      privateKeySeed: identity.privateKeySeed,
+    );
+    await _keyStorage.saveIdentity(verified);
+    _localIdentity = verified;
+    _cachedKeyPair = keyPair;
+    _sessionKeyCache.clear();
+    return verified;
+  }
+
   /// Generates a fresh 8-byte Group ID and 256-bit Symmetric Group Key for an offline room.
   GroupQrInvite generateGroupCredentials({
     required String groupName,

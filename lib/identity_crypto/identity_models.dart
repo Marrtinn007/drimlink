@@ -211,6 +211,8 @@ enum RichMessageKind {
   groupJoin,
   groupHello,
   groupDisband,
+  groupRename,
+  reaction,
   system,
   readReceipt;
 
@@ -235,6 +237,7 @@ class RichPayloadEnvelope {
   final int? audioDurationMs;
   final String? spotLabel;
   final Uint8List? avatarBytes;
+  final String? avatarFrameId;
   final String? replyToMsgId;
   final String? replyToPreview;
   final String? replyToSenderName;
@@ -248,6 +251,7 @@ class RichPayloadEnvelope {
     this.audioDurationMs,
     this.spotLabel,
     this.avatarBytes,
+    this.avatarFrameId,
     this.replyToMsgId,
     this.replyToPreview,
     this.replyToSenderName,
@@ -262,6 +266,7 @@ class RichPayloadEnvelope {
         audioDurationMs == null &&
         spotLabel == null &&
         avatarBytes == null &&
+        avatarFrameId == null &&
         replyToMsgId == null &&
         replyToPreview == null &&
         replyToSenderName == null) {
@@ -277,6 +282,8 @@ class RichPayloadEnvelope {
       if (audioBytes != null) 'aud': base64Encode(audioBytes!),
       if (audioDurationMs != null) 'adur': audioDurationMs,
       if (avatarBytes != null) 'av': base64Encode(avatarBytes!),
+      if (avatarFrameId != null && avatarFrameId!.isNotEmpty)
+        'af': avatarFrameId,
       if (replyToMsgId != null && replyToMsgId!.isNotEmpty) 'rid': replyToMsgId,
       if (replyToPreview != null && replyToPreview!.isNotEmpty)
         'rtx': replyToPreview,
@@ -307,6 +314,7 @@ class RichPayloadEnvelope {
             audioDurationMs: (map['adur'] as num?)?.toInt(),
             avatarBytes:
                 avB64 != null ? Uint8List.fromList(base64Decode(avB64)) : null,
+            avatarFrameId: map['af'] as String?,
             replyToMsgId: map['rid'] as String?,
             replyToPreview: map['rtx'] as String?,
             replyToSenderName: map['rsn'] as String?,

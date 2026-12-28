@@ -356,6 +356,14 @@ class MeshRouterService {
 
     // 1. Deduplicate via bounded LRU cache (stops loops & broadcast storms)
     if (!_seenCache.markIfNew(packet.msgIdHex)) {
+      // If a direct 1-to-1 chat packet is re-sent by the sender because our first
+      // deliveryAck was lost in transit, authenticate it and re-emit deliveryAck
+      // without surfacing a duplicate message in the UI!
+      if (packet.packetType == MeshPacketType.chat &&
+          packet.recipientIdHex == me.userId &&
+          packet.senderIdHex != me.userId) {
+        await _resendDeliveryAckForDuplicate(packet);
+      }
       return;
     }
 
@@ -503,7 +511,9 @@ class MeshRouterService {
         if (env.kind != RichMessageKind.profile &&
             env.kind != RichMessageKind.groupHello &&
             env.kind != RichMessageKind.unsend &&
-            env.kind != RichMessageKind.readReceipt) {
+            env.kind != RichMessageKind.readReceipt &&
+            env.kind != RichMessageKind.reaction &&
+            env.kind != RichMessageKind.groupRename) {
           await _sendDeliveryAck(
             toUserId: packet.senderIdHex,
             toPublicKeyBytes: senderPubKey,
@@ -527,6 +537,38 @@ class MeshRouterService {
         'AEAD authentication/decryption failed for ${packet.msgIdHex}: $e',
       );
     }
+  }
+
+  /// Re-sends a deliveryAck when a sender retries a 1-to-1 packet we already received
+  /// (e.g. our previous ACK was dropped over BLE), so the sender never gets stuck on "awaiting delivery".
+  Future<void> _resendDeliveryAckForDuplicate(MeshPacket packet) async {
+    final senderPubKey = await _peerKeyLookup(packet.senderIdHex);
+    if (senderPubKey == null) return;
+    try {
+      final clearText = await _crypto.decryptFromPeer(
+        payload: EncryptedPayload(
+          nonce: packet.nonce,
+          mac: packet.mac,
+          ciphertext: packet.ciphertext,
+        ),
+        senderUserId: packet.senderIdHex,
+        senderPublicKeyBytes: senderPubKey,
+        aad: packet.aadBytes,
+      );
+      final env = RichPayloadEnvelope.decodeFromPlaintext(clearText);
+      if (env.kind != RichMessageKind.profile &&
+          env.kind != RichMessageKind.groupHello &&
+          env.kind != RichMessageKind.unsend &&
+          env.kind != RichMessageKind.readReceipt &&
+          env.kind != RichMessageKind.reaction &&
+          env.kind != RichMessageKind.groupRename) {
+        await _sendDeliveryAck(
+          toUserId: packet.senderIdHex,
+          toPublicKeyBytes: senderPubKey,
+          ackedMsgIdHex: packet.msgIdHex,
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> _sendDeliveryAck({

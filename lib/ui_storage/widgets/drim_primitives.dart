@@ -174,7 +174,7 @@ const List<({Color bg, Color fg})> _kAvatarTones = [
   return _kAvatarTones[hash % _kAvatarTones.length];
 }
 
-/// Circular avatar with optional unclipped bottom-right green presence dot.
+/// Circular avatar with optional Spark Shop gradient frame and unclipped bottom-right green presence dot.
 class DrimAvatar extends StatelessWidget {
   final String label;
   final Uint8List? avatarBytes;
@@ -183,6 +183,7 @@ class DrimAvatar extends StatelessWidget {
   final bool showOnlineDot;
   final Color onlineDotCutout;
   final DrimFinish finish;
+  final DrimAvatarFrame frame;
   final bool isGroup;
 
   const DrimAvatar({
@@ -194,6 +195,7 @@ class DrimAvatar extends StatelessWidget {
     this.showOnlineDot = false,
     this.onlineDotCutout = DrimColors.canvas,
     required this.finish,
+    this.frame = DrimAvatarFrame.none,
     this.isGroup = false,
   });
 
@@ -204,16 +206,20 @@ class DrimAvatar extends StatelessWidget {
         ? trimmed.characters.first.toUpperCase()
         : '?';
     final hasPhoto = avatarBytes != null && avatarBytes!.isNotEmpty;
+    final hasFrame = !isGroup && frame != DrimAvatarFrame.none && frame.colors.length >= 2;
+    final ringStroke = hasFrame ? (size * 0.052).clamp(2.0, 3.2) : 0.0;
+    final innerGap = hasFrame ? (size * 0.036).clamp(1.4, 2.4) : 0.0;
+    final innerSize = (size - (ringStroke + innerGap) * 2).clamp(14.0, size);
 
-    final Widget circle = ClipOval(
+    final Widget coreCircle = ClipOval(
       child: SizedBox(
-        width: size,
-        height: size,
+        width: innerSize,
+        height: innerSize,
         child: hasPhoto
             ? Image.memory(
                 avatarBytes!,
-                width: size,
-                height: size,
+                width: innerSize,
+                height: innerSize,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => _buildFallback(initial),
@@ -221,6 +227,28 @@ class DrimAvatar extends StatelessWidget {
             : _buildFallback(initial),
       ),
     );
+
+    final Widget circle = hasFrame
+        ? Container(
+            width: size,
+            height: size,
+            padding: EdgeInsets.all(ringStroke),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: SweepGradient(
+                colors: [...frame.colors, frame.colors.first],
+              ),
+            ),
+            child: Container(
+              padding: EdgeInsets.all(innerGap),
+              decoration: BoxDecoration(
+                color: onlineDotCutout,
+                shape: BoxShape.circle,
+              ),
+              child: coreCircle,
+            ),
+          )
+        : coreCircle;
 
     if (!showOnlineDot) {
       return circle;
@@ -1245,4 +1273,115 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
       child: widget.child,
     );
   }
+}
+
+/// Calm, slow-breathing radar ripples behind the Nearby proximity rings.
+/// Respects `reduceMotion` and pauses when Bluetooth listening is off.
+class DrimRadarBreathingRipple extends StatefulWidget {
+  final double size;
+  final Color accent;
+  final bool active;
+  final bool reduceMotion;
+
+  const DrimRadarBreathingRipple({
+    super.key,
+    this.size = 288,
+    required this.accent,
+    this.active = true,
+    this.reduceMotion = false,
+  });
+
+  @override
+  State<DrimRadarBreathingRipple> createState() =>
+      _DrimRadarBreathingRippleState();
+}
+
+class _DrimRadarBreathingRippleState extends State<DrimRadarBreathingRipple>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3600),
+    );
+    _syncRunning();
+  }
+
+  void _syncRunning() {
+    if (widget.active && !widget.reduceMotion) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DrimRadarBreathingRipple oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.reduceMotion != widget.reduceMotion) {
+      _syncRunning();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.active ||
+        widget.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return SizedBox(width: widget.size, height: widget.size);
+    }
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) => CustomPaint(
+        size: Size(widget.size, widget.size),
+        painter: _RadarRipplePainter(
+          progress: _ctrl.value,
+          accent: widget.accent,
+        ),
+      ),
+    );
+  }
+}
+
+class _RadarRipplePainter extends CustomPainter {
+  final double progress;
+  final Color accent;
+
+  const _RadarRipplePainter({
+    required this.progress,
+    required this.accent,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = (size.width / 2) - 10.0;
+    const minR = 30.0;
+    for (var i = 0; i < 2; i++) {
+      final t = (progress + i * 0.5) % 1.0;
+      final eased = Curves.easeOut.transform(t);
+      final radius = minR + (maxR - minR) * eased;
+      final alpha = ((1.0 - t) * (1.0 - t) * 46).round().clamp(0, 48);
+      if (alpha <= 0) continue;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = accent.withAlpha(alpha);
+      canvas.drawCircle(center, radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RadarRipplePainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.accent != accent;
 }

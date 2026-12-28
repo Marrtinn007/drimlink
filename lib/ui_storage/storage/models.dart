@@ -14,6 +14,8 @@ class PeerContact {
   final DateTime? lastMessageAt;
   final bool isMutual;
   final bool isBlocked;
+  final bool isPinned;
+  final String? avatarFrameId;
 
   const PeerContact({
     required this.userId,
@@ -26,6 +28,8 @@ class PeerContact {
     this.lastMessageAt,
     this.isMutual = false,
     this.isBlocked = false,
+    this.isPinned = false,
+    this.avatarFrameId,
   });
 
   String get shortTag => '#${userId.substring(0, 6).toUpperCase()}';
@@ -46,6 +50,7 @@ class GroupRoom {
   final int unreadCount;
   final String? lastMessagePreview;
   final DateTime? lastMessageAt;
+  final bool isPinned;
 
   const GroupRoom({
     required this.groupId,
@@ -56,6 +61,7 @@ class GroupRoom {
     this.unreadCount = 0,
     this.lastMessagePreview,
     this.lastMessageAt,
+    this.isPinned = false,
   });
 
   String get shortTag => '#G-${groupId.substring(0, 4).toUpperCase()}';
@@ -91,6 +97,21 @@ class GroupMember {
     this.avatarBytes,
     required this.joinedAt,
     required this.lastSeenAt,
+  });
+}
+
+/// Emoji reaction attached to a chat message (synced E2EE over BLE).
+class MessageReaction {
+  final String msgId;
+  final String reactorUserId;
+  final String emoji;
+  final DateTime updatedAt;
+
+  const MessageReaction({
+    required this.msgId,
+    required this.reactorUserId,
+    required this.emoji,
+    required this.updatedAt,
   });
 }
 
@@ -182,6 +203,10 @@ class ChatMessage {
         return '';
       case RichMessageKind.groupDisband:
         return 'หัวกลุ่มยุบกลุ่มแล้ว';
+      case RichMessageKind.groupRename:
+        return body.isNotEmpty ? body : 'เปลี่ยนชื่อกลุ่มแล้ว';
+      case RichMessageKind.reaction:
+        return '';
       case RichMessageKind.system:
         return body;
       case RichMessageKind.readReceipt:

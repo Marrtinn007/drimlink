@@ -560,4 +560,41 @@ class DrimLinkBle {
       await _methods.invokeMethod<bool>('stopVoicePlayback');
     } catch (_) {}
   }
+
+  // MARK: - Native Biometric App Lock (Face ID / Touch ID) & Offline Backup Share
+
+  Future<bool> canAuthenticateBiometrics() async {
+    try {
+      return (await _methods.invokeMethod<bool>('canAuthenticateBiometrics')) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> authenticateBiometrics({required String reason}) async {
+    try {
+      return (await _methods.invokeMethod<bool>('authenticateBiometrics', {
+            'reason': reason,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> shareTextFile({
+    required String content,
+    required String fileName,
+  }) async {
+    try {
+      return (await _methods.invokeMethod<bool>('shareTextFile', {
+            'content': content,
+            'fileName': fileName,
+          })) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

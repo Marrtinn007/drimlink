@@ -91,6 +91,10 @@ class _ChatScreenState extends State<ChatScreen>
   bool _isRecordingVoice = false;
   int _recordSeconds = 0;
   Timer? _recordTimer;
+  bool _searchMode = false;
+  final TextEditingController _chatSearchCtrl = TextEditingController();
+  String _chatSearchQuery = '';
+  int _searchMatchCursor = 0;
   // Cache MemoryImage per msgId so SQLite reloads never allocate fresh cache keys or flash photos.
   final Map<String, MemoryImage> _imageProviderCache = {};
 
@@ -292,6 +296,7 @@ class _ChatScreenState extends State<ChatScreen>
       isGroup: widget.isGroup,
     );
     _inputCtrl.dispose();
+    _chatSearchCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -562,6 +567,238 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
+  void _openSearchBar() {
+    setState(() {
+      _searchMode = true;
+      _chatSearchQuery = '';
+      _chatSearchCtrl.clear();
+      _searchMatchCursor = 0;
+    });
+  }
+
+  void _closeSearchBar() {
+    setState(() {
+      _searchMode = false;
+      _chatSearchQuery = '';
+      _chatSearchCtrl.clear();
+      _searchMatchCursor = 0;
+      _highlightedMsgId = null;
+    });
+  }
+
+  void _focusSearchMatch(
+    List<ChatMessage> messages,
+    List<int> matchIndices,
+    int cursor,
+  ) {
+    if (matchIndices.isEmpty) return;
+    final safeCursor = cursor.clamp(0, matchIndices.length - 1);
+    final msgIndex = matchIndices[safeCursor];
+    final target = messages[msgIndex];
+    final targetId = target.msgId.toLowerCase();
+    setState(() {
+      _searchMatchCursor = safeCursor;
+      _highlightedMsgId = targetId;
+    });
+    if (_scrollCtrl.hasClients && messages.length > 1) {
+      final reversePos = (messages.length - 1 - msgIndex).toDouble();
+      final approxOffset = (reversePos * 74.0)
+          .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+      _scrollCtrl.animateTo(
+        approxOffset,
+        duration: const Duration(milliseconds: 240),
+        curve: DrimTokens.curveOut,
+      );
+    }
+  }
+
+  Future<void> _sendSosQuickReply(ChatMessage sosMsg, String replyText) async {
+    final l10n = DrimL10n.of(context);
+    HapticFeedback.lightImpact();
+    final replyPreview = _buildReplyPreviewText(sosMsg, l10n);
+    final replySender = _buildReplySenderName(sosMsg, l10n);
+    if (widget.isGroup) {
+      await widget.controller.sendToGroup(
+        group: widget.controller.findGroup(widget.group!.groupId) ??
+            widget.group!,
+        kind: RichMessageKind.text,
+        text: replyText,
+        replyToMsgId: sosMsg.msgId,
+        replyToPreview: replyPreview,
+        replyToSenderName: replySender,
+      );
+    } else {
+      await widget.controller.sendToPeer(
+        peer: widget.controller.findContact(widget.peer!.userId) ?? widget.peer!,
+        kind: RichMessageKind.text,
+        text: replyText,
+        replyToMsgId: sosMsg.msgId,
+        replyToPreview: replyPreview,
+        replyToSenderName: replySender,
+      );
+    }
+    _scrollToBottom();
+  }
+
+  void _openSharedMediaGallery(
+    BuildContext context,
+    List<ChatMessage> imageMessages,
+  ) {
+    final l10n = DrimL10n.of(context);
+    final reversed = imageMessages.reversed.toList();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DrimColors.surfaceRaised,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        builder: (ctx, scrollCtrl) => SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: DrimColors.hairline,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${l10n.sharedPhotosTitle} (${reversed.length})',
+                        style: DrimType.title,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: DrimColors.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: reversed.isEmpty
+                    ? Center(
+                        child: Text(
+                          l10n.sharedPhotosEmpty,
+                          style: DrimType.meta,
+                        ),
+                      )
+                    : GridView.builder(
+                        controller: scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 4,
+                          mainAxisSpacing: 4,
+                        ),
+                        itemCount: reversed.length,
+                        itemBuilder: (ctx, idx) {
+                          final m = reversed[idx];
+                          return GestureDetector(
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _openIgPhotoViewer(context, imageMessages, m.msgId);
+                            },
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image(
+                                image: _imageProviderFor(m) ??
+                                    MemoryImage(m.imageBytes!),
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRenameGroupDialog(
+    BuildContext context,
+    GroupRoom grp,
+  ) async {
+    final l10n = DrimL10n.of(context);
+    final nameCtrl = TextEditingController(text: grp.name);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        title: Text(
+          l10n.renameGroupTitle,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.inkPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          maxLength: 32,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+          decoration: InputDecoration(
+            hintText: l10n.renameGroupHint,
+            filled: true,
+            fillColor: DrimColors.surface,
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(nameCtrl.text.trim()),
+            child: Text(
+              l10n.save,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color: DrimColors.inkPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (nextName != null && nextName.length >= 2 && nextName != grp.name) {
+      HapticFeedback.mediumImpact();
+      await widget.controller.renameGroup(grp.groupId, nextName);
+    }
+  }
+
   Future<void> _showSpotPickerDialog({required bool isSos}) async {
     final l10n = DrimL10n.of(context);
     const spots = [
@@ -572,6 +809,7 @@ class _ChatScreenState extends State<ChatScreen>
       'Exit Gate',
     ];
     String selected = spots.first;
+    final customSpotCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
 
     final confirmed = await showDialog<bool>(
@@ -595,11 +833,15 @@ class _ChatScreenState extends State<ChatScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 ...spots.map((s) {
-                  final active = s == selected;
+                  final active =
+                      customSpotCtrl.text.trim().isEmpty && s == selected;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 7),
                     child: GestureDetector(
-                      onTap: () => setModal(() => selected = s),
+                      onTap: () => setModal(() {
+                        selected = s;
+                        customSpotCtrl.clear();
+                      }),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
@@ -633,7 +875,19 @@ class _ChatScreenState extends State<ChatScreen>
                     ),
                   );
                 }),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: customSpotCtrl,
+                  maxLength: 36,
+                  onChanged: (_) => setModal(() {}),
+                  decoration: InputDecoration(
+                    hintText: l10n.spotCustomHint,
+                    filled: true,
+                    fillColor: DrimColors.surface,
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: noteCtrl,
                   maxLength: 100,
@@ -670,13 +924,16 @@ class _ChatScreenState extends State<ChatScreen>
       ),
     );
 
+    final customSpot = customSpotCtrl.text.trim();
+    final finalSpot = customSpot.isNotEmpty ? customSpot : selected;
     final note = noteCtrl.text.trim();
+    customSpotCtrl.dispose();
     noteCtrl.dispose();
     if (confirmed == true) {
       HapticFeedback.heavyImpact();
       await _dispatchPayload(
         kind: isSos ? RichMessageKind.sos : RichMessageKind.pin,
-        spotLabel: selected,
+        spotLabel: finalSpot,
         text: note,
       );
     }
@@ -710,6 +967,12 @@ class _ChatScreenState extends State<ChatScreen>
             ? null
             : (widget.controller.findContact(widget.peer!.userId) ??
                 widget.peer!);
+        final liveGroup = widget.isGroup
+            ? (widget.controller.findGroup(widget.group!.groupId) ??
+                widget.group!)
+            : null;
+        final liveTitle = liveGroup?.name ?? livePeer?.nickname ?? widget.displayName;
+        final livePeerFrame = DrimAvatarFrame.fromId(livePeer?.avatarFrameId);
         final nearby = widget.isGroup
             ? null
             : widget.controller.nearbyStatusFor(widget.peer!.userId);
@@ -809,13 +1072,33 @@ class _ChatScreenState extends State<ChatScreen>
                 m.imageBytes!.isNotEmpty)
             .toList();
 
-        // Identify last outgoing message id for subtle delivery caption below bubble
-        String? lastOutgoingId;
-        for (var i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].isOutgoing &&
-              messages[i].status != ChatMessageStatus.recalled) {
-            lastOutgoingId = messages[i].msgId;
-            break;
+        // Precompute in-chat search matches (newest first)
+        final searchQ = _chatSearchQuery.trim().toLowerCase();
+        final searchMatchIndices = <int>[];
+        if (_searchMode && searchQ.isNotEmpty) {
+          for (var i = messages.length - 1; i >= 0; i--) {
+            final m = messages[i];
+            if (m.status == ChatMessageStatus.recalled ||
+                m.kind == RichMessageKind.system) {
+              continue;
+            }
+            if (m.body.toLowerCase().contains(searchQ) ||
+                (m.spotLabel ?? '').toLowerCase().contains(searchQ)) {
+              searchMatchIndices.add(i);
+            }
+          }
+        }
+
+        // Only show calm terminal receipt ("Delivered" / "Read" / "Sent to mesh")
+        // on the very last message of the chat when it is ours — just like iMessage/IG DM,
+        // so "Read" never floats awkwardly in the middle of a conversation above incoming replies.
+        String? terminalReceiptMsgId;
+        if (messages.isNotEmpty) {
+          final tail = messages.last;
+          if (tail.isOutgoing &&
+              tail.kind != RichMessageKind.system &&
+              tail.status != ChatMessageStatus.recalled) {
+            terminalReceiptMsgId = tail.msgId;
           }
         }
 
@@ -843,24 +1126,25 @@ class _ChatScreenState extends State<ChatScreen>
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isGroup
-                  ? () => _showGroupMenuSheet(context, finish)
-                  : () => _showDetailsSheet(context, finish),
+                  ? () => _showGroupMenuSheet(context, finish, imageMessages)
+                  : () => _showDetailsSheet(context, finish, imageMessages),
               child: Row(
                 children: [
                   widget.isGroup
                       ? DrimGroupAvatar(
-                          groupName: widget.displayName,
+                          groupName: liveTitle,
                           members: groupHeaderMembers,
                           size: 36,
                           showOnlineDot: isOnline,
                           finish: finish,
                         )
                       : DrimAvatar(
-                          label: livePeer?.nickname ?? widget.displayName,
+                          label: liveTitle,
                           avatarBytes: livePeer?.avatarBytes,
                           size: 36,
                           showOnlineDot: isOnline,
                           finish: finish,
+                          frame: livePeerFrame,
                         ),
                   const SizedBox(width: 11),
                   Expanded(
@@ -868,7 +1152,7 @@ class _ChatScreenState extends State<ChatScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          livePeer?.nickname ?? widget.displayName,
+                          liveTitle,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 16,
@@ -877,15 +1161,36 @@ class _ChatScreenState extends State<ChatScreen>
                             color: DrimColors.inkPrimary,
                           ),
                         ),
-                        Text(
-                          subtitle,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isOnline
-                                ? DrimColors.signalLive
-                                : DrimColors.inkMuted,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isOnline) ...[
+                              Container(
+                                width: 6.5,
+                                height: 6.5,
+                                margin: const EdgeInsets.only(right: 5),
+                                decoration: const BoxDecoration(
+                                  color: DrimColors.signalLive,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                            Flexible(
+                              child: Text(
+                                subtitle,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isOnline
+                                      ? FontWeight.w500
+                                      : FontWeight.w400,
+                                  color: isOnline
+                                      ? DrimColors.signalLive
+                                      : DrimColors.inkMuted,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -902,7 +1207,8 @@ class _ChatScreenState extends State<ChatScreen>
                     size: 24,
                     color: DrimColors.inkPrimary,
                   ),
-                  onPressed: () => _showGroupMenuSheet(context, finish),
+                  onPressed: () =>
+                      _showGroupMenuSheet(context, finish, imageMessages),
                 )
               else
                 IconButton(
@@ -912,7 +1218,8 @@ class _ChatScreenState extends State<ChatScreen>
                     size: 21,
                     color: DrimColors.inkSecondary,
                   ),
-                  onPressed: () => _showDetailsSheet(context, finish),
+                  onPressed: () =>
+                      _showDetailsSheet(context, finish, imageMessages),
                 ),
               const SizedBox(width: 4),
             ],
@@ -935,6 +1242,134 @@ class _ChatScreenState extends State<ChatScreen>
                             minHeight: 2,
                             backgroundColor: Colors.transparent,
                             color: finish.accent,
+                          ),
+                        if (_searchMode)
+                          Container(
+                            padding: EdgeInsets.fromLTRB(gutter, 8, gutter - 4, 8),
+                            decoration: const BoxDecoration(
+                              color: DrimColors.canvas,
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: DrimColors.hairline,
+                                  width: 0.7,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    height: 38,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: DrimColors.surface,
+                                      borderRadius: BorderRadius.circular(
+                                        DrimTokens.radiusPill,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.search_rounded,
+                                          size: 17,
+                                          color: DrimColors.inkMuted,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: TextField(
+                                            controller: _chatSearchCtrl,
+                                            autofocus: true,
+                                            onChanged: (v) {
+                                              setState(() {
+                                                _chatSearchQuery = v;
+                                                _searchMatchCursor = 0;
+                                              });
+                                            },
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              color: DrimColors.inkPrimary,
+                                            ),
+                                            decoration: InputDecoration(
+                                              hintText: l10n.searchInChatHint,
+                                              hintStyle: const TextStyle(
+                                                fontSize: 14,
+                                                color: DrimColors.inkMuted,
+                                              ),
+                                              filled: false,
+                                              isDense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                              border: InputBorder.none,
+                                              enabledBorder: InputBorder.none,
+                                              focusedBorder: InputBorder.none,
+                                            ),
+                                          ),
+                                        ),
+                                        if (searchQ.isNotEmpty)
+                                          Text(
+                                            searchMatchIndices.isEmpty
+                                                ? '0'
+                                                : '${(_searchMatchCursor.clamp(0, searchMatchIndices.length - 1)) + 1}/${searchMatchIndices.length}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: DrimColors.inkSecondary,
+                                              fontFeatures: DrimType.tabular,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (searchMatchIndices.isNotEmpty) ...[
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(
+                                      Icons.keyboard_arrow_up_rounded,
+                                      size: 20,
+                                      color: DrimColors.inkPrimary,
+                                    ),
+                                    onPressed: () {
+                                      final next = (_searchMatchCursor + 1) %
+                                          searchMatchIndices.length;
+                                      _focusSearchMatch(
+                                        messages,
+                                        searchMatchIndices,
+                                        next,
+                                      );
+                                    },
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 20,
+                                      color: DrimColors.inkPrimary,
+                                    ),
+                                    onPressed: () {
+                                      final prev = (_searchMatchCursor -
+                                              1 +
+                                              searchMatchIndices.length) %
+                                          searchMatchIndices.length;
+                                      _focusSearchMatch(
+                                        messages,
+                                        searchMatchIndices,
+                                        prev,
+                                      );
+                                    },
+                                  ),
+                                ],
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 19,
+                                    color: DrimColors.inkSecondary,
+                                  ),
+                                  onPressed: _closeSearchBar,
+                                ),
+                              ],
+                            ),
                           ),
 
                         // Bottom-anchored message stream:
@@ -1064,6 +1499,23 @@ class _ChatScreenState extends State<ChatScreen>
                                         msg.msgId.toLowerCase();
                                     final shouldAnimateEntrance =
                                         _animatingMsgIds.contains(msgIdLower);
+                                    final msgReactions =
+                                        widget.controller.reactionsFor(
+                                      widget.conversationId,
+                                      msg.msgId,
+                                      isGroup: widget.isGroup,
+                                    );
+                                    final incomingAvatarFrame = !msg.isOutgoing
+                                        ? (widget.isGroup
+                                            ? DrimAvatarFrame.fromId(
+                                                senderKey != null
+                                                    ? widget.controller
+                                                        .findContact(senderKey)
+                                                        ?.avatarFrameId
+                                                    : null,
+                                              )
+                                            : livePeerFrame)
+                                        : DrimAvatarFrame.none;
 
                                       return DrimMessageEntrance(
                                         key: ValueKey<String>(msg.msgId),
@@ -1110,7 +1562,8 @@ class _ChatScreenState extends State<ChatScreen>
                                               tightBottom: groupedWithNext,
                                               showGroupAuthor: showAuthor,
                                               isLatestOutgoing:
-                                                  msg.msgId == lastOutgoingId,
+                                                  msg.msgId ==
+                                                      terminalReceiptMsgId,
                                               groupReadCount: widget.isGroup
                                                   ? widget.controller
                                                       .groupReadCountFor(
@@ -1150,17 +1603,51 @@ class _ChatScreenState extends State<ChatScreen>
                                                         msg.audioBytes!,
                                                       )
                                                   : null,
-                                              onLongPress: () =>
+                                                onLongPress: () =>
                                                   _showMessageActions(
                                                       context, msg),
-                                              onCancelPending: (msg
+                                                reactions: msgReactions,
+                                                onDoubleTapHeart: msg.status !=
+                                                        ChatMessageStatus
+                                                            .recalled
+                                                    ? () {
+                                                        HapticFeedback
+                                                            .lightImpact();
+                                                        widget.controller
+                                                            .toggleReaction(
+                                                          conversationId: widget
+                                                              .conversationId,
+                                                          isGroup:
+                                                              widget.isGroup,
+                                                          targetMsgId:
+                                                              msg.msgId,
+                                                          emoji: '❤️',
+                                                        );
+                                                      }
+                                                    : null,
+                                                onTapReactionEmoji: (emoji) {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  widget.controller
+                                                      .toggleReaction(
+                                                    conversationId:
+                                                        widget.conversationId,
+                                                    isGroup: widget.isGroup,
+                                                    targetMsgId: msg.msgId,
+                                                    emoji: emoji,
+                                                  );
+                                                },
+                                                onCancelPending: (msg
                                                           .isOutgoing &&
                                                       (msg.status ==
                                                               ChatMessageStatus
                                                                   .sending ||
                                                           msg.status ==
                                                               ChatMessageStatus
-                                                                  .queued))
+                                                                  .queued ||
+                                                          msg.status ==
+                                                              ChatMessageStatus
+                                                                  .failed))
                                                   ? () => widget.controller
                                                       .cancelOrUnsendMessage(
                                                           msg)
@@ -1214,6 +1701,8 @@ class _ChatScreenState extends State<ChatScreen>
                                                     incomingAvatarLabel,
                                                 incomingAvatarBytes:
                                                     incomingAvatarBytes,
+                                                incomingAvatarFrame:
+                                                    incomingAvatarFrame,
                                                 revealOffset: _revealOffset,
                                                 maxRevealWidth: _maxRevealWidth,
                                                 groupedWithPrev:
@@ -1221,7 +1710,8 @@ class _ChatScreenState extends State<ChatScreen>
                                                 tightBottom: groupedWithNext,
                                                 showGroupAuthor: showAuthor,
                                                 isLatestOutgoing:
-                                                    msg.msgId == lastOutgoingId,
+                                                    msg.msgId ==
+                                                        terminalReceiptMsgId,
                                                 groupReadCount: widget.isGroup
                                                     ? widget.controller
                                                         .groupReadCountFor(
@@ -1267,6 +1757,45 @@ class _ChatScreenState extends State<ChatScreen>
                                                 onLongPress: () =>
                                                     _showMessageActions(
                                                         context, msg),
+                                                reactions: msgReactions,
+                                                onDoubleTapHeart: msg.status !=
+                                                        ChatMessageStatus
+                                                            .recalled
+                                                    ? () {
+                                                        HapticFeedback
+                                                            .lightImpact();
+                                                        widget.controller
+                                                            .toggleReaction(
+                                                          conversationId: widget
+                                                              .conversationId,
+                                                          isGroup:
+                                                              widget.isGroup,
+                                                          targetMsgId:
+                                                              msg.msgId,
+                                                          emoji: '❤️',
+                                                        );
+                                                      }
+                                                    : null,
+                                                onTapReactionEmoji: (emoji) {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  widget.controller
+                                                      .toggleReaction(
+                                                    conversationId:
+                                                        widget.conversationId,
+                                                    isGroup: widget.isGroup,
+                                                    targetMsgId: msg.msgId,
+                                                    emoji: emoji,
+                                                  );
+                                                },
+                                                onSosQuickReply: msg.kind ==
+                                                        RichMessageKind.sos
+                                                    ? (txt) =>
+                                                        _sendSosQuickReply(
+                                                          msg,
+                                                          txt,
+                                                        )
+                                                    : null,
                                                 onCancelPending: null,
                                                 onRetry: (msg.status ==
                                                             ChatMessageStatus
@@ -1366,8 +1895,12 @@ class _ChatScreenState extends State<ChatScreen>
                                           decoration: BoxDecoration(
                                             color: _attachmentMenuOpen
                                                 ? DrimColors.surfaceHover
-                                                : const Color(0xFF1A1A20),
+                                                : const Color(0xFF1A1A21),
                                             shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white.withAlpha(18),
+                                              width: 0.7,
+                                            ),
                                           ),
                                           child: AnimatedRotation(
                                             turns: _attachmentMenuOpen ? 0.125 : 0.0,
@@ -1390,8 +1923,13 @@ class _ChatScreenState extends State<ChatScreen>
                                             minHeight: 44,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFF16161B),
-                                            borderRadius: BorderRadius.circular(22),
+                                            color: const Color(0xFF16161C),
+                                            borderRadius:
+                                                BorderRadius.circular(22),
+                                            border: Border.all(
+                                              color: Colors.white.withAlpha(18),
+                                              width: 0.7,
+                                            ),
                                           ),
                                           child: Row(
                                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -1763,6 +2301,7 @@ class _ChatScreenState extends State<ChatScreen>
         msg.status == ChatMessageStatus.failed;
 
     final l10n = DrimL10n.of(context);
+    const quickEmojis = ['❤️', '😂', '😮', '🔥', '👍'];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surfaceRaised,
@@ -1772,10 +2311,48 @@ class _ChatScreenState extends State<ChatScreen>
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Quick Emoji Reaction Bar
+              Container(
+                margin: const EdgeInsets.fromLTRB(8, 2, 8, 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: DrimColors.surface,
+                  borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    for (final emoji in quickEmojis)
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          HapticFeedback.lightImpact();
+                          widget.controller.toggleReaction(
+                            conversationId: widget.conversationId,
+                            isGroup: widget.isGroup,
+                            targetMsgId: msg.msgId,
+                            emoji: emoji,
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               ListTile(
                 leading: const Icon(
                   Icons.reply_rounded,
@@ -1830,12 +2407,13 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
-  void _showGroupMenuSheet(BuildContext context, DrimFinish finish) {
-    final grp = widget.group!;
+  void _showGroupMenuSheet(
+    BuildContext context,
+    DrimFinish finish,
+    List<ChatMessage> imageMessages,
+  ) {
+    final baseGrp = widget.group!;
     final me = widget.controller.identity;
-    final isCreator = me != null &&
-        grp.creatorId != null &&
-        grp.creatorId!.toLowerCase() == me.userId.toLowerCase();
 
     showModalBottomSheet<void>(
       context: context,
@@ -1848,6 +2426,11 @@ class _ChatScreenState extends State<ChatScreen>
       builder: (_) => ListenableBuilder(
         listenable: widget.controller,
         builder: (ctx, _) {
+          final grp =
+              widget.controller.findGroup(baseGrp.groupId) ?? baseGrp;
+          final isCreator = me != null &&
+              grp.creatorId != null &&
+              grp.creatorId!.toLowerCase() == me.userId.toLowerCase();
           final l10n = DrimL10n.of(ctx);
           final members = widget.controller.membersForGroup(grp.groupId);
           return SafeArea(
@@ -1899,9 +2482,48 @@ class _ChatScreenState extends State<ChatScreen>
                           ],
                         ),
                       ),
+                      if (isCreator)
+                        IconButton(
+                          tooltip: l10n.renameGroupTitle,
+                          icon: const Icon(
+                            Icons.edit_rounded,
+                            size: 19,
+                            color: DrimColors.inkSecondary,
+                          ),
+                          onPressed: () => _showRenameGroupDialog(ctx, grp),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 16),
+
+                  // Search & Shared Photos quick pills
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SheetActionCard(
+                          icon: Icons.search_rounded,
+                          label: l10n.searchInChat,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            _openSearchBar();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _SheetActionCard(
+                          icon: Icons.photo_library_outlined,
+                          label:
+                              '${l10n.sharedPhotosTitle} (${imageMessages.length})',
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            _openSharedMediaGallery(context, imageMessages);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
 
                   // Group QR shortcut
                   DrimTouchable(
@@ -2138,7 +2760,11 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  void _showDetailsSheet(BuildContext context, DrimFinish finish) {
+  void _showDetailsSheet(
+    BuildContext context,
+    DrimFinish finish,
+    List<ChatMessage> imageMessages,
+  ) {
     final l10n = DrimL10n.of(context);
     final livePeer = widget.peer != null
         ? (widget.controller.findContact(widget.peer!.userId) ?? widget.peer!)
@@ -2164,7 +2790,7 @@ class _ChatScreenState extends State<ChatScreen>
                 children: [
                   Expanded(
                     child: Text(
-                      widget.displayName,
+                      livePeer?.nickname ?? widget.displayName,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -2218,6 +2844,33 @@ class _ChatScreenState extends State<ChatScreen>
               Text(
                 l10n.detailsE2eeNote,
                 style: DrimType.meta,
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _SheetActionCard(
+                      icon: Icons.search_rounded,
+                      label: l10n.searchInChat,
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _openSearchBar();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _SheetActionCard(
+                      icon: Icons.photo_library_outlined,
+                      label:
+                          '${l10n.sharedPhotosTitle} (${imageMessages.length})',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _openSharedMediaGallery(context, imageMessages);
+                      },
+                    ),
+                  ),
+                ],
               ),
               if (livePeer != null) ...[
                 const SizedBox(height: 18),
@@ -2751,6 +3404,11 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final bool showIncomingAvatar;
   final String? incomingAvatarLabel;
   final Uint8List? incomingAvatarBytes;
+  final DrimAvatarFrame incomingAvatarFrame;
+  final List<MessageReaction> reactions;
+  final VoidCallback? onDoubleTapHeart;
+  final ValueChanged<String>? onTapReactionEmoji;
+  final ValueChanged<String>? onSosQuickReply;
   final bool canSwipeReplySelf;
   final bool reduceMotion;
   final VoidCallback? onSwipeReplySelf;
@@ -2781,6 +3439,11 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.showIncomingAvatar = false,
     this.incomingAvatarLabel,
     this.incomingAvatarBytes,
+    this.incomingAvatarFrame = DrimAvatarFrame.none,
+    this.reactions = const [],
+    this.onDoubleTapHeart,
+    this.onTapReactionEmoji,
+    this.onSosQuickReply,
     this.canSwipeReplySelf = false,
     this.reduceMotion = false,
     this.onSwipeReplySelf,
@@ -2831,8 +3494,10 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         message.status != ChatMessageStatus.recalled;
     const double incomingLane = 36.0; // 28px avatar + 8px gap
 
-    Widget bubbleCore = GestureDetector(
+    Widget bubbleCore = _DoubleTapHeartWrapper(
+      onDoubleTap: onDoubleTapHeart,
       onLongPress: onLongPress,
+      reduceMotion: reduceMotion,
       child: _CleanBubbleBody(
         message: message,
         finish: finish,
@@ -2843,9 +3508,75 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         onTapImage: onTapImage,
         isPlayingVoice: isPlayingVoice,
         onToggleVoice: onToggleVoice,
+        onSosQuickReply: onSosQuickReply,
         onRetry: onRetry,
       ),
     );
+
+    if (reactions.isNotEmpty && message.status != ChatMessageStatus.recalled) {
+      final counts = <String, int>{};
+      for (final r in reactions) {
+        counts[r.emoji] = (counts[r.emoji] ?? 0) + 1;
+      }
+      final reactionPill = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1F1F26),
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+          border: Border.all(color: DrimColors.canvas, width: 1.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in counts.entries)
+              GestureDetector(
+                onTap: onTapReactionEmoji != null
+                    ? () => onTapReactionEmoji!(entry.key)
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        entry.key,
+                        style: const TextStyle(fontSize: 12.5, height: 1.05),
+                      ),
+                      if (entry.value > 1) ...[
+                        const SizedBox(width: 2),
+                        Text(
+                          '${entry.value}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: DrimColors.inkSecondary,
+                            fontFeatures: DrimType.tabular,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+      bubbleCore = Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            bubbleCore,
+            Positioned(
+              right: isMe ? 10 : null,
+              left: isMe ? null : 10,
+              bottom: -12,
+              child: reactionPill,
+            ),
+          ],
+        ),
+      );
+    }
 
     if (isMe && canSwipeReplySelf && onSwipeReplySelf != null) {
       bubbleCore = _OutgoingBubbleSwipeReply(
@@ -2870,6 +3601,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                         avatarBytes: incomingAvatarBytes,
                         size: 28,
                         finish: finish,
+                        frame: incomingAvatarFrame,
                       )
                     : null,
               ),
@@ -2878,9 +3610,13 @@ class _SwipeRevealMessageRow extends StatelessWidget {
             ],
           );
 
+    final hasReactions =
+        reactions.isNotEmpty && message.status != ChatMessageStatus.recalled;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
-      margin: EdgeInsets.only(bottom: tightBottom ? 3 : 10),
+      margin: EdgeInsets.only(
+        bottom: statusNote != null ? 10 : (tightBottom ? 3 : 10),
+      ),
       padding: highlighted
           ? const EdgeInsets.symmetric(vertical: 3, horizontal: 2)
           : EdgeInsets.zero,
@@ -3094,31 +3830,34 @@ class _SwipeRevealMessageRow extends StatelessWidget {
           ),
           if (statusNote != null)
             Padding(
-              padding: const EdgeInsets.only(top: 3, right: 6),
+              padding: EdgeInsets.only(
+                top: hasReactions ? 6 : 5,
+                right: 6,
+                bottom: 2,
+              ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  Icon(
+                    _statusIcon(),
+                    size: 12.5,
+                    color: _statusColor(),
+                  ),
+                  const SizedBox(width: 4),
                   GestureDetector(
                     onTap: onRetry,
                     child: Text(
                       statusNote,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 11.5,
+                        height: 1.2,
                         fontWeight: (message.status ==
                                     ChatMessageStatus.delivered ||
                                 message.status == ChatMessageStatus.read ||
                                 message.status == ChatMessageStatus.queued)
                             ? FontWeight.w500
                             : FontWeight.w400,
-                        color: switch (message.status) {
-                          ChatMessageStatus.failed => DrimColors.danger,
-                          ChatMessageStatus.queued => DrimColors.warning,
-                          ChatMessageStatus.delivered ||
-                          ChatMessageStatus.read =>
-                            DrimColors.signalLive,
-                          ChatMessageStatus.sent => DrimColors.inkSecondary,
-                          _ => DrimColors.inkMuted,
-                        },
+                        color: _statusColor(),
                       ),
                     ),
                   ),
@@ -3126,12 +3865,22 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: onCancelPending,
-                      child: Text(
-                        l10n.cancelShort,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: DrimColors.danger,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DrimColors.danger.withAlpha(28),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          l10n.cancelShort,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: DrimColors.danger,
+                          ),
                         ),
                       ),
                     ),
@@ -3142,6 +3891,30 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Color _statusColor() {
+    return switch (message.status) {
+      ChatMessageStatus.failed => DrimColors.danger,
+      ChatMessageStatus.queued => DrimColors.warning,
+      ChatMessageStatus.delivered ||
+      ChatMessageStatus.read =>
+        DrimColors.signalLive,
+      ChatMessageStatus.sent => DrimColors.inkSecondary,
+      _ => DrimColors.inkMuted,
+    };
+  }
+
+  IconData _statusIcon() {
+    return switch (message.status) {
+      ChatMessageStatus.sending => Icons.north_east_rounded,
+      ChatMessageStatus.queued => Icons.schedule_rounded,
+      ChatMessageStatus.failed => Icons.error_outline_rounded,
+      ChatMessageStatus.sent => Icons.check_rounded,
+      ChatMessageStatus.delivered => Icons.done_rounded,
+      ChatMessageStatus.read => Icons.done_all_rounded,
+      ChatMessageStatus.recalled => Icons.undo_rounded,
+    };
   }
 
   String? _subtleDeliveryCaption() {
@@ -3185,6 +3958,7 @@ class _CleanBubbleBody extends StatelessWidget {
   final VoidCallback? onTapImage;
   final bool isPlayingVoice;
   final VoidCallback? onToggleVoice;
+  final ValueChanged<String>? onSosQuickReply;
   final VoidCallback? onRetry;
 
   const _CleanBubbleBody({
@@ -3197,6 +3971,7 @@ class _CleanBubbleBody extends StatelessWidget {
     this.onTapImage,
     this.isPlayingVoice = false,
     this.onToggleVoice,
+    this.onSosQuickReply,
     this.onRetry,
   });
 
@@ -3249,73 +4024,15 @@ class _CleanBubbleBody extends StatelessWidget {
     final hasImage =
         message.imageBytes != null && message.imageBytes!.isNotEmpty;
 
-    // Offline Voice Note bubble
+    // Offline Voice Note bubble with animated left-to-right waveform progress
     if (isVoice) {
-      final secs = message.audioDurationMs != null && message.audioDurationMs! > 0
-          ? (message.audioDurationMs! / 1000).round().clamp(1, 59)
-          : 1;
-      final fg = isMe ? finish.accentInk : DrimColors.inkPrimary;
-      return GestureDetector(
+      return _VoiceNoteBubble(
+        durationMs: message.audioDurationMs ?? 1000,
+        isOutgoing: isMe,
+        isPlaying: isPlayingVoice,
+        finish: finish,
+        borderRadius: radius,
         onTap: onToggleVoice,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isMe ? finish.accent : DrimColors.surfaceRaised,
-            borderRadius: radius,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: fg.withAlpha(32),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isPlayingVoice ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                  size: 19,
-                  color: fg,
-                ),
-              ),
-              const SizedBox(width: 9),
-              for (final h in const [
-                6.0,
-                12.0,
-                18.0,
-                10.0,
-                16.0,
-                8.0,
-                19.0,
-                12.0,
-                7.0,
-                14.0,
-                9.0,
-              ])
-                Container(
-                  width: 2.5,
-                  height: h,
-                  margin: const EdgeInsets.only(right: 2.5),
-                  decoration: BoxDecoration(
-                    color: fg.withAlpha(isPlayingVoice ? 245 : 155),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              const SizedBox(width: 7),
-              Text(
-                '0:${secs.toString().padLeft(2, '0')}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                  fontFeatures: DrimType.tabular,
-                ),
-              ),
-            ],
-          ),
-        ),
       );
     }
 
@@ -3474,13 +4191,30 @@ class _CleanBubbleBody extends StatelessWidget {
                 ),
               ),
             ],
+            if (!isMe && onSosQuickReply != null) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _SosQuickPill(
+                    label: l10n.sosQuickComing,
+                    onTap: () => onSosQuickReply!(l10n.sosQuickComing),
+                  ),
+                  _SosQuickPill(
+                    label: l10n.sosQuickSafe,
+                    onTap: () => onSosQuickReply!(l10n.sosQuickSafe),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       );
     }
 
-    // Borderless organic chat bubble
-    final Color fill = isMe ? finish.bubbleFill : const Color(0xFF1C1C22);
+    // Borderless organic chat bubble with subtle hairline depth on dark OLED
+    final Color fill = isMe ? finish.bubbleFill : const Color(0xFF1B1B22);
     final Color textColor = isMe ? finish.bubbleInk : DrimColors.inkPrimary;
 
     final Widget content = Container(
@@ -3491,6 +4225,9 @@ class _CleanBubbleBody extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill,
         borderRadius: radius,
+        border: isMe
+            ? null
+            : Border.all(color: Colors.white.withAlpha(14), width: 0.65),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3532,6 +4269,236 @@ class _CleanBubbleBody extends StatelessWidget {
       return GestureDetector(onTap: onRetry, child: content);
     }
     return content;
+  }
+}
+
+class _SheetActionCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _SheetActionCard({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 17, color: DrimColors.inkPrimary),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: DrimColors.inkPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SosQuickPill extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+
+  const _SosQuickPill({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withAlpha(24),
+          borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
+          border: Border.all(color: Colors.white.withAlpha(38), width: 0.7),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: DrimColors.inkPrimary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Offline Voice Note bubble with animated left-to-right progress across the 11-bar waveform.
+class _VoiceNoteBubble extends StatefulWidget {
+  final int durationMs;
+  final bool isOutgoing;
+  final bool isPlaying;
+  final DrimFinish finish;
+  final BorderRadius borderRadius;
+  final VoidCallback? onTap;
+
+  const _VoiceNoteBubble({
+    required this.durationMs,
+    required this.isOutgoing,
+    required this.isPlaying,
+    required this.finish,
+    required this.borderRadius,
+    this.onTap,
+  });
+
+  @override
+  State<_VoiceNoteBubble> createState() => _VoiceNoteBubbleState();
+}
+
+class _VoiceNoteBubbleState extends State<_VoiceNoteBubble> {
+  static const List<double> _bars = [
+    6.0,
+    12.0,
+    18.0,
+    10.0,
+    16.0,
+    8.0,
+    19.0,
+    12.0,
+    7.0,
+    14.0,
+    9.0,
+  ];
+
+  Timer? _tickTimer;
+  DateTime? _startedAt;
+  double _progress = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isPlaying) _startTicker();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VoiceNoteBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying && !oldWidget.isPlaying) {
+      _startTicker();
+    } else if (!widget.isPlaying && oldWidget.isPlaying) {
+      _stopTicker();
+    }
+  }
+
+  void _startTicker() {
+    _tickTimer?.cancel();
+    _startedAt = DateTime.now();
+    _progress = 0.0;
+    final totalMs = widget.durationMs.clamp(800, 20000);
+    _tickTimer = Timer.periodic(const Duration(milliseconds: 70), (_) {
+      if (!mounted || !widget.isPlaying || _startedAt == null) return;
+      final elapsed = DateTime.now().difference(_startedAt!).inMilliseconds;
+      setState(() {
+        _progress = (elapsed / totalMs).clamp(0.0, 1.0);
+      });
+    });
+  }
+
+  void _stopTicker() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+    _startedAt = null;
+    if (_progress != 0.0) {
+      setState(() => _progress = 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalSecs = (widget.durationMs / 1000).round().clamp(1, 59);
+    final displaySecs = widget.isPlaying
+        ? (totalSecs * (1.0 - _progress)).ceil().clamp(0, totalSecs)
+        : totalSecs;
+    final fg = widget.isOutgoing ? widget.finish.accentInk : DrimColors.inkPrimary;
+    final litBars =
+        widget.isPlaying ? (_progress * _bars.length).ceil().clamp(1, _bars.length) : 0;
+
+    return GestureDetector(
+      onTap: widget.onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: widget.isOutgoing ? widget.finish.accent : DrimColors.surfaceRaised,
+          borderRadius: widget.borderRadius,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: fg.withAlpha(32),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                widget.isPlaying ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                size: 19,
+                color: fg,
+              ),
+            ),
+            const SizedBox(width: 9),
+            for (var i = 0; i < _bars.length; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 90),
+                width: 2.5,
+                height: _bars[i],
+                margin: const EdgeInsets.only(right: 2.5),
+                decoration: BoxDecoration(
+                  color: widget.isPlaying
+                      ? fg.withAlpha(i < litBars ? 250 : 95)
+                      : fg.withAlpha(165),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            const SizedBox(width: 7),
+            Text(
+              '0:${displaySecs.toString().padLeft(2, '0')}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: fg,
+                fontFeatures: DrimType.tabular,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -3833,6 +4800,108 @@ class _OutgoingBubbleSwipeReplyState extends State<_OutgoingBubbleSwipeReply>
             offset: Offset(-_shift, 0),
             child: widget.child,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Wraps a chat bubble so double-tapping triggers a crisp Instagram DM-style
+/// floating heart burst right over the bubble while toggling ❤️.
+class _DoubleTapHeartWrapper extends StatefulWidget {
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final bool reduceMotion;
+  final Widget child;
+
+  const _DoubleTapHeartWrapper({
+    this.onDoubleTap,
+    this.onLongPress,
+    this.reduceMotion = false,
+    required this.child,
+  });
+
+  @override
+  State<_DoubleTapHeartWrapper> createState() => _DoubleTapHeartWrapperState();
+}
+
+class _DoubleTapHeartWrapperState extends State<_DoubleTapHeartWrapper>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _heartCtrl;
+  bool _showBurst = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _heartCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _showBurst = false);
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _heartCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    final cb = widget.onDoubleTap;
+    if (cb == null) return;
+    cb();
+    if (!widget.reduceMotion && !MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _showBurst = true);
+      _heartCtrl.forward(from: 0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onDoubleTap: widget.onDoubleTap != null ? _handleDoubleTap : null,
+      onLongPress: widget.onLongPress,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          widget.child,
+          if (_showBurst)
+            IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _heartCtrl,
+                builder: (context, child) {
+                  final t = _heartCtrl.value;
+                  final scale = t < 0.35
+                      ? Curves.easeOutBack.transform((t / 0.35).clamp(0.0, 1.0)) *
+                          1.15
+                      : 1.15 - ((t - 0.35) / 0.65) * 0.25;
+                  final opacity = t < 0.65
+                      ? 1.0
+                      : (1.0 - ((t - 0.65) / 0.35)).clamp(0.0, 1.0);
+                  final dy = -18.0 * Curves.easeOut.transform(t);
+                  return Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(0, dy),
+                      child: Transform.scale(scale: scale, child: child),
+                    ),
+                  );
+                },
+                child: const Text(
+                  '❤️',
+                  style: TextStyle(
+                    fontSize: 32,
+                    shadows: [
+                      Shadow(color: Colors.black54, blurRadius: 12),
+                    ],
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

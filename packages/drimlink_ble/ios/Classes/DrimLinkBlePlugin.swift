@@ -7,6 +7,7 @@ import CoreImage
 import MultipeerConnectivity
 import AVFoundation
 import AudioToolbox
+import LocalAuthentication
 
 /// Active high-speed batch transfer job using CoreBluetooth hardware flow control
 /// (.withoutResponse burst window + periodic .withResponse GATT barrier ACK).
@@ -759,6 +760,60 @@ public class DrimLinkBlePlugin: NSObject,
     case "stopVoicePlayback":
       stopVoicePlaybackInternal(emitEnded: true)
       result(true)
+
+    // MARK: - Native Biometric App Lock (Face ID / Touch ID / Passcode) & Text File Share
+
+    case "canAuthenticateBiometrics":
+      let context = LAContext()
+      var authErr: NSError?
+      let ok = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authErr)
+      result(ok)
+
+    case "authenticateBiometrics":
+      let args = (call.arguments as? [String: Any]) ?? [:]
+      let reason = (args["reason"] as? String) ?? "Unlock DrimLink"
+      let context = LAContext()
+      var authErr: NSError?
+      guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authErr) else {
+        result(false)
+        return
+      }
+      context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+        DispatchQueue.main.async {
+          result(success)
+        }
+      }
+
+    case "shareTextFile":
+      guard let args = call.arguments as? [String: Any],
+            let content = args["content"] as? String
+      else {
+        result(false)
+        return
+      }
+      let fileName = (args["fileName"] as? String) ?? "drimlink_backup.drim"
+      let tempURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(fileName)
+      do {
+        try content.write(to: tempURL, atomically: true, encoding: .utf8)
+      } catch {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async {
+        guard let topVC = self.findTopViewController() else {
+          result(false)
+          return
+        }
+        let activity = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
+        if let pop = activity.popoverPresentationController {
+          pop.sourceView = topVC.view
+          pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 1, height: 1)
+          pop.permittedArrowDirections = []
+        }
+        topVC.present(activity, animated: true) {
+          result(true)
+        }
+      }
 
     default:
       result(FlutterMethodNotImplemented)

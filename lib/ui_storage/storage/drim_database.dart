@@ -6,12 +6,12 @@ import 'package:sqflite/sqflite.dart';
 import '../../identity_crypto/identity_models.dart';
 import 'models.dart';
 
-/// Local SQLite storage v8: paired friends + avatars + mutual QR + block list,
-/// E2EE groups + members, rich media (image/voice) messages, outbox queue,
+/// Local SQLite storage v9: paired friends + avatars + frames + pin + mutual QR + block list,
+/// E2EE groups + members + pin, rich media (image/voice) messages, emoji reactions, outbox queue,
 /// Data Mule custody buffer, read receipts, and replies (100% Offline).
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 8;
+  static const _dbVersion = 9;
 
   Database? _db;
 
@@ -33,7 +33,9 @@ class DrimDatabase {
             added_at INTEGER NOT NULL,
             unread_count INTEGER NOT NULL DEFAULT 0,
             is_mutual INTEGER NOT NULL DEFAULT 0,
-            is_blocked INTEGER NOT NULL DEFAULT 0
+            is_blocked INTEGER NOT NULL DEFAULT 0,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            avatar_frame TEXT
           )
         ''');
 
@@ -41,6 +43,7 @@ class DrimDatabase {
         await _createGroupMembersTable(db);
         await _createCustodyTable(db);
         await _createMessageReadsTable(db);
+        await _createMessageReactionsTable(db);
 
         await db.execute('''
           CREATE TABLE messages (
@@ -151,6 +154,21 @@ class DrimDatabase {
         if (oldVersion < 8) {
           await db.execute('DROP TABLE IF EXISTS zk_outbox_packets');
         }
+        if (oldVersion < 9) {
+          await _tryAlter(
+            db,
+            'ALTER TABLE peers ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE peers ADD COLUMN avatar_frame TEXT',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE groups ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0',
+          );
+          await _createMessageReactionsTable(db);
+        }
       },
     );
   }
@@ -180,7 +198,8 @@ class DrimDatabase {
         secret_key BLOB NOT NULL,
         creator_id TEXT,
         created_at INTEGER NOT NULL,
-        unread_count INTEGER NOT NULL DEFAULT 0
+        unread_count INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0
       )
     ''');
   }
@@ -236,6 +255,23 @@ class DrimDatabase {
     ''');
   }
 
+  Future<void> _createMessageReactionsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS message_reactions (
+        conversation_id TEXT NOT NULL,
+        msg_id TEXT NOT NULL,
+        reactor_user_id TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (msg_id, reactor_user_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_message_reactions_conv
+      ON message_reactions (conversation_id)
+    ''');
+  }
+
   Database get _requireDb {
     final d = _db;
     if (d == null) {
@@ -271,12 +307,21 @@ class DrimDatabase {
     required String nickname,
     required Uint8List publicKeyBytes,
     Uint8List? avatarBytes,
+    String? avatarFrameId,
   }) async {
     final db = _requireDb;
     final cleanId = userId.toLowerCase();
     final existing = await db.query(
       'peers',
-      columns: ['added_at', 'unread_count', 'avatar_bytes', 'is_mutual', 'is_blocked'],
+      columns: [
+        'added_at',
+        'unread_count',
+        'avatar_bytes',
+        'is_mutual',
+        'is_blocked',
+        'is_pinned',
+        'avatar_frame',
+      ],
       where: 'user_id = ?',
       whereArgs: [cleanId],
       limit: 1,
@@ -296,6 +341,11 @@ class DrimDatabase {
     final isBlocked = existing.isNotEmpty
         ? ((existing.first['is_blocked'] as int?) ?? 0)
         : 0;
+    final isPinned = existing.isNotEmpty
+        ? ((existing.first['is_pinned'] as int?) ?? 0)
+        : 0;
+    final preservedFrame = avatarFrameId ??
+        (existing.isNotEmpty ? existing.first['avatar_frame'] as String? : null);
 
     await db.insert(
       'peers',
@@ -308,8 +358,39 @@ class DrimDatabase {
         'unread_count': unread,
         'is_mutual': isMutual,
         'is_blocked': isBlocked,
+        'is_pinned': isPinned,
+        'avatar_frame': preservedFrame,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> setPeerPinned(String userId, {required bool pinned}) async {
+    await _requireDb.update(
+      'peers',
+      {'is_pinned': pinned ? 1 : 0},
+      where: 'user_id = ?',
+      whereArgs: [userId.toLowerCase()],
+    );
+  }
+
+  Future<void> setGroupPinned(String groupId, {required bool pinned}) async {
+    await _requireDb.update(
+      'groups',
+      {'is_pinned': pinned ? 1 : 0},
+      where: 'group_id = ?',
+      whereArgs: [groupId.toLowerCase()],
+    );
+  }
+
+  Future<void> renameGroup(String groupId, String newName) async {
+    final clean = newName.trim();
+    if (clean.isEmpty) return;
+    await _requireDb.update(
+      'groups',
+      {'name': clean},
+      where: 'group_id = ?',
+      whereArgs: [groupId.toLowerCase()],
     );
   }
 
@@ -370,6 +451,7 @@ class DrimDatabase {
     await _requireDb.transaction((txn) async {
       await txn.delete('messages');
       await txn.delete('message_reads');
+      await txn.delete('message_reactions');
       await txn.delete('group_members');
       await txn.delete('groups');
       await txn.delete('peers');
@@ -465,6 +547,7 @@ class DrimDatabase {
     required String userId,
     String? nickname,
     Uint8List? avatarBytes,
+    String? avatarFrameId,
   }) async {
     final updates = <String, Object?>{};
     if (nickname != null && nickname.trim().isNotEmpty) {
@@ -472,6 +555,9 @@ class DrimDatabase {
     }
     if (avatarBytes != null) {
       updates['avatar_bytes'] = avatarBytes;
+    }
+    if (avatarFrameId != null) {
+      updates['avatar_frame'] = avatarFrameId;
     }
     if (updates.isEmpty) return;
     await _requireDb.update(
@@ -517,6 +603,8 @@ class DrimDatabase {
         p.unread_count,
         p.is_mutual,
         p.is_blocked,
+        p.is_pinned,
+        p.avatar_frame,
         (
           SELECT CASE
             WHEN m.status = 'recalled' THEN 'ยกเลิกข้อความแล้ว'
@@ -528,7 +616,7 @@ class DrimDatabase {
           END
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -536,13 +624,13 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
       FROM peers p
       $whereClause
-      ORDER BY COALESCE(last_time, p.added_at) DESC
+      ORDER BY p.is_pinned DESC, COALESCE(last_time, p.added_at) DESC
     ''');
 
     return rows.map((r) {
@@ -562,6 +650,8 @@ class DrimDatabase {
             : null,
         isMutual: ((r['is_mutual'] as int?) ?? 0) == 1,
         isBlocked: ((r['is_blocked'] as int?) ?? 0) == 1,
+        isPinned: ((r['is_pinned'] as int?) ?? 0) == 1,
+        avatarFrameId: r['avatar_frame'] as String?,
       );
     }).toList();
   }
@@ -578,7 +668,7 @@ class DrimDatabase {
     final cleanId = groupId.toLowerCase();
     final existing = await db.query(
       'groups',
-      columns: ['created_at', 'unread_count', 'creator_id'],
+      columns: ['created_at', 'unread_count', 'creator_id', 'is_pinned'],
       where: 'group_id = ?',
       whereArgs: [cleanId],
       limit: 1,
@@ -593,6 +683,9 @@ class DrimDatabase {
     final preservedCreator = (creatorId != null && creatorId.isNotEmpty)
         ? creatorId.toLowerCase()
         : (existing.isNotEmpty ? existing.first['creator_id'] as String? : null);
+    final isPinned = existing.isNotEmpty
+        ? ((existing.first['is_pinned'] as int?) ?? 0)
+        : 0;
 
     await db.insert(
       'groups',
@@ -603,6 +696,7 @@ class DrimDatabase {
         'creator_id': preservedCreator,
         'created_at': createdAt,
         'unread_count': unread,
+        'is_pinned': isPinned,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
@@ -638,6 +732,7 @@ class DrimDatabase {
         g.creator_id,
         g.created_at,
         g.unread_count,
+        g.is_pinned,
         (
           SELECT CASE
             WHEN m.msg_kind = 'system' THEN m.body
@@ -652,7 +747,7 @@ class DrimDatabase {
           END
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_body,
@@ -660,12 +755,12 @@ class DrimDatabase {
           SELECT m.created_at
           FROM messages m
           WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt')
+            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
           ORDER BY m.created_at DESC
           LIMIT 1
         ) AS last_time
       FROM groups g
-      ORDER BY COALESCE(last_time, g.created_at) DESC
+      ORDER BY g.is_pinned DESC, COALESCE(last_time, g.created_at) DESC
     ''');
 
     return rows.map((r) {
@@ -682,6 +777,7 @@ class DrimDatabase {
         lastMessageAt: lastTimeMs != null
             ? DateTime.fromMillisecondsSinceEpoch(lastTimeMs)
             : null,
+        isPinned: ((r['is_pinned'] as int?) ?? 0) == 1,
       );
     }).toList();
   }
@@ -779,11 +875,48 @@ class DrimDatabase {
     );
   }
 
+  static int _statusRank(ChatMessageStatus status) {
+    switch (status) {
+      case ChatMessageStatus.failed:
+      case ChatMessageStatus.queued:
+      case ChatMessageStatus.sending:
+        return 1;
+      case ChatMessageStatus.sent:
+        return 2;
+      case ChatMessageStatus.delivered:
+        return 3;
+      case ChatMessageStatus.read:
+        return 4;
+      case ChatMessageStatus.recalled:
+        return 5;
+    }
+  }
+
   Future<void> updateMessageStatus(
     String msgId,
     ChatMessageStatus status, {
     int? hopCount,
   }) async {
+    final cleanId = msgId.toLowerCase();
+    // Enforce monotonic status progression: never downgrade delivered/read/recalled
+    // back to sent/queued/sending due to async BLE ACK or retry races.
+    final existing = await _requireDb.query(
+      'messages',
+      columns: ['status'],
+      where: 'msg_id = ?',
+      whereArgs: [cleanId],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final current = ChatMessageStatus.fromDb(existing.first['status'] as String);
+      if (_statusRank(current) >= 3 && _statusRank(status) < _statusRank(current)) {
+        return;
+      }
+      if (current == ChatMessageStatus.recalled) {
+        return;
+      }
+    }
+
     final map = <String, Object?>{'status': status.name};
     if (hopCount != null) {
       map['hop_count'] = hopCount;
@@ -792,7 +925,7 @@ class DrimDatabase {
       'messages',
       map,
       where: 'msg_id = ?',
-      whereArgs: [msgId.toLowerCase()],
+      whereArgs: [cleanId],
     );
   }
 
@@ -957,6 +1090,11 @@ class DrimDatabase {
         where: 'conversation_id = ?',
         whereArgs: [id],
       );
+      await txn.delete(
+        'message_reactions',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
       await txn.delete('peers', where: 'user_id = ?', whereArgs: [id]);
     });
   }
@@ -971,6 +1109,11 @@ class DrimDatabase {
       );
       await txn.delete(
         'message_reads',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete(
+        'message_reactions',
         where: 'conversation_id = ?',
         whereArgs: [id],
       );
@@ -1000,7 +1143,7 @@ class DrimDatabase {
       'messages',
       {'status': ChatMessageStatus.read.name},
       where:
-          "peer_user_id = ? AND is_group = 0 AND is_outgoing = 1 AND created_at <= ? AND status IN ('sent', 'delivered')",
+          "peer_user_id = ? AND is_group = 0 AND is_outgoing = 1 AND created_at <= ? AND status IN ('queued', 'sending', 'sent', 'delivered')",
       whereArgs: [peerId, cutoffMs],
     );
   }
@@ -1079,6 +1222,62 @@ class DrimDatabase {
     final out = <String, int>{};
     for (final r in rows) {
       out[(r['msg_id'] as String).toLowerCase()] = (r['cnt'] as int?) ?? 0;
+    }
+    return out;
+  }
+
+  // MARK: - Emoji Reactions CRUD
+
+  Future<void> setMessageReaction({
+    required String conversationId,
+    required String msgId,
+    required String reactorUserId,
+    required String emoji,
+    DateTime? updatedAt,
+  }) async {
+    final cleanMsg = msgId.toLowerCase();
+    final cleanUser = reactorUserId.toLowerCase();
+    final cleanEmoji = emoji.trim();
+    if (cleanEmoji.isEmpty) {
+      await _requireDb.delete(
+        'message_reactions',
+        where: 'msg_id = ? AND reactor_user_id = ?',
+        whereArgs: [cleanMsg, cleanUser],
+      );
+      return;
+    }
+    await _requireDb.insert(
+      'message_reactions',
+      {
+        'conversation_id': conversationId.toLowerCase(),
+        'msg_id': cleanMsg,
+        'reactor_user_id': cleanUser,
+        'emoji': cleanEmoji,
+        'updated_at': (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<Map<String, List<MessageReaction>>> getReactionsForConversation(
+    String conversationId,
+  ) async {
+    final rows = await _requireDb.query(
+      'message_reactions',
+      where: 'conversation_id = ?',
+      whereArgs: [conversationId.toLowerCase()],
+      orderBy: 'updated_at ASC',
+    );
+    final out = <String, List<MessageReaction>>{};
+    for (final r in rows) {
+      final msgId = (r['msg_id'] as String).toLowerCase();
+      final item = MessageReaction(
+        msgId: msgId,
+        reactorUserId: (r['reactor_user_id'] as String).toLowerCase(),
+        emoji: r['emoji'] as String,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at'] as int),
+      );
+      out.putIfAbsent(msgId, () => []).add(item);
     }
     return out;
   }

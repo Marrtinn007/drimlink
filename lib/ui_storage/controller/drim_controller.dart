@@ -5,6 +5,7 @@ import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../ble_transport/ble_transport_service.dart';
+import '../../identity_crypto/backup_service.dart';
 import '../../identity_crypto/crypto_service.dart';
 import '../../identity_crypto/identity_models.dart';
 import '../../identity_crypto/key_storage.dart';
@@ -40,6 +41,10 @@ class DrimController extends ChangeNotifier {
   static const _kPrefHideSwitcher = 'hide_app_switcher_v1';
   static const _kPrefWifiBurst = 'wifi_burst_enabled_v1';
   static const _kPrefRetentionDays = 'message_retention_days_v1';
+  static const _kPrefQrStyle = 'equipped_qr_style_v1';
+  static const _kPrefAvatarFrame = 'equipped_avatar_frame_v1';
+  static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
+  static const _kPrefBiometricLock = 'biometric_app_lock_v1';
 
   /// Fixed deterministic room ID & key for Nearby public `#mesh` broadcast chat.
   static const String publicMeshGroupId = '0000000000000001';
@@ -58,6 +63,14 @@ class DrimController extends ChangeNotifier {
   LocalIdentity? _identity;
   Uint8List? _localAvatarBytes;
   DrimFinish _activeFinish = DrimFinish.voltField;
+  DrimQrStyle _activeQrStyle = DrimQrStyle.obsidian;
+  DrimAvatarFrame _activeAvatarFrame = DrimAvatarFrame.none;
+  Set<String> _unlockedShopKeys = {
+    DrimFinish.voltField.shopKey,
+    DrimQrStyle.obsidian.shopKey,
+    DrimAvatarFrame.none.shopKey,
+  };
+  bool _biometricLockEnabled = false;
 
   bool _bleReceiveEnabled = true;
   bool _multiHopEnabled = true;
@@ -96,6 +109,7 @@ class DrimController extends ChangeNotifier {
 
   String? _activeConversationKey;
   final Map<String, List<ChatMessage>> _messagesByConv = {};
+  final Map<String, Map<String, List<MessageReaction>>> _reactionsByConv = {};
   final Map<String, List<GroupMember>> _membersByGroup = {};
   final Map<String, Map<String, int>> _groupReadCountsByGroup = {};
   final Map<String, String> _lastReadSentByConv = {};
@@ -151,6 +165,12 @@ class DrimController extends ChangeNotifier {
   bool get isOnboarded => _identity != null;
   bool get usingHardwareKeychain => _crypto.usingHardwareKeychain;
   DrimFinish get activeFinish => _activeFinish;
+  DrimQrStyle get activeQrStyle => _activeQrStyle;
+  DrimAvatarFrame get activeAvatarFrame => _activeAvatarFrame;
+  Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
+  bool get biometricLockEnabled => _biometricLockEnabled;
+  bool isShopItemUnlocked(String shopKey) =>
+      _unlockedShopKeys.contains(shopKey);
   bool get bleReceiveEnabled => _bleReceiveEnabled;
   bool get multiHopEnabled => _multiHopEnabled;
   bool get wifiBurstEnabled => _wifiBurstEnabled;
@@ -200,6 +220,23 @@ class DrimController extends ChangeNotifier {
 
   List<ChatMessage> messagesForGroup(String groupId) =>
       _messagesByConv[_convKey(groupId, isGroup: true)] ?? const [];
+
+  List<MessageReaction> reactionsFor(
+    String conversationId,
+    String msgId, {
+    required bool isGroup,
+  }) =>
+      _reactionsByConv[_convKey(conversationId, isGroup: isGroup)]
+          ?[msgId.toLowerCase()] ??
+      const [];
+
+  GroupRoom? findGroup(String groupId) {
+    final target = groupId.toLowerCase();
+    for (final g in _groups) {
+      if (g.groupId.toLowerCase() == target) return g;
+    }
+    return null;
+  }
 
   List<GroupMember> membersForGroup(String groupId) {
     final gId = groupId.toLowerCase();
@@ -287,8 +324,10 @@ class DrimController extends ChangeNotifier {
       userId: peerId,
       nickname: 'Mint',
       publicKeyBytes: fakePeerKey,
+      avatarFrameId: DrimAvatarFrame.cobaltPulse.id,
     );
     await _db.markPeerMutual(peerId);
+    await _db.setPeerPinned(peerId, pinned: true);
 
     const peer2Id = '41d9b02377a5c811';
     await _db.upsertPeer(
@@ -380,6 +419,21 @@ class DrimController extends ChangeNotifier {
     for (final m in sampleMessages) {
       await _db.insertMessage(m);
     }
+    await _db.setMessageReaction(
+      conversationId: peerId,
+      msgId: 'aa00000000000004',
+      reactorUserId: _identity!.userId,
+      emoji: '❤️',
+    );
+    _sparkBalance = 45;
+    _activeQrStyle = DrimQrStyle.voltCircuit;
+    _activeAvatarFrame = DrimAvatarFrame.voltHalo;
+    _unlockedShopKeys = {
+      ..._defaultFreeShopKeys(),
+      DrimFinish.titaniumIce.shopKey,
+      DrimQrStyle.voltCircuit.shopKey,
+      DrimAvatarFrame.voltHalo.shopKey,
+    };
 
     await _db.insertMessage(
       ChatMessage(
@@ -479,6 +533,33 @@ class DrimController extends ChangeNotifier {
       final savedFinish = await _db.getPref(_kPrefFinish);
       _activeFinish = DrimFinish.fromId(savedFinish);
 
+      final savedQrStyle = await _db.getPref(_kPrefQrStyle);
+      _activeQrStyle = DrimQrStyle.fromId(savedQrStyle);
+
+      final savedFrame = await _db.getPref(_kPrefAvatarFrame);
+      _activeAvatarFrame = DrimAvatarFrame.fromId(savedFrame);
+
+      final bioRaw = await _db.getPref(_kPrefBiometricLock);
+      _biometricLockEnabled = bioRaw == '1';
+
+      _unlockedShopKeys = _defaultFreeShopKeys()..add(_activeFinish.shopKey);
+      final unlockedRaw = await _db.getPref(_kPrefUnlockedShop);
+      if (unlockedRaw != null && unlockedRaw.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(unlockedRaw);
+          if (parsed is List) {
+            for (final item in parsed) {
+              if (item is String && item.isNotEmpty) {
+                _unlockedShopKeys.add(item);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      _unlockedShopKeys
+        ..add(_activeQrStyle.shopKey)
+        ..add(_activeAvatarFrame.shopKey);
+
       final avRaw = await _db.getPref(_kPrefAvatar);
       if (avRaw != null && avRaw.isNotEmpty) {
         try {
@@ -572,11 +653,327 @@ class DrimController extends ChangeNotifier {
     }
   }
 
+  static Set<String> _defaultFreeShopKeys() => {
+        for (final f in DrimFinish.values)
+          if (f.sparkCost == 0) f.shopKey,
+        for (final q in DrimQrStyle.values)
+          if (q.sparkCost == 0) q.shopKey,
+        for (final a in DrimAvatarFrame.values)
+          if (a.sparkCost == 0) a.shopKey,
+      };
+
+  Future<void> _persistUnlockedShop() async {
+    await _db.setPref(
+      _kPrefUnlockedShop,
+      jsonEncode(_unlockedShopKeys.toList()..sort()),
+    );
+  }
+
   Future<void> selectFinish(DrimFinish finish) async {
-    if (_activeFinish == finish) return;
+    await unlockOrEquipFinish(finish);
+  }
+
+  Future<bool> unlockOrEquipFinish(DrimFinish finish) async {
+    final unlocked =
+        finish.sparkCost == 0 || _unlockedShopKeys.contains(finish.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < finish.sparkCost) return false;
+      _sparkBalance -= finish.sparkCost;
+      _unlockedShopKeys.add(finish.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
     _activeFinish = finish;
     notifyListeners();
     await _db.setPref(_kPrefFinish, finish.id);
+    return true;
+  }
+
+  Future<bool> unlockOrEquipQrStyle(DrimQrStyle style) async {
+    final unlocked =
+        style.sparkCost == 0 || _unlockedShopKeys.contains(style.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < style.sparkCost) return false;
+      _sparkBalance -= style.sparkCost;
+      _unlockedShopKeys.add(style.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    _activeQrStyle = style;
+    notifyListeners();
+    await _db.setPref(_kPrefQrStyle, style.id);
+    return true;
+  }
+
+  Future<bool> unlockOrEquipAvatarFrame(DrimAvatarFrame frame) async {
+    final unlocked =
+        frame.sparkCost == 0 || _unlockedShopKeys.contains(frame.shopKey);
+    if (!unlocked) {
+      if (_sparkBalance < frame.sparkCost) return false;
+      _sparkBalance -= frame.sparkCost;
+      _unlockedShopKeys.add(frame.shopKey);
+      await _db.setPref(_kPrefSparks, '$_sparkBalance');
+      await _persistUnlockedShop();
+    }
+    _activeAvatarFrame = frame;
+    notifyListeners();
+    await _db.setPref(_kPrefAvatarFrame, frame.id);
+    unawaited(_broadcastProfileSyncToNearbyFriends());
+    return true;
+  }
+
+  Future<void> setBiometricLockEnabled(bool value) async {
+    _biometricLockEnabled = value;
+    notifyListeners();
+    await _db.setPref(_kPrefBiometricLock, value ? '1' : '0');
+  }
+
+  Future<void> togglePinPeer(String userId) async {
+    final peer = findContact(userId);
+    if (peer == null) return;
+    await _db.setPeerPinned(peer.userId, pinned: !peer.isPinned);
+    await _refreshLists();
+  }
+
+  Future<void> togglePinGroup(String groupId) async {
+    final grp = findGroup(groupId);
+    if (grp == null) return;
+    await _db.setGroupPinned(grp.groupId, pinned: !grp.isPinned);
+    await _refreshLists();
+  }
+
+  Future<bool> renameGroup(String groupId, String newName) async {
+    final me = _identity;
+    final clean = newName.trim();
+    if (me == null || clean.length < 2) return false;
+    final grp = await _db.getGroupById(groupId);
+    if (grp == null) return false;
+    if (grp.creatorId != null &&
+        grp.creatorId!.toLowerCase() != me.userId.toLowerCase()) {
+      return false;
+    }
+    await _db.renameGroup(grp.groupId, clean);
+    final sysMsg = ChatMessage(
+      msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
+      conversationId: grp.groupId,
+      isGroup: true,
+      isOutgoing: true,
+      kind: RichMessageKind.system,
+      body: '${me.nickname} → $clean',
+      senderUserId: me.userId,
+      senderName: me.nickname,
+      createdAt: DateTime.now(),
+      status: ChatMessageStatus.delivered,
+    );
+    await _db.insertMessage(sysMsg);
+    await _reloadConversation(grp.groupId, isGroup: true);
+
+    if (_bleReceiveEnabled) {
+      try {
+        await _router.sendGroupEnvelope(
+          groupId: grp.groupId,
+          groupSecretKeyBytes: grp.secretKeyBytes,
+          envelope: RichPayloadEnvelope(
+            kind: RichMessageKind.groupRename,
+            text: clean,
+            senderName: me.nickname,
+          ),
+        );
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  /// Toggles or switches the local user's emoji reaction on a message and syncs it E2EE.
+  Future<void> toggleReaction({
+    required String conversationId,
+    required bool isGroup,
+    required String targetMsgId,
+    required String emoji,
+  }) async {
+    final me = _identity;
+    if (me == null) return;
+    final convLower = conversationId.toLowerCase();
+    final msgLower = targetMsgId.toLowerCase();
+    final myId = me.userId.toLowerCase();
+    final key = _convKey(convLower, isGroup: isGroup);
+
+    final existing = _reactionsByConv[key]?[msgLower] ?? const [];
+    String? currentMine;
+    for (final r in existing) {
+      if (r.reactorUserId.toLowerCase() == myId) {
+        currentMine = r.emoji;
+        break;
+      }
+    }
+    final nextEmoji = currentMine == emoji ? '' : emoji;
+    await _db.setMessageReaction(
+      conversationId: convLower,
+      msgId: msgLower,
+      reactorUserId: myId,
+      emoji: nextEmoji,
+    );
+    _reactionsByConv[key] = await _db.getReactionsForConversation(convLower);
+    notifyListeners();
+
+    if (!_bleReceiveEnabled) return;
+    final env = RichPayloadEnvelope(
+      kind: RichMessageKind.reaction,
+      text: nextEmoji,
+      replyToMsgId: msgLower,
+      senderName: me.nickname,
+    );
+    try {
+      if (isGroup) {
+        final grp = await _db.getGroupById(convLower);
+        if (grp != null) {
+          await _router.sendGroupEnvelope(
+            groupId: grp.groupId,
+            groupSecretKeyBytes: grp.secretKeyBytes,
+            envelope: env,
+            ttlOverride: 4,
+          );
+        }
+      } else {
+        final peer = await _db.getPeerById(convLower);
+        if (peer != null) {
+          await _router.sendDirectEnvelope(
+            recipientUserId: peer.userId,
+            recipientPublicKeyBytes: peer.publicKeyBytes,
+            envelope: env,
+            ttlOverride: 4,
+          );
+        }
+      }
+    } catch (_) {
+      // Best-effort offline sync
+    }
+  }
+
+  /// Exports encrypted offline backup string (`DRIMBACKUP1:...`) containing identity keys,
+  /// friends, groups, Spark balance, and unlocked cosmetics.
+  Future<String> exportEncryptedBackup(String passphrase) async {
+    final me = _identity;
+    if (me == null) {
+      throw StateError('No local identity to export');
+    }
+    final allPeers = await _db.getPeersWithLatestMessage(includeBlocked: true);
+    final allGroups = await _db.getGroupsWithLatestMessage();
+    final payload = DrimBackupPayload(
+      identity: me,
+      localAvatarBytes: _localAvatarBytes,
+      sparkBalance: _sparkBalance,
+      relayedCount: _relayedCount,
+      finishId: _activeFinish.id,
+      qrStyleId: _activeQrStyle.id,
+      avatarFrameId: _activeAvatarFrame.id,
+      unlockedItemIds: _unlockedShopKeys.toList()..sort(),
+      peers: allPeers
+          .map(
+            (p) => DrimBackupPeer(
+              userId: p.userId,
+              nickname: p.nickname,
+              publicKeyBytes: p.publicKeyBytes,
+              isMutual: p.isMutual,
+              isBlocked: p.isBlocked,
+              isPinned: p.isPinned,
+              avatarFrameId: p.avatarFrameId,
+            ),
+          )
+          .toList(),
+      groups: allGroups
+          .map(
+            (g) => DrimBackupGroup(
+              groupId: g.groupId,
+              name: g.name,
+              secretKeyBytes: g.secretKeyBytes,
+              creatorId: g.creatorId,
+              isPinned: g.isPinned,
+            ),
+          )
+          .toList(),
+    );
+    return DrimBackupService.encryptBackup(
+      payload: payload,
+      passphrase: passphrase,
+    );
+  }
+
+  /// Decrypts and restores identity keys, friends, groups, Spark balance, and cosmetics offline.
+  Future<({int peers, int groups})> restoreEncryptedBackup({
+    required String backupString,
+    required String passphrase,
+  }) async {
+    final payload = await DrimBackupService.decryptBackup(
+      encoded: backupString,
+      passphrase: passphrase,
+    );
+
+    await stopVoicePlayback();
+    await _ble.stop();
+
+    await _crypto.restoreIdentity(payload.identity);
+    _identity = payload.identity;
+
+    _localAvatarBytes = payload.localAvatarBytes;
+    await _db.setPref(
+      _kPrefAvatar,
+      _localAvatarBytes != null ? base64Encode(_localAvatarBytes!) : '',
+    );
+
+    _sparkBalance = payload.sparkBalance;
+    _relayedCount = payload.relayedCount;
+    _activeFinish = DrimFinish.fromId(payload.finishId);
+    _activeQrStyle = DrimQrStyle.fromId(payload.qrStyleId);
+    _activeAvatarFrame = DrimAvatarFrame.fromId(payload.avatarFrameId);
+    _unlockedShopKeys = {
+      ..._defaultFreeShopKeys(),
+      ...payload.unlockedItemIds,
+      _activeFinish.shopKey,
+      _activeQrStyle.shopKey,
+      _activeAvatarFrame.shopKey,
+    };
+
+    await _db.setPref(_kPrefSparks, '$_sparkBalance');
+    await _db.setPref(_kPrefRelayed, '$_relayedCount');
+    await _db.setPref(_kPrefFinish, _activeFinish.id);
+    await _db.setPref(_kPrefQrStyle, _activeQrStyle.id);
+    await _db.setPref(_kPrefAvatarFrame, _activeAvatarFrame.id);
+    await _persistUnlockedShop();
+
+    for (final p in payload.peers) {
+      await _db.upsertPeer(
+        userId: p.userId,
+        nickname: p.nickname,
+        publicKeyBytes: p.publicKeyBytes,
+        avatarFrameId: p.avatarFrameId,
+      );
+      if (p.isMutual) await _db.markPeerMutual(p.userId);
+      if (p.isBlocked) await _db.setPeerBlocked(p.userId, blocked: true);
+      if (p.isPinned) await _db.setPeerPinned(p.userId, pinned: true);
+    }
+
+    for (final g in payload.groups) {
+      await _db.upsertGroup(
+        groupId: g.groupId,
+        name: g.name,
+        secretKeyBytes: g.secretKeyBytes,
+        creatorId: g.creatorId,
+      );
+      if (g.isPinned) await _db.setGroupPinned(g.groupId, pinned: true);
+      await _db.upsertGroupMember(
+        groupId: g.groupId,
+        userId: payload.identity.userId,
+        nickname: payload.identity.nickname,
+        avatarBytes: _localAvatarBytes,
+      );
+    }
+
+    await _refreshLists();
+    if (_bleReceiveEnabled) {
+      await _startMeshStack(payload.identity);
+    }
+    return (peers: payload.peers.length, groups: payload.groups.length);
   }
 
   Future<void> setBleReceiveEnabled(bool value) async {
@@ -773,6 +1170,10 @@ class DrimController extends ChangeNotifier {
     _identity = null;
     _localAvatarBytes = null;
     _activeFinish = DrimFinish.voltField;
+    _activeQrStyle = DrimQrStyle.obsidian;
+    _activeAvatarFrame = DrimAvatarFrame.none;
+    _unlockedShopKeys = _defaultFreeShopKeys();
+    _biometricLockEnabled = false;
     _bleReceiveEnabled = true;
     _multiHopEnabled = true;
     _wifiBurstEnabled = true;
@@ -792,6 +1193,7 @@ class DrimController extends ChangeNotifier {
     _nearbyPeers = const [];
     _lastKnownNearbyIds = const {};
     _messagesByConv.clear();
+    _reactionsByConv.clear();
     _membersByGroup.clear();
     _groupReadCountsByGroup.clear();
     _lastReadSentByConv.clear();
@@ -862,6 +1264,7 @@ class DrimController extends ChangeNotifier {
       kind: RichMessageKind.profile,
       senderName: me.nickname,
       avatarBytes: _localAvatarBytes,
+      avatarFrameId: _activeAvatarFrame.id,
     );
     for (final friend in _contacts) {
       if (_ble.isUserNearby(friend.userId)) {
@@ -886,6 +1289,10 @@ class DrimController extends ChangeNotifier {
       _nearbyPeers = list;
       notifyListeners();
       if (hasNewPeer && list.isNotEmpty) {
+        // A friend just opened the app / came back into BLE range: reset unacked retry
+        // counters so any waiting/unacked messages get delivered immediately!
+        _unackedResendCount.clear();
+        _lastResendAt.clear();
         // Priority: deliver the user's waiting outbox FIRST, then relay custody & handshakes
         unawaited(() async {
           await _flushQueuedOutbox();
@@ -1067,6 +1474,7 @@ class DrimController extends ChangeNotifier {
           kind: RichMessageKind.profile,
           senderName: me.nickname,
           avatarBytes: _localAvatarBytes,
+          avatarFrameId: _activeAvatarFrame.id,
         ),
         ttlOverride: 2,
       );
@@ -1101,6 +1509,7 @@ class DrimController extends ChangeNotifier {
           kind: RichMessageKind.groupJoin,
           senderName: me.nickname,
           avatarBytes: _localAvatarBytes,
+          avatarFrameId: _activeAvatarFrame.id,
           text: '${me.nickname} เข้าร่วมกลุ่ม',
         ),
       );
@@ -1127,6 +1536,7 @@ class DrimController extends ChangeNotifier {
           kind: RichMessageKind.groupHello,
           senderName: me.nickname,
           avatarBytes: _localAvatarBytes,
+          avatarFrameId: _activeAvatarFrame.id,
         ),
       );
     } catch (_) {}
@@ -1140,6 +1550,7 @@ class DrimController extends ChangeNotifier {
     await _db.clearUnread(id, isGroup: isGroup);
     _messagesByConv[key] =
         await _db.getMessagesForConversation(id, isGroup: isGroup);
+    _reactionsByConv[key] = await _db.getReactionsForConversation(id);
     if (isGroup) {
       final me = _identity;
       if (me != null) {
@@ -1237,6 +1648,7 @@ class DrimController extends ChangeNotifier {
     final id = peerUserId.toLowerCase();
     await _db.deletePeerAndHistory(id);
     _messagesByConv.remove(_convKey(id, isGroup: false));
+    _reactionsByConv.remove(_convKey(id, isGroup: false));
     _lastReadSentByConv.remove(_convKey(id, isGroup: false));
     await _refreshLists();
   }
@@ -1245,6 +1657,7 @@ class DrimController extends ChangeNotifier {
     final id = groupId.toLowerCase();
     await _db.deleteGroupAndHistory(id);
     _messagesByConv.remove(_convKey(id, isGroup: true));
+    _reactionsByConv.remove(_convKey(id, isGroup: true));
     _membersByGroup.remove(id);
     _groupReadCountsByGroup.remove(id);
     _lastReadSentByConv.remove(_convKey(id, isGroup: true));
@@ -1472,14 +1885,13 @@ class DrimController extends ChangeNotifier {
 
       if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
 
-      final key = _convKey(peer.userId, isGroup: false);
-      final currentList = _messagesByConv[key] ?? const [];
-      final alreadyDelivered = currentList.any(
-        (m) =>
-            m.msgId == message.msgId &&
-            m.status == ChatMessageStatus.delivered,
-      );
-      if (!alreadyDelivered) {
+      // Check authoritative SQLite state (ACK or Read Receipt may have already arrived!)
+      final latestRow = await _db.getMessageById(message.msgId);
+      final alreadyConfirmed = latestRow != null &&
+          (latestRow.status == ChatMessageStatus.delivered ||
+              latestRow.status == ChatMessageStatus.read ||
+              latestRow.status == ChatMessageStatus.recalled);
+      if (!alreadyConfirmed) {
         await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
       }
     } catch (e) {
@@ -1567,12 +1979,13 @@ class DrimController extends ChangeNotifier {
           if (_cancelledMsgIds.contains(id)) continue;
 
           if (msg.status == ChatMessageStatus.sent) {
-            // Unacknowledged 1-to-1: re-send directly (max 3x, every 20s) once friend is in range
+            // Unacknowledged 1-to-1: re-send directly (max 5x per connect session, every 10s)
+            // once the friend is in range so a dropped ACK recovers promptly.
             if (!_ble.isUserNearby(msg.conversationId)) continue;
             final count = _unackedResendCount[id] ?? 0;
             final last = _lastResendAt[id];
-            if (count >= 3) continue;
-            if (last != null && now.difference(last) < const Duration(seconds: 20)) {
+            if (count >= 5) continue;
+            if (last != null && now.difference(last) < const Duration(seconds: 10)) {
               continue;
             }
             _unackedResendCount[id] = count + 1;
@@ -1619,6 +2032,8 @@ class DrimController extends ChangeNotifier {
           env.kind == RichMessageKind.readReceipt ||
           env.kind == RichMessageKind.groupDisband ||
           env.kind == RichMessageKind.groupJoin ||
+          env.kind == RichMessageKind.groupRename ||
+          env.kind == RichMessageKind.reaction ||
           env.kind == RichMessageKind.system) {
         return;
       }
@@ -1656,13 +2071,15 @@ class DrimController extends ChangeNotifier {
       await _db.markPeerMutual(senderId);
     }
 
-    // Sync peer avatar/nickname whenever present
+    // Sync peer avatar/nickname/frame whenever present
     if (env.avatarBytes != null ||
+        env.avatarFrameId != null ||
         (env.senderName != null && env.senderName!.isNotEmpty)) {
       await _db.updatePeerProfile(
         userId: senderId,
         nickname: env.senderName,
         avatarBytes: env.avatarBytes,
+        avatarFrameId: env.avatarFrameId,
       );
     }
 
@@ -1726,6 +2143,52 @@ class DrimController extends ChangeNotifier {
           );
           await _reloadConversation(senderId, isGroup: false);
         }
+      }
+      return;
+    }
+
+    // Handle emoji reaction sync packet (silent, no notification banner)
+    if (env.kind == RichMessageKind.reaction) {
+      final targetId = (env.replyToMsgId ?? '').trim().toLowerCase();
+      if (targetId.isNotEmpty) {
+        await _db.setMessageReaction(
+          conversationId: convId,
+          msgId: targetId,
+          reactorUserId: senderId,
+          emoji: env.text.trim(),
+          updatedAt: incoming.receivedAt,
+        );
+        final key = _convKey(convId, isGroup: isGroup);
+        _reactionsByConv[key] = await _db.getReactionsForConversation(convId);
+        notifyListeners();
+      }
+      return;
+    }
+
+    // Handle group rename from creator
+    if (env.kind == RichMessageKind.groupRename && isGroup) {
+      final grp = await _db.getGroupById(convId);
+      final newName = env.text.trim();
+      if (grp != null &&
+          newName.length >= 2 &&
+          grp.creatorId != null &&
+          grp.creatorId!.toLowerCase() == senderId) {
+        await _db.renameGroup(convId, newName);
+        final sysMsg = ChatMessage(
+          msgId: incoming.msgId,
+          conversationId: convId,
+          isGroup: true,
+          isOutgoing: false,
+          kind: RichMessageKind.system,
+          body: '$resolvedName → $newName',
+          senderUserId: senderId,
+          senderName: resolvedName,
+          hopCount: incoming.hopCount,
+          createdAt: incoming.receivedAt,
+          status: ChatMessageStatus.delivered,
+        );
+        await _db.insertMessage(sysMsg);
+        await _reloadConversation(convId, isGroup: true);
       }
       return;
     }
@@ -1884,6 +2347,7 @@ class DrimController extends ChangeNotifier {
     if (_activeConversationKey == key || _messagesByConv.containsKey(key)) {
       _messagesByConv[key] =
           await _db.getMessagesForConversation(id, isGroup: isGroup);
+      _reactionsByConv[key] = await _db.getReactionsForConversation(id);
     }
     await _refreshLists();
   }
