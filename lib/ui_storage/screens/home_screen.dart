@@ -12,6 +12,7 @@ import '../theme/drim_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_primitives.dart';
+import '../widgets/drim_theme_atmosphere.dart';
 import 'chat_screen.dart';
 import 'blocked_users_screen.dart';
 import 'crowd_sim_screen.dart';
@@ -472,27 +473,14 @@ class _HomeScreenState extends State<HomeScreen> {
         final bottomSafe = MediaQuery.paddingOf(context).bottom;
 
         return Scaffold(
-          backgroundColor: DrimColors.canvas,
+          backgroundColor: finish.canvasColor,
           body: Stack(
             children: [
-              // Signature subtle atmospheric horizon glow unique to DrimLink
-              Positioned(
-                top: -110,
-                right: -90,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 290,
-                    height: 290,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          finish.accent.withAlpha(24),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                  ),
+              // Full-app Living Theme backdrop (Snowfall, New Year Fireworks, Sakura, Aurora, etc.)
+              Positioned.fill(
+                child: DrimThemeAtmosphere(
+                  finish: finish,
+                  reduceMotion: controller.reduceMotion,
                 ),
               ),
               Positioned.fill(

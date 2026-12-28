@@ -1,11 +1,17 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/drim_theme.dart';
 
-/// Decorates outgoing text/media bubbles with custom patterns, animated holo shimmer,
-/// and out-of-frame ornaments (bow/heart, neko ears, VIP crown, starlight sparkles).
-class DrimBubbleDecorator extends StatefulWidget {
+/// Unified one-piece 9-slice bubble decorator (TikTok DM style).
+///
+/// Renders each sculpted bubble PNG (`300x150` at `@3x` logical scale = `100x50` lp)
+/// using native `centerSlice: Rect.fromLTRB(108, 60, 192, 90)` so the entire character
+/// or holiday frame IS one continuous body with zero floating stickers and zero distortion
+/// from tiny 1-word messages up to multi-line paragraphs.
+class DrimBubbleDecorator extends StatelessWidget {
   final DrimBubbleStyle style;
   final DrimFinish finish;
   final BorderRadius borderRadius;
@@ -23,490 +29,69 @@ class DrimBubbleDecorator extends StatefulWidget {
     required this.builder,
   });
 
-  @override
-  State<DrimBubbleDecorator> createState() => _DrimBubbleDecoratorState();
-}
-
-class _DrimBubbleDecoratorState extends State<DrimBubbleDecorator>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncAnim();
-  }
-
-  @override
-  void didUpdateWidget(covariant DrimBubbleDecorator oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.style != widget.style ||
-        oldWidget.reduceMotion != widget.reduceMotion) {
-      _syncAnim();
-    }
-  }
-
-  void _syncAnim() {
-    if (widget.style.isAnimated && !widget.reduceMotion) {
-      _ctrl ??= AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 3400),
-      );
-      if (!_ctrl!.isAnimating) _ctrl!.repeat();
-    } else {
-      _ctrl?.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl?.dispose();
-    super.dispose();
-  }
+  /// Standardized 9-slice stretchable safe zone inside our 300x150 (@3x) bubble PNGs.
+  /// Fixed horizontal caps = (300 - 84) / 3 = 72 lp; fixed vertical caps = (150 - 30) / 3 = 40 lp.
+  static const Rect _kNineSliceCenter = Rect.fromLTRB(108, 60, 192, 90);
+  static const double _kNineSliceScale = 3.0;
 
   @override
   Widget build(BuildContext context) {
-    final style = widget.style;
-    final finish = widget.finish;
-    final noMotion = widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
-
-    if (style == DrimBubbleStyle.matteClassic) {
+    final asset = style.bubbleAsset;
+    if (style == DrimBubbleStyle.matteClassic || asset == null) {
       return Container(
-        constraints: BoxConstraints(maxWidth: widget.maxWidth),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
         decoration: BoxDecoration(
           color: finish.bubbleFill,
-          borderRadius: widget.borderRadius,
+          borderRadius: borderRadius,
         ),
-        child: widget.builder(finish.bubbleInk),
+        child: builder(finish.bubbleInk),
       );
     }
 
-    Widget buildStyled(double phase) {
-      final Color textColor = switch (style) {
-        DrimBubbleStyle.matteClassic => finish.bubbleInk,
-        DrimBubbleStyle.neonOutline ||
-        DrimBubbleStyle.cyberCircuit ||
-        DrimBubbleStyle.holoShimmer ||
-        DrimBubbleStyle.ribbonHeart ||
-        DrimBubbleStyle.catEarFrame ||
-        DrimBubbleStyle.crownVip ||
-        DrimBubbleStyle.starlightCosmic =>
-          DrimColors.inkPrimary,
-      };
-
-      final BoxDecoration boxDeco = switch (style) {
-        DrimBubbleStyle.neonOutline => BoxDecoration(
-            color: const Color(0xFF101312),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: finish.accent, width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                color: finish.accent.withAlpha(46),
-                blurRadius: 12,
-                spreadRadius: 0,
-              ),
-            ],
-          ),
-        DrimBubbleStyle.cyberCircuit => BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF0E1B26), Color(0xFF131320)],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0x9938BDF8), width: 1.2),
-          ),
-        DrimBubbleStyle.holoShimmer => BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment(-1.2 + phase * 2.4, -1.0),
-              end: Alignment(0.6 + phase * 1.4, 1.0),
-              colors: const [
-                Color(0xFF281945),
-                Color(0xFF16324A),
-                Color(0xFF331B4A),
-              ],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0x88C084FC), width: 1.2),
-          ),
-        DrimBubbleStyle.ribbonHeart => BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF3B1528), Color(0xFF22111D)],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0x99F472B6), width: 1.2),
-          ),
-        DrimBubbleStyle.catEarFrame => BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF10242A), Color(0xFF141822)],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0x9922D3EE), width: 1.2),
-          ),
-        DrimBubbleStyle.crownVip => BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF2D210B), Color(0xFF18130B)],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0xBBF59E0B), width: 1.3),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFFF59E0B).withAlpha(38),
-                blurRadius: 10,
-              ),
-            ],
-          ),
-        DrimBubbleStyle.starlightCosmic => BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF1A163B), Color(0xFF101930)],
-            ),
-            borderRadius: widget.borderRadius,
-            border: Border.all(color: const Color(0x99818CF8), width: 1.2),
-          ),
-        DrimBubbleStyle.matteClassic => BoxDecoration(
-            color: finish.bubbleFill,
-            borderRadius: widget.borderRadius,
-          ),
-      };
-
-      final hasTopOrnament = style == DrimBubbleStyle.ribbonHeart ||
-          style == DrimBubbleStyle.catEarFrame ||
-          style == DrimBubbleStyle.crownVip ||
-          style == DrimBubbleStyle.starlightCosmic;
-
-      final Widget bubbleBox = ClipRRect(
-        borderRadius: widget.borderRadius,
-        child: Stack(
-          children: [
-            // Inner decorative texture (circuit traces, shimmer beam, stars)
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _BubbleInnerPatternPainter(
-                  style: style,
-                  accent: finish.accent,
-                  phase: noMotion ? 0.25 : phase,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-              child: widget.builder(textColor),
-            ),
-          ],
+    // Ensure dstRect always satisfies Flutter's 9-slice minimum cap constraint (72 x 40 lp)
+    // with comfortable headroom so tiny 1-word bubbles never clip or throw assertions.
+    final safeMaxW = math.max(96.0, maxWidth);
+    return Container(
+      constraints: BoxConstraints(
+        minWidth: 92,
+        minHeight: 52,
+        maxWidth: safeMaxW,
+      ),
+      padding: style.contentPadding,
+      decoration: BoxDecoration(
+        image: DecorationImage(
+          image: ExactAssetImage(asset, scale: _kNineSliceScale),
+          centerSlice: _kNineSliceCenter,
+          fit: BoxFit.fill,
+          filterQuality: FilterQuality.medium,
         ),
-      );
-
-      final Widget framed = Container(
-        constraints: BoxConstraints(maxWidth: widget.maxWidth),
-        decoration: boxDeco,
-        child: bubbleBox,
-      );
-
-      if (!hasTopOrnament) return framed;
-
-      return Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            framed,
-            Positioned(
-              right: 8,
-              top: -9,
-              child: IgnorePointer(
-                child: _BubbleCornerOrnament(
-                  style: style,
-                  phase: noMotion ? 0.25 : phase,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final c = _ctrl;
-    if (c == null || !style.isAnimated || noMotion) {
-      return buildStyled(0.25);
-    }
-    return AnimatedBuilder(
-      animation: c,
-      builder: (context, _) => buildStyled(c.value),
+      ),
+      child: builder(style.textColor),
     );
   }
 }
 
-class _BubbleInnerPatternPainter extends CustomPainter {
-  final DrimBubbleStyle style;
-  final Color accent;
-  final double phase;
-
-  const _BubbleInnerPatternPainter({
-    required this.style,
-    required this.accent,
-    required this.phase,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    switch (style) {
-      case DrimBubbleStyle.cyberCircuit:
-        final p = Paint()
-          ..color = const Color(0xFF38BDF8).withAlpha(32)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0;
-        final w = size.width;
-        final h = size.height;
-        canvas.drawPath(
-          Path()
-            ..moveTo(0, h * 0.35)
-            ..lineTo(w * 0.16, h * 0.35)
-            ..lineTo(w * 0.24, h * 0.65)
-            ..lineTo(w * 0.38, h * 0.65),
-          p,
-        );
-        canvas.drawCircle(
-          Offset(w * 0.38, h * 0.65),
-          2.2,
-          Paint()..color = const Color(0xFF38BDF8).withAlpha(65),
-        );
-        canvas.drawPath(
-          Path()
-            ..moveTo(w, h * 0.7)
-            ..lineTo(w * 0.84, h * 0.7)
-            ..lineTo(w * 0.76, h * 0.32),
-          p,
-        );
-
-      case DrimBubbleStyle.holoShimmer:
-        final bandX = -size.width * 0.4 + (phase * size.width * 1.8);
-        final rect = Rect.fromLTWH(bandX, 0, size.width * 0.42, size.height);
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              colors: [
-                Colors.transparent,
-                Colors.white.withAlpha(24),
-                const Color(0xFF38BDF8).withAlpha(26),
-                Colors.transparent,
-              ],
-            ).createShader(rect),
-        );
-
-      case DrimBubbleStyle.starlightCosmic:
-        final twinkle = 0.45 + 0.55 * math.sin(phase * math.pi * 2.0);
-        final starPaint = Paint()
-          ..color = const Color(0xFFE0E7FF).withAlpha((110 * twinkle).round());
-        canvas.drawCircle(Offset(size.width * 0.14, size.height * 0.28), 1.4, starPaint);
-        canvas.drawCircle(Offset(size.width * 0.82, size.height * 0.72), 1.6, starPaint);
-        canvas.drawCircle(Offset(size.width * 0.55, size.height * 0.22), 1.1, starPaint);
-
-      case DrimBubbleStyle.crownVip:
-        final shimmerX = -size.width * 0.3 + (phase * size.width * 1.6);
-        final rect = Rect.fromLTWH(shimmerX, 0, size.width * 0.32, size.height);
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..shader = LinearGradient(
-              colors: [
-                Colors.transparent,
-                const Color(0xFFFDE047).withAlpha(22),
-                Colors.transparent,
-              ],
-            ).createShader(rect),
-        );
-
-      default:
-        break;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BubbleInnerPatternPainter oldDelegate) =>
-      oldDelegate.style != style ||
-      oldDelegate.phase != phase ||
-      oldDelegate.accent != accent;
-}
-
-class _BubbleCornerOrnament extends StatelessWidget {
-  final DrimBubbleStyle style;
-  final double phase;
-
-  const _BubbleCornerOrnament({
-    required this.style,
-    required this.phase,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final bob = math.sin(phase * math.pi * 2.0) * 1.5;
-    return Transform.translate(
-      offset: Offset(0, bob),
-      child: switch (style) {
-        DrimBubbleStyle.ribbonHeart => const SizedBox(
-            width: 20,
-            height: 16,
-            child: CustomPaint(painter: _MiniBowPainter()),
-          ),
-        DrimBubbleStyle.catEarFrame => const SizedBox(
-            width: 24,
-            height: 14,
-            child: CustomPaint(painter: _MiniCatEarsPainter()),
-          ),
-        DrimBubbleStyle.crownVip => const SizedBox(
-            width: 20,
-            height: 15,
-            child: CustomPaint(painter: _MiniCrownPainter()),
-          ),
-        DrimBubbleStyle.starlightCosmic => const SizedBox(
-            width: 18,
-            height: 18,
-            child: CustomPaint(painter: _MiniSparklePainter()),
-          ),
-        _ => const SizedBox.shrink(),
-      },
-    );
-  }
-}
-
-class _MiniBowPainter extends CustomPainter {
-  const _MiniBowPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final fill = Paint()..color = const Color(0xFFF472B6);
-    final left = Path()
-      ..moveTo(w * 0.5, h * 0.55)
-      ..lineTo(w * 0.08, h * 0.15)
-      ..lineTo(w * 0.08, h * 0.92)
-      ..close();
-    final right = Path()
-      ..moveTo(w * 0.5, h * 0.55)
-      ..lineTo(w * 0.92, h * 0.15)
-      ..lineTo(w * 0.92, h * 0.92)
-      ..close();
-    canvas.drawPath(left, fill);
-    canvas.drawPath(right, fill);
-    canvas.drawCircle(
-      Offset(w * 0.5, h * 0.55),
-      2.8,
-      Paint()..color = const Color(0xFFFCE7F3),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _MiniCatEarsPainter extends CustomPainter {
-  const _MiniCatEarsPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final stroke = Paint()
-      ..color = const Color(0xFF22D3EE)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeJoin = StrokeJoin.round;
-    final bg = Paint()..color = const Color(0xFF10242A);
-
-    final l = Path()
-      ..moveTo(1, h)
-      ..lineTo(4, 1)
-      ..lineTo(10, h)
-      ..close();
-    final r = Path()
-      ..moveTo(w - 10, h)
-      ..lineTo(w - 4, 1)
-      ..lineTo(w - 1, h)
-      ..close();
-    canvas.drawPath(l, bg);
-    canvas.drawPath(l, stroke);
-    canvas.drawPath(r, bg);
-    canvas.drawPath(r, stroke);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _MiniCrownPainter extends CustomPainter {
-  const _MiniCrownPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final p = Path()
-      ..moveTo(2, h - 1)
-      ..lineTo(1, 3)
-      ..lineTo(w * 0.32, h * 0.52)
-      ..lineTo(w * 0.5, 1)
-      ..lineTo(w * 0.68, h * 0.52)
-      ..lineTo(w - 1, 3)
-      ..lineTo(w - 2, h - 1)
-      ..close();
-    canvas.drawPath(p, Paint()..color = const Color(0xFFFDE047));
-    canvas.drawPath(
-      p,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
-        ..color = const Color(0xFF0A0A0D),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _MiniSparklePainter extends CustomPainter {
-  const _MiniSparklePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.5;
-    final r = size.width * 0.44;
-    final p = Path()
-      ..moveTo(cx, cy - r)
-      ..quadraticBezierTo(cx, cy, cx + r, cy)
-      ..quadraticBezierTo(cx, cy, cx, cy + r)
-      ..quadraticBezierTo(cx, cy, cx - r, cy)
-      ..quadraticBezierTo(cx, cy, cx, cy - r)
-      ..close();
-    canvas.drawPath(p, Paint()..color = const Color(0xFFE0E7FF));
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-/// Full-bleed Matte OLED & Animated Chat Wallpaper backdrop (zero text interference).
+/// Renders Dark Luxury Illustrated OLED, Custom Album Photo, & Animated Chat Wallpapers
+/// cleanly behind the message list (with optional live Gaussian Blur + Brightness Dimmer).
 class DrimChatWallpaperBackdrop extends StatefulWidget {
   final DrimChatWallpaper wallpaper;
   final Color accent;
   final bool reduceMotion;
+  final bool compact;
+  final bool blurEnabled;
+  final double dimLevel;
+  final String? customImagePath;
 
   const DrimChatWallpaperBackdrop({
     super.key,
     required this.wallpaper,
     required this.accent,
     this.reduceMotion = false,
+    this.compact = false,
+    this.blurEnabled = false,
+    this.dimLevel = 0.0,
+    this.customImagePath,
   });
 
   @override
@@ -521,23 +106,26 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
   @override
   void initState() {
     super.initState();
-    _sync();
+    _syncAnim();
   }
 
   @override
   void didUpdateWidget(covariant DrimChatWallpaperBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.wallpaper != widget.wallpaper ||
-        oldWidget.reduceMotion != widget.reduceMotion) {
-      _sync();
+        oldWidget.reduceMotion != widget.reduceMotion ||
+        oldWidget.customImagePath != widget.customImagePath) {
+      _syncAnim();
     }
   }
 
-  void _sync() {
-    if (widget.wallpaper.isAnimated && !widget.reduceMotion) {
+  void _syncAnim() {
+    final hasCustom = widget.customImagePath != null &&
+        widget.customImagePath!.isNotEmpty;
+    if (!hasCustom && widget.wallpaper.isAnimated && !widget.reduceMotion) {
       _ctrl ??= AnimationController(
         vsync: this,
-        duration: const Duration(seconds: 12),
+        duration: const Duration(milliseconds: 12000),
       );
       if (!_ctrl!.isAnimating) _ctrl!.repeat();
     } else {
@@ -553,247 +141,291 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.wallpaper == DrimChatWallpaper.pureOled) {
+    final customPath = widget.customImagePath;
+    final hasCustom = customPath != null &&
+        customPath.isNotEmpty &&
+        File(customPath).existsSync();
+    final wall = widget.wallpaper;
+
+    if (!hasCustom && wall == DrimChatWallpaper.pureOled) {
       return const ColoredBox(color: DrimColors.canvas);
     }
 
     final noMotion =
         widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
     final c = _ctrl;
+    final asset = wall.assetPath;
 
-    if (c == null || !widget.wallpaper.isAnimated || noMotion) {
-      return RepaintBoundary(
-        child: CustomPaint(
-          painter: _ChatWallpaperPainter(
-            wallpaper: widget.wallpaper,
-            accent: widget.accent,
-            phase: 0.18,
-          ),
-          child: const SizedBox.expand(),
-        ),
+    Widget baseImage;
+    if (hasCustom) {
+      baseImage = Image.file(
+        File(customPath),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, __, ___) => const ColoredBox(color: DrimColors.canvas),
+      );
+    } else if (asset != null) {
+      baseImage = Image.asset(
+        asset,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, __, ___) => ColoredBox(color: wall.swatch),
+      );
+    } else {
+      baseImage = ColoredBox(color: wall.swatch);
+    }
+
+    if (widget.blurEnabled) {
+      final sigma = widget.compact ? 6.0 : 16.0;
+      baseImage = ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: baseImage,
       );
     }
 
+    Widget buildMotionOverlay(double phase) {
+      return CustomPaint(
+        painter: _WallpaperMotionPainter(
+          wallpaper: wall,
+          accent: widget.accent,
+          phase: phase,
+          compact: widget.compact,
+        ),
+        child: const SizedBox.expand(),
+      );
+    }
+
+    final dimAlpha = (widget.dimLevel.clamp(0.0, 0.72) * 255).round();
+
     return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: c,
-        builder: (context, _) => CustomPaint(
-          painter: _ChatWallpaperPainter(
-            wallpaper: widget.wallpaper,
-            accent: widget.accent,
-            phase: c.value,
-          ),
-          child: const SizedBox.expand(),
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: hasCustom ? DrimColors.canvas : wall.swatch),
+            baseImage,
+            if (!hasCustom)
+              if (c == null || !wall.isAnimated || noMotion)
+                buildMotionOverlay(0.28)
+              else
+                AnimatedBuilder(
+                  animation: c,
+                  builder: (context, _) => buildMotionOverlay(c.value),
+                ),
+            if (dimAlpha > 0)
+              ColoredBox(color: Colors.black.withAlpha(dimAlpha)),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ChatWallpaperPainter extends CustomPainter {
+class _WallpaperMotionPainter extends CustomPainter {
   final DrimChatWallpaper wallpaper;
   final Color accent;
   final double phase;
+  final bool compact;
 
-  const _ChatWallpaperPainter({
+  const _WallpaperMotionPainter({
     required this.wallpaper,
     required this.accent,
     required this.phase,
+    required this.compact,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = DrimColors.canvas);
-    final w = size.width;
-    final h = size.height;
-
     switch (wallpaper) {
       case DrimChatWallpaper.pureOled:
         break;
-
       case DrimChatWallpaper.topoMesh:
-        final line = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.9
-          ..color = accent.withAlpha(24);
-        for (var i = 0; i < 9; i++) {
-          final baseY = (h / 9) * i + 20;
-          final path = Path()..moveTo(0, baseY);
-          for (double x = 0; x <= w; x += 28) {
-            final y = baseY +
-                math.sin((x / w) * math.pi * 2.5 + i * 0.9) * 22 +
-                math.cos((x / w) * math.pi * 4.0 - i) * 8;
-            path.lineTo(x, y);
-          }
-          canvas.drawPath(path, line);
-        }
-
-      case DrimChatWallpaper.starfieldDrift:
-        canvas.drawRect(
-          Offset.zero & size,
-          Paint()
-            ..shader = const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF070914), Color(0xFF03040A), Color(0xFF000000)],
-            ).createShader(Offset.zero & size),
-        );
-        for (var i = 0; i < 42; i++) {
-          final seedX = ((i * 73 + 19) % 100) / 100.0;
-          final seedY = ((i * 41 + 7) % 100) / 100.0;
-          final speed = (i % 3 == 0) ? 1.0 : 0.5;
-          final y = ((seedY + phase * speed) % 1.0) * h;
-          final x = seedX * w;
-          final twinkle =
-              0.35 + 0.65 * math.sin((phase * math.pi * 4) + i * 1.3).abs();
-          final radius = (i % 5 == 0) ? 1.7 : 1.0;
-          canvas.drawCircle(
-            Offset(x, y),
-            radius,
-            Paint()..color = const Color(0xFFE2E8F0).withAlpha((155 * twinkle).round()),
-          );
-        }
-
-      case DrimChatWallpaper.cyberGrid:
-        final p = Paint()
-          ..color = const Color(0xFF38BDF8).withAlpha(22)
-          ..strokeWidth = 0.8;
-        const step = 34.0;
-        for (double x = 0; x < w; x += step) {
-          canvas.drawLine(Offset(x, 0), Offset(x, h), p);
-        }
-        for (double y = 0; y < h; y += step) {
-          canvas.drawLine(Offset(0, y), Offset(w, y), p);
-        }
-        // Subtle glow wash at top-right
-        canvas.drawCircle(
-          Offset(w * 0.85, h * 0.14),
-          w * 0.55,
-          Paint()
-            ..shader = RadialGradient(
-              colors: [
-                const Color(0xFF0A84FF).withAlpha(32),
-                Colors.transparent,
-              ],
-            ).createShader(
-              Rect.fromCircle(center: Offset(w * 0.85, h * 0.14), radius: w * 0.55),
-            ),
-        );
-
-      case DrimChatWallpaper.auroraNight:
-        final driftX = math.sin(phase * math.pi * 2.0) * (w * 0.16);
-        final driftY = math.cos(phase * math.pi * 2.0) * (h * 0.06);
-        final c1 = Offset(w * 0.25 + driftX, h * 0.22 + driftY);
-        final c2 = Offset(w * 0.78 - driftX, h * 0.45 - driftY);
-        final c3 = Offset(w * 0.45 + driftX * 0.6, h * 0.76 + driftY);
-        canvas.drawCircle(
-          c1,
-          w * 0.65,
-          Paint()
-            ..shader = RadialGradient(
-              colors: [const Color(0xFF7C3AED).withAlpha(46), Colors.transparent],
-            ).createShader(Rect.fromCircle(center: c1, radius: w * 0.65)),
-        );
-        canvas.drawCircle(
-          c2,
-          w * 0.60,
-          Paint()
-            ..shader = RadialGradient(
-              colors: [const Color(0xFF06B6D4).withAlpha(40), Colors.transparent],
-            ).createShader(Rect.fromCircle(center: c2, radius: w * 0.60)),
-        );
-        canvas.drawCircle(
-          c3,
-          w * 0.55,
-          Paint()
-            ..shader = RadialGradient(
-              colors: [const Color(0xFF10B981).withAlpha(28), Colors.transparent],
-            ).createShader(Rect.fromCircle(center: c3, radius: w * 0.55)),
-        );
-
-      case DrimChatWallpaper.neonRain:
-        for (var i = 0; i < 24; i++) {
-          final x = ((i * 53 + 11) % 100) / 100.0 * w;
-          final speed = 1.0 + (i % 3) * 0.5;
-          final y = (((i * 29) / 100.0 + phase * speed) % 1.2) * h - 60;
-          final len = 36.0 + (i % 4) * 14.0;
-          final col = i.isEven ? const Color(0xFF22D3EE) : accent;
-          canvas.drawLine(
-            Offset(x, y),
-            Offset(x, y + len),
-            Paint()
-              ..strokeWidth = 1.2
-              ..strokeCap = StrokeCap.round
-              ..shader = LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, col.withAlpha(70)],
-              ).createShader(Rect.fromLTWH(x - 1, y, 2, len)),
-          );
-        }
-
+        _paintTopo(canvas, size);
+      case DrimChatWallpaper.winterSnow:
+        _paintSnowfall(canvas, size);
+      case DrimChatWallpaper.newYearEve:
+        _paintFireworks(canvas, size);
       case DrimChatWallpaper.sakuraNight:
-        canvas.drawCircle(
-          Offset(w * 0.8, h * 0.18),
-          w * 0.6,
-          Paint()
-            ..shader = RadialGradient(
-              colors: [const Color(0xFFF472B6).withAlpha(28), Colors.transparent],
-            ).createShader(
-              Rect.fromCircle(center: Offset(w * 0.8, h * 0.18), radius: w * 0.6),
-            ),
-        );
-        for (var i = 0; i < 18; i++) {
-          final startX = ((i * 61 + 13) % 100) / 100.0;
-          final startY = ((i * 37 + 5) % 100) / 100.0;
-          final y = ((startY + phase) % 1.0) * h;
-          final x = (startX * w) + math.sin((phase * math.pi * 2) + i) * 18;
-          canvas.save();
-          canvas.translate(x, y);
-          canvas.rotate(phase * math.pi * 2 + i);
-          final petal = Path()
-            ..moveTo(-5, 0)
-            ..quadraticBezierTo(0, -3.5, 5, 0)
-            ..quadraticBezierTo(0, 3.5, -5, 0);
-          canvas.drawPath(
-            petal,
-            Paint()..color = const Color(0xFFF9A8D4).withAlpha(90),
-          );
-          canvas.restore();
-        }
+        _paintSakura(canvas, size);
+      case DrimChatWallpaper.auroraNight:
+        _paintAuroraShimmer(canvas, size);
+      case DrimChatWallpaper.crimsonEclipse:
+        _paintEmbers(canvas, size);
+      case DrimChatWallpaper.cyberGrid:
+        _paintNeonRain(canvas, size);
+    }
+  }
 
-      case DrimChatWallpaper.hexMatrix:
-        const r = 24.0;
-        final dx = r * 1.5;
-        final dy = r * math.sqrt(3);
-        final hexPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8
-          ..color = const Color(0xFF10B981).withAlpha(24);
-        for (var col = 0; col * dx < w + r; col++) {
-          for (var row = 0; row * dy < h + r; row++) {
-            final cx = col * dx;
-            final cy = row * dy + (col.isOdd ? dy / 2 : 0);
-            final p = Path();
-            for (var k = 0; k < 6; k++) {
-              final ang = (math.pi / 3) * k;
-              final px = cx + r * math.cos(ang);
-              final py = cy + r * math.sin(ang);
-              if (k == 0) {
-                p.moveTo(px, py);
-              } else {
-                p.lineTo(px, py);
-              }
-            }
-            p.close();
-            canvas.drawPath(p, hexPaint);
-          }
-        }
+  void _paintTopo(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = accent.withAlpha(24)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    final rows = compact ? 5 : 10;
+    for (var i = 0; i < rows; i++) {
+      final baseY = (i + 0.5) * (size.height / rows);
+      final path = Path()..moveTo(0, baseY);
+      for (var x = 0.0; x <= size.width; x += 26) {
+        final wave = math.sin((x / size.width) * math.pi * 2.5 + i * 0.9) *
+            (compact ? 10.0 : 22.0);
+        path.lineTo(x, baseY + wave);
+      }
+      canvas.drawPath(path, p);
+    }
+  }
+
+  void _paintSnowfall(Canvas canvas, Size size) {
+    final count = compact ? 16 : 36;
+    for (var i = 0; i < count; i++) {
+      final seed = (i * 0.6180339) % 1.0;
+      final speed = 1.0 + (i % 3) * 0.4;
+      final y = ((seed + phase * speed) % 1.0) * size.height;
+      final bx = ((i * 73.17) % 100.0) / 100.0 * size.width;
+      final x = (bx + math.sin(phase * math.pi * 4.0 + i) * 12) % size.width;
+      final r = (compact ? 1.1 : 1.5) + (i % 4) * 0.6;
+      final al = 65 + (i % 4) * 32;
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()..color = const Color(0xFFE0F2FE).withAlpha(al),
+      );
+    }
+  }
+
+  void _paintFireworks(Canvas canvas, Size size) {
+    final bursts = [
+      (
+        x: size.width * 0.28,
+        y: size.height * 0.17,
+        r: compact ? 18.0 : 48.0,
+        off: 0.0,
+        col: const Color(0xFFFCD34D),
+      ),
+      (
+        x: size.width * 0.76,
+        y: size.height * 0.22,
+        r: compact ? 15.0 : 38.0,
+        off: 0.45,
+        col: const Color(0xFFF472B6),
+      ),
+    ];
+    for (final b in bursts) {
+      final t = ((phase * 3.0) + b.off) % 1.0;
+      final expand = Curves.easeOutCubic.transform(t.clamp(0.0, 0.85) / 0.85);
+      final fade = t < 0.2 ? t / 0.2 : (1.0 - ((t - 0.2) / 0.8)).clamp(0.0, 1.0);
+      final al = (fade * 175).round().clamp(0, 200);
+      if (al < 6) continue;
+      final rays = compact ? 12 : 16;
+      for (var i = 0; i < rays; i++) {
+        final ang = (i / rays) * math.pi * 2.0;
+        final len = b.r * expand;
+        final ex = b.x + math.cos(ang) * len;
+        final ey = b.y + math.sin(ang) * len + expand * expand * 6;
+        canvas.drawCircle(
+          Offset(ex, ey),
+          compact ? 1.1 : 1.6,
+          Paint()..color = b.col.withAlpha(al),
+        );
+      }
+    }
+    final sparks = compact ? 10 : 22;
+    for (var i = 0; i < sparks; i++) {
+      final x = ((i * 63.7) % 100.0) / 100.0 * size.width;
+      final y = (1.0 - (((i * 0.37) + phase * 1.3) % 1.0)) * size.height;
+      final tw = 0.4 + 0.6 * math.sin(phase * math.pi * 8.0 + i);
+      canvas.drawCircle(
+        Offset(x, y),
+        compact ? 1.0 : 1.5,
+        Paint()..color = const Color(0xFFFDE68A).withAlpha((tw * 130).round()),
+      );
+    }
+  }
+
+  void _paintSakura(Canvas canvas, Size size) {
+    final count = compact ? 10 : 22;
+    for (var i = 0; i < count; i++) {
+      final progress = ((i * 0.531) + phase * (0.9 + (i % 3) * 0.25)) % 1.0;
+      final y = progress * (size.height + 24) - 12;
+      final startX = ((i * 67.3) % 100.0) / 100.0 * size.width;
+      final x = (startX +
+              math.sin(progress * math.pi * 3.0 + i) * 24 +
+              progress * 32) %
+          size.width;
+      final pw = (compact ? 5.0 : 8.5) + (i % 3) * 1.5;
+      final ph = pw * 0.58;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(progress * math.pi * 2.5 + i);
+      final petal = Path()
+        ..moveTo(-pw / 2, 0)
+        ..quadraticBezierTo(0, -ph, pw / 2, 0)
+        ..quadraticBezierTo(0, ph, -pw / 2, 0);
+      canvas.drawPath(
+        petal,
+        Paint()..color = const Color(0xFFF9A8D4).withAlpha(110),
+      );
+      canvas.restore();
+    }
+  }
+
+  void _paintAuroraShimmer(Canvas canvas, Size size) {
+    final drift = math.sin(phase * math.pi * 2.0);
+    final c = Offset(size.width * (0.5 + drift * 0.18), size.height * 0.22);
+    canvas.drawCircle(
+      c,
+      size.width * 0.65,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF34D399).withAlpha(24),
+            const Color(0xFF8B5CF6).withAlpha(16),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: size.width * 0.65)),
+    );
+  }
+
+  void _paintEmbers(Canvas canvas, Size size) {
+    final count = compact ? 12 : 24;
+    for (var i = 0; i < count; i++) {
+      final t = ((i * 0.413) + phase * (1.2 + (i % 3) * 0.3)) % 1.0;
+      final y = size.height * (1.0 - t);
+      final x = (((i * 83.7) % 100.0) / 100.0 * size.width) +
+          math.sin(t * math.pi * 4.0 + i) * 10;
+      final fade = (1.0 - t) * (t < 0.15 ? t / 0.15 : 1.0);
+      canvas.drawCircle(
+        Offset(x, y),
+        (compact ? 1.1 : 1.8),
+        Paint()..color = const Color(0xFFFF7A45).withAlpha((fade * 160).round()),
+      );
+    }
+  }
+
+  void _paintNeonRain(Canvas canvas, Size size) {
+    final count = compact ? 10 : 18;
+    for (var i = 0; i < count; i++) {
+      final x = ((i + 0.5) / count) * size.width;
+      final y = (((i * 0.479) + phase * (2.2 + (i % 3) * 0.6)) % 1.0) *
+              (size.height + 50) -
+          25;
+      final len = (compact ? 18.0 : 38.0) + (i % 3) * 12.0;
+      final col = i.isEven ? const Color(0xFF22D3EE) : const Color(0xFFC084FC);
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(x, y + len),
+        Paint()
+          ..strokeWidth = 1.2
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, col.withAlpha(82)],
+          ).createShader(Rect.fromLTWH(x - 1, y, 2, len)),
+      );
     }
   }
 
   @override
-  bool shouldRepaint(covariant _ChatWallpaperPainter oldDelegate) =>
+  bool shouldRepaint(covariant _WallpaperMotionPainter oldDelegate) =>
       oldDelegate.wallpaper != wallpaper ||
       oldDelegate.phase != phase ||
       oldDelegate.accent != accent;

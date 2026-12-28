@@ -14,6 +14,7 @@ import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
+import '../widgets/drim_theme_atmosphere.dart';
 import '../widgets/ig_photo_viewer.dart';
 import 'qr_pair_screen.dart';
 
@@ -1315,11 +1316,24 @@ class _ChatScreenState extends State<ChatScreen>
                 child: Stack(
                   children: [
                     Positioned.fill(
-                      child: DrimChatWallpaperBackdrop(
-                        wallpaper: activeWallpaper,
-                        accent: finish.accent,
-                        reduceMotion: widget.controller.reduceMotion,
-                      ),
+                      child: (activeWallpaper == DrimChatWallpaper.pureOled &&
+                              (widget.controller.customWallpaperPath == null ||
+                                  widget.controller.customWallpaperPath!
+                                      .isEmpty))
+                          ? DrimThemeAtmosphere(
+                              finish: finish,
+                              reduceMotion: widget.controller.reduceMotion,
+                              intensity: 0.72,
+                            )
+                          : DrimChatWallpaperBackdrop(
+                              wallpaper: activeWallpaper,
+                              accent: finish.accent,
+                              reduceMotion: widget.controller.reduceMotion,
+                              blurEnabled: widget.controller.wallpaperBlur,
+                              dimLevel: widget.controller.wallpaperDim,
+                              customImagePath:
+                                  widget.controller.customWallpaperPath,
+                            ),
                     ),
                     Column(
                       children: [

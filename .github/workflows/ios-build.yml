@@ -14,8 +14,8 @@ concurrency:
 jobs:
   build-ios-unsigned:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
-    runs-on: macos-latest
-    timeout-minutes: 40
+    runs-on: macos-15-intel
+    timeout-minutes: 50
     permissions:
       contents: write
 
@@ -240,6 +240,7 @@ jobs:
           capture_screen "real_ios_10_permissions"
           capture_screen "real_ios_11_shop_bubbles"
           capture_screen "real_ios_12_shop_walls"
+          capture_screen "real_ios_13_shop_themes"
 
           xcrun simctl shutdown "$UDID" || true
 

@@ -12,6 +12,7 @@ import 'package:drimlink/ui_storage/theme/drim_theme.dart';
 import 'package:drimlink/ui_storage/widgets/drim_chat_cosmetics.dart';
 import 'package:drimlink/ui_storage/widgets/drim_launch_intro.dart';
 import 'package:drimlink/ui_storage/widgets/drim_primitives.dart';
+import 'package:drimlink/ui_storage/widgets/drim_theme_atmosphere.dart';
 
 void main() {
   group('Phase 4 Offline Encrypted Backup & Identity Restore', () {
@@ -208,74 +209,112 @@ void main() {
       expect(finished, isTrue);
     });
 
-    testWidgets('All 12 Avatar Frames, 8 Bubble Styles, and 8 Wallpapers render with zero errors', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: DrimTheme.build(DrimFinish.voltField),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                children: [
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 16,
-                    children: [
-                      for (final frame in DrimAvatarFrame.values)
-                        DrimAvatar(
-                          label: 'M',
-                          size: 54,
-                          showOnlineDot: true,
-                          finish: DrimFinish.voltField,
-                          frame: frame,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (final bubble in DrimBubbleStyle.values)
-                        DrimBubbleDecorator(
-                          style: bubble,
-                          finish: DrimFinish.voltField,
-                          borderRadius: BorderRadius.circular(20),
-                          maxWidth: 180,
-                          builder: (c) => Text(
-                            bubble.label,
-                            style: TextStyle(color: c),
+    testWidgets(
+      'All 10 Living Themes, 12 Avatar Frames, 9 One-Piece Bubbles & 8 Wallpapers render with zero errors',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DrimTheme.build(DrimFinish.winterSnow),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    // All 10 Living App Themes (incl. Winter Snow & New Year Eve)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final theme in DrimFinish.values)
+                          SizedBox(
+                            width: 90,
+                            height: 60,
+                            child: DrimThemeAtmosphere(
+                              finish: theme,
+                              compact: true,
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  for (final wall in DrimChatWallpaper.values)
-                    SizedBox(
-                      width: 140,
-                      height: 80,
-                      child: DrimChatWallpaperBackdrop(
-                        wallpaper: wall,
-                        accent: DrimFinish.voltField.accent,
-                      ),
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 12),
+                    // All 12 3D & Halo Avatar Frames
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      children: [
+                        for (final frame in DrimAvatarFrame.values)
+                          DrimAvatar(
+                            label: 'M',
+                            size: 54,
+                            showOnlineDot: true,
+                            finish: DrimFinish.winterSnow,
+                            frame: frame,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    // All 9 One-Piece 9-Slice Bubbles (both tiny 1-word & long text!)
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (final bubble in DrimBubbleStyle.values) ...[
+                          DrimBubbleDecorator(
+                            style: bubble,
+                            finish: DrimFinish.winterSnow,
+                            borderRadius: BorderRadius.circular(20),
+                            maxWidth: 180,
+                            builder: (c) => Text(
+                              'Hi',
+                              style: TextStyle(color: c),
+                            ),
+                          ),
+                          DrimBubbleDecorator(
+                            style: bubble,
+                            finish: DrimFinish.newYearEve,
+                            borderRadius: BorderRadius.circular(20),
+                            maxWidth: 220,
+                            builder: (c) => Text(
+                              '${bubble.label} offline Bluetooth mesh message!',
+                              style: TextStyle(color: c),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    // All 8 Illustrated Wallpapers + Blur + Dim
+                    for (final wall in DrimChatWallpaper.values)
+                      SizedBox(
+                        width: 140,
+                        height: 80,
+                        child: DrimChatWallpaperBackdrop(
+                          wallpaper: wall,
+                          accent: DrimFinish.winterSnow.accent,
+                          blurEnabled: wall == DrimChatWallpaper.winterSnow,
+                          dimLevel: wall == DrimChatWallpaper.newYearEve ? 0.25 : 0.0,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 180));
-      expect(find.byType(DrimAvatar), findsNWidgets(DrimAvatarFrame.values.length));
-      expect(
-        find.byType(DrimBubbleDecorator),
-        findsNWidgets(DrimBubbleStyle.values.length),
-      );
-      expect(
-        find.byType(DrimChatWallpaperBackdrop),
-        findsNWidgets(DrimChatWallpaper.values.length),
-      );
-    });
+        );
+        await tester.pump(const Duration(milliseconds: 180));
+        expect(
+          find.byType(DrimThemeAtmosphere),
+          findsNWidgets(DrimFinish.values.length),
+        );
+        expect(find.byType(DrimAvatar), findsNWidgets(DrimAvatarFrame.values.length));
+        expect(
+          find.byType(DrimBubbleDecorator),
+          findsNWidgets(DrimBubbleStyle.values.length * 2),
+        );
+        expect(
+          find.byType(DrimChatWallpaperBackdrop),
+          findsNWidgets(DrimChatWallpaper.values.length),
+        );
+      },
+    );
   });
 }

@@ -1,7 +1,7 @@
 name: drimlink
 description: DrimLink - Offline End-to-End Encrypted BLE Mesh Chat App
 publish_to: 'none'
-version: 0.5.0+5
+version: 0.6.0+6
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -43,3 +43,6 @@ flutter:
   assets:
     - assets/icon/app_icon.png
     - assets/shop/
+    - assets/shop/frames/
+    - assets/shop/bubbles/
+    - assets/shop/wallpapers/

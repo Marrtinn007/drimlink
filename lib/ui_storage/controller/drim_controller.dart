@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart' show getDatabasesPath;
 
 import '../../ble_transport/ble_transport_service.dart';
 import '../../identity_crypto/backup_service.dart';
@@ -45,6 +48,9 @@ class DrimController extends ChangeNotifier {
   static const _kPrefAvatarFrame = 'equipped_avatar_frame_v1';
   static const _kPrefBubbleStyle = 'equipped_bubble_style_v1';
   static const _kPrefWallpaper = 'equipped_chat_wallpaper_v1';
+  static const _kPrefWallpaperBlur = 'chat_wallpaper_blur_v1';
+  static const _kPrefWallpaperDim = 'chat_wallpaper_dim_v1';
+  static const _kPrefCustomWallpaper = 'chat_custom_wallpaper_path_v1';
   static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
   static const _kPrefBiometricLock = 'biometric_app_lock_v1';
   static const _kPrefPermissionsDone = 'permissions_setup_done_v1';
@@ -71,6 +77,9 @@ class DrimController extends ChangeNotifier {
   DrimAvatarFrame _activeAvatarFrame = DrimAvatarFrame.none;
   DrimBubbleStyle _activeBubbleStyle = DrimBubbleStyle.matteClassic;
   DrimChatWallpaper _activeWallpaper = DrimChatWallpaper.pureOled;
+  bool _wallpaperBlur = false;
+  double _wallpaperDim = 0.0;
+  String? _customWallpaperPath;
   Set<String> _unlockedShopKeys = {
     DrimFinish.voltField.shopKey,
     DrimQrStyle.obsidian.shopKey,
@@ -184,6 +193,9 @@ class DrimController extends ChangeNotifier {
   DrimAvatarFrame get activeAvatarFrame => _activeAvatarFrame;
   DrimBubbleStyle get activeBubbleStyle => _activeBubbleStyle;
   DrimChatWallpaper get activeWallpaper => _activeWallpaper;
+  bool get wallpaperBlur => _wallpaperBlur;
+  double get wallpaperDim => _wallpaperDim;
+  String? get customWallpaperPath => _customWallpaperPath;
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
   String get localStatusText => _localStatusText;
@@ -449,20 +461,26 @@ class DrimController extends ChangeNotifier {
       emoji: '❤️',
     );
     _sparkBalance = 65;
-    _localStatusText = 'Front row 🎸';
+    _localStatusText = 'Winter Vibes ❄️';
     _peerStatusById[peerId] = 'หน้าบูธซาวด์';
-    _activeQrStyle = DrimQrStyle.voltCircuit;
+    _activeFinish = DrimFinish.winterSnow;
+    _activeQrStyle = DrimQrStyle.newYearQr;
     _activeAvatarFrame = DrimAvatarFrame.goldCrown;
-    _activeBubbleStyle = DrimBubbleStyle.catEarFrame;
-    _activeWallpaper = DrimChatWallpaper.auroraNight;
+    _activeBubbleStyle = DrimBubbleStyle.frostGlacier;
+    _activeWallpaper = DrimChatWallpaper.winterSnow;
     _unlockedShopKeys = {
       ..._defaultFreeShopKeys(),
-      DrimFinish.titaniumIce.shopKey,
-      DrimQrStyle.voltCircuit.shopKey,
+      DrimFinish.winterSnow.shopKey,
+      DrimFinish.newYearEve.shopKey,
+      DrimQrStyle.newYearQr.shopKey,
       DrimAvatarFrame.goldCrown.shopKey,
-      DrimAvatarFrame.voltHalo.shopKey,
-      DrimBubbleStyle.catEarFrame.shopKey,
-      DrimChatWallpaper.auroraNight.shopKey,
+      DrimAvatarFrame.frostWings.shopKey,
+      DrimAvatarFrame.catEarsNeon.shopKey,
+      DrimBubbleStyle.frostGlacier.shopKey,
+      DrimBubbleStyle.midnightSpark.shopKey,
+      DrimChatWallpaper.winterSnow.shopKey,
+      DrimChatWallpaper.newYearEve.shopKey,
+      DrimChatWallpaper.sakuraNight.shopKey,
     };
 
     await _db.insertMessage(
@@ -574,6 +592,18 @@ class DrimController extends ChangeNotifier {
 
       final savedWall = await _db.getPref(_kPrefWallpaper);
       _activeWallpaper = DrimChatWallpaper.fromId(savedWall);
+
+      _wallpaperBlur = (await _db.getPref(_kPrefWallpaperBlur)) == '1';
+      _wallpaperDim =
+          double.tryParse((await _db.getPref(_kPrefWallpaperDim)) ?? '')
+                  ?.clamp(0.0, 0.7) ??
+              0.0;
+      final savedCustomWall = await _db.getPref(_kPrefCustomWallpaper);
+      if (savedCustomWall != null &&
+          savedCustomWall.isNotEmpty &&
+          File(savedCustomWall).existsSync()) {
+        _customWallpaperPath = savedCustomWall;
+      }
 
       final bioRaw = await _db.getPref(_kPrefBiometricLock);
       _biometricLockEnabled = bioRaw == '1';
@@ -798,9 +828,39 @@ class DrimController extends ChangeNotifier {
       await _persistUnlockedShop();
     }
     _activeWallpaper = wall;
+    _customWallpaperPath = null;
     notifyListeners();
     await _db.setPref(_kPrefWallpaper, wall.id);
+    await _db.setPref(_kPrefCustomWallpaper, '');
     return true;
+  }
+
+  Future<void> setWallpaperBlur(bool enabled) async {
+    _wallpaperBlur = enabled;
+    notifyListeners();
+    await _db.setPref(_kPrefWallpaperBlur, enabled ? '1' : '0');
+  }
+
+  Future<void> setWallpaperDim(double dim) async {
+    _wallpaperDim = dim.clamp(0.0, 0.7);
+    notifyListeners();
+    await _db.setPref(_kPrefWallpaperDim, _wallpaperDim.toStringAsFixed(2));
+  }
+
+  Future<void> setCustomWallpaperBytes(Uint8List bytes) async {
+    if (bytes.isEmpty) return;
+    final dir = await getDatabasesPath();
+    final dst = File(p.join(dir, 'drim_custom_wallpaper.jpg'));
+    await dst.writeAsBytes(bytes, flush: true);
+    _customWallpaperPath = dst.path;
+    notifyListeners();
+    await _db.setPref(_kPrefCustomWallpaper, dst.path);
+  }
+
+  Future<void> clearCustomWallpaper() async {
+    _customWallpaperPath = null;
+    notifyListeners();
+    await _db.setPref(_kPrefCustomWallpaper, '');
   }
 
   Future<void> setBiometricLockEnabled(bool value) async {

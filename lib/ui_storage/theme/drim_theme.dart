@@ -1,92 +1,211 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 
-/// Curated matte OLED cosmetic finishes (Drim Spark Shop unlocks).
-/// IDs ('volt', 'titanium', 'infrared', 'amber', 'violet', 'emerald') are preserved for SQLite migration.
+/// Ambient animated atmosphere & UI corner decoration style driven by each Living App Theme.
+enum DrimAtmosphereKind {
+  horizonGlow,
+  starlight,
+  snowfall,
+  newYearFireworks,
+  sakuraPetals,
+  auroraWaves,
+  risingEmbers,
+  cyberRain,
+  goldDust,
+  forestFireflies,
+}
+
+/// 10 Full Living App Themes unlocked in the Drim Spark Shop.
+/// Each theme transforms the entire app's canvas tint, surface cards, primary/secondary accents,
+/// chat bubbles, corner ornaments, and subtle animated background atmosphere.
+/// Legacy IDs ('volt', 'titanium', 'infrared', 'amber', 'violet', 'emerald') are preserved for SQLite compatibility.
 enum DrimFinish {
   voltField(
     id: 'volt',
     label: 'Mono Volt',
-    edition: 'Standard',
+    edition: 'Signature',
     sparkCost: 0,
+    isAnimated: false,
     accent: Color(0xFFC8FF2E),
+    secondaryAccent: Color(0xFF34D399),
     accentInk: Color(0xFF0A0A0D),
     accentMuted: Color(0xFF1F2612),
+    canvasColor: Color(0xFF000000),
+    surfaceColor: Color(0xFF121216),
+    surfaceRaisedColor: Color(0xFF1A1A20),
     bubbleFill: Color(0xFFF5F5F7),
     bubbleInk: Color(0xFF0A0A0D),
-    bubbleBorder: null,
+    atmosphere: DrimAtmosphereKind.horizonGlow,
   ),
   titaniumIce(
     id: 'titanium',
     label: 'Cobalt Air',
-    edition: 'Night pack',
-    sparkCost: 10,
-    accent: Color(0xFF0A84FF),
-    accentInk: Color(0xFFFFFFFF),
+    edition: 'Night sky',
+    sparkCost: 0,
+    isAnimated: true,
+    accent: Color(0xFF38BDF8),
+    secondaryAccent: Color(0xFF0A84FF),
+    accentInk: Color(0xFF06131F),
     accentMuted: Color(0xFF102033),
+    canvasColor: Color(0xFF02060C),
+    surfaceColor: Color(0xFF0F1622),
+    surfaceRaisedColor: Color(0xFF162133),
     bubbleFill: Color(0xFF0A84FF),
     bubbleInk: Color(0xFFFFFFFF),
-    bubbleBorder: null,
+    atmosphere: DrimAtmosphereKind.starlight,
+  ),
+  winterSnow(
+    id: 'winter_snow',
+    label: 'Winter Snow',
+    edition: 'Snowfall',
+    sparkCost: 15,
+    isAnimated: true,
+    accent: Color(0xFF93E2FF),
+    secondaryAccent: Color(0xFFE0F2FE),
+    accentInk: Color(0xFF061522),
+    accentMuted: Color(0xFF102538),
+    canvasColor: Color(0xFF030711),
+    surfaceColor: Color(0xFF0D1626),
+    surfaceRaisedColor: Color(0xFF152238),
+    bubbleFill: Color(0xFF1D4E7A),
+    bubbleInk: Color(0xFFF0F9FF),
+    atmosphere: DrimAtmosphereKind.snowfall,
+  ),
+  newYearEve(
+    id: 'new_year',
+    label: 'New Year Eve',
+    edition: 'Fireworks',
+    sparkCost: 18,
+    isAnimated: true,
+    accent: Color(0xFFFCD34D),
+    secondaryAccent: Color(0xFFF472B6),
+    accentInk: Color(0xFF140D04),
+    accentMuted: Color(0xFF2B200B),
+    canvasColor: Color(0xFF07050C),
+    surfaceColor: Color(0xFF161120),
+    surfaceRaisedColor: Color(0xFF21192E),
+    bubbleFill: Color(0xFFD97706),
+    bubbleInk: Color(0xFFFFFFFF),
+    atmosphere: DrimAtmosphereKind.newYearFireworks,
+  ),
+  sakuraMidnight(
+    id: 'sakura_night',
+    label: 'Sakura Moon',
+    edition: 'Blossom',
+    sparkCost: 18,
+    isAnimated: true,
+    accent: Color(0xFFF9A8D4),
+    secondaryAccent: Color(0xFFFDA4AF),
+    accentInk: Color(0xFF1B0A13),
+    accentMuted: Color(0xFF2B1422),
+    canvasColor: Color(0xFF0A050A),
+    surfaceColor: Color(0xFF191019),
+    surfaceRaisedColor: Color(0xFF241724),
+    bubbleFill: Color(0xFFBE185D),
+    bubbleInk: Color(0xFFFFF1F2),
+    atmosphere: DrimAtmosphereKind.sakuraPetals,
+  ),
+  auroraBorealis(
+    id: 'aurora_borealis',
+    label: 'Aurora Sky',
+    edition: 'Northern',
+    sparkCost: 20,
+    isAnimated: true,
+    accent: Color(0xFF34D399),
+    secondaryAccent: Color(0xFFA78BFA),
+    accentInk: Color(0xFF041A13),
+    accentMuted: Color(0xFF0E2924),
+    canvasColor: Color(0xFF03090E),
+    surfaceColor: Color(0xFF0D171F),
+    surfaceRaisedColor: Color(0xFF152430),
+    bubbleFill: Color(0xFF0D9488),
+    bubbleInk: Color(0xFFFFFFFF),
+    atmosphere: DrimAtmosphereKind.auroraWaves,
   ),
   infraredPulse(
     id: 'infrared',
-    label: 'Coral Stage',
-    edition: 'Backstage',
+    label: 'Crimson Eclipse',
+    edition: 'Solar',
     sparkCost: 15,
+    isAnimated: true,
     accent: Color(0xFFFF5A47),
+    secondaryAccent: Color(0xFFF59E0B),
     accentInk: Color(0xFFFFFFFF),
     accentMuted: Color(0xFF2B1614),
-    bubbleFill: Color(0xFFFF5A47),
+    canvasColor: Color(0xFF090405),
+    surfaceColor: Color(0xFF190F11),
+    surfaceRaisedColor: Color(0xFF241619),
+    bubbleFill: Color(0xFFDC2626),
     bubbleInk: Color(0xFFFFFFFF),
-    bubbleBorder: null,
-  ),
-  amberFlare(
-    id: 'amber',
-    label: 'Amber Gold',
-    edition: 'Festival',
-    sparkCost: 15,
-    accent: Color(0xFFF59E0B),
-    accentInk: Color(0xFF0A0A0D),
-    accentMuted: Color(0xFF2A1F0C),
-    bubbleFill: Color(0xFFF59E0B),
-    bubbleInk: Color(0xFF0A0A0D),
-    bubbleBorder: null,
+    atmosphere: DrimAtmosphereKind.risingEmbers,
   ),
   cyberViolet(
     id: 'violet',
-    label: 'Cyber Violet',
-    edition: 'Spark edition',
+    label: 'Cyber Tokyo',
+    edition: 'Neon Rain',
     sparkCost: 20,
-    accent: Color(0xFFA855F7),
-    accentInk: Color(0xFFFFFFFF),
+    isAnimated: true,
+    accent: Color(0xFFC084FC),
+    secondaryAccent: Color(0xFF22D3EE),
+    accentInk: Color(0xFF12081F),
     accentMuted: Color(0xFF231433),
-    bubbleFill: Color(0xFF8B5CF6),
+    canvasColor: Color(0xFF060510),
+    surfaceColor: Color(0xFF141124),
+    surfaceRaisedColor: Color(0xFF1D1833),
+    bubbleFill: Color(0xFF7C3AED),
     bubbleInk: Color(0xFFFFFFFF),
-    bubbleBorder: null,
+    atmosphere: DrimAtmosphereKind.cyberRain,
+  ),
+  amberFlare(
+    id: 'amber',
+    label: 'Royal Obsidian',
+    edition: 'Gold Dust',
+    sparkCost: 15,
+    isAnimated: true,
+    accent: Color(0xFFF59E0B),
+    secondaryAccent: Color(0xFFFDE68A),
+    accentInk: Color(0xFF0A0A0D),
+    accentMuted: Color(0xFF2A1F0C),
+    canvasColor: Color(0xFF090704),
+    surfaceColor: Color(0xFF18140D),
+    surfaceRaisedColor: Color(0xFF231D13),
+    bubbleFill: Color(0xFFB45309),
+    bubbleInk: Color(0xFFFFFBEB),
+    atmosphere: DrimAtmosphereKind.goldDust,
   ),
   emeraldMesh(
     id: 'emerald',
-    label: 'Emerald Mesh',
-    edition: 'Relay legend',
-    sparkCost: 25,
-    accent: Color(0xFF10B981),
+    label: 'Mystic Forest',
+    edition: 'Fireflies',
+    sparkCost: 22,
+    isAnimated: true,
+    accent: Color(0xFF34D399),
+    secondaryAccent: Color(0xFFFDE047),
     accentInk: Color(0xFF051A13),
     accentMuted: Color(0xFF0E2920),
-    bubbleFill: Color(0xFF10B981),
-    bubbleInk: Color(0xFF051A13),
-    bubbleBorder: null,
+    canvasColor: Color(0xFF030A07),
+    surfaceColor: Color(0xFF0D1A14),
+    surfaceRaisedColor: Color(0xFF14261E),
+    bubbleFill: Color(0xFF059669),
+    bubbleInk: Color(0xFFFFFFFF),
+    atmosphere: DrimAtmosphereKind.forestFireflies,
   );
 
   final String id;
   final String label;
   final String edition;
   final int sparkCost;
+  final bool isAnimated;
   final Color accent;
+  final Color secondaryAccent;
   final Color accentInk;
   final Color accentMuted;
+  final Color canvasColor;
+  final Color surfaceColor;
+  final Color surfaceRaisedColor;
   final Color bubbleFill;
   final Color bubbleInk;
-  final Color? bubbleBorder;
+  final DrimAtmosphereKind atmosphere;
 
   String get shopKey => 'finish:$id';
 
@@ -95,12 +214,17 @@ enum DrimFinish {
     required this.label,
     required this.edition,
     required this.sparkCost,
+    required this.isAnimated,
     required this.accent,
+    required this.secondaryAccent,
     required this.accentInk,
     required this.accentMuted,
+    required this.canvasColor,
+    required this.surfaceColor,
+    required this.surfaceRaisedColor,
     required this.bubbleFill,
     required this.bubbleInk,
-    this.bubbleBorder,
+    required this.atmosphere,
   });
 
   static DrimFinish fromId(String? raw) {
@@ -145,21 +269,21 @@ enum DrimQrStyle {
     borderColor: Color(0x66FF5A47),
     badgeTint: Color(0xFFFF5A47),
   ),
-  goldDeco(
+  winterQr(
     id: 'gold_deco',
-    label: 'Gold Edition',
-    sparkCost: 25,
-    assetPath: null,
-    borderColor: Color(0x88F59E0B),
-    badgeTint: Color(0xFFFDE047),
+    label: 'Winter Frost',
+    sparkCost: 22,
+    assetPath: 'assets/shop/wallpapers/wall_winter_snow.jpg',
+    borderColor: Color(0x8893E2FF),
+    badgeTint: Color(0xFF93E2FF),
   ),
-  holoMatrix(
+  newYearQr(
     id: 'holo_matrix',
-    label: 'Holo Prism',
-    sparkCost: 30,
-    assetPath: 'assets/shop/qr_aurora_prism.png',
-    borderColor: Color(0x88C8FF2E),
-    badgeTint: Color(0xFFC8FF2E),
+    label: 'New Year Gold',
+    sparkCost: 25,
+    assetPath: 'assets/shop/wallpapers/wall_newyear_fireworks.jpg',
+    borderColor: Color(0x88FCD34D),
+    badgeTint: Color(0xFFFCD34D),
   );
 
   final String id;
@@ -188,102 +312,128 @@ enum DrimQrStyle {
   }
 }
 
-/// Avatar frames & out-of-frame animated decorations (Discord Nitro / TikTok Live inspired).
+/// High-craft 3D Avatar Decoration Frames (real transparent PNG artworks + animated sparkle/glow VFX).
 enum DrimAvatarFrame {
   none(
     id: 'none',
     label: 'Clean',
     sparkCost: 0,
     isAnimated: false,
+    assetPath: null,
+    artScale: 1.0,
     colors: [],
-  ),
-  voltHalo(
-    id: 'volt_halo',
-    label: 'Volt Halo',
-    sparkCost: 10,
-    isAnimated: true,
-    colors: [Color(0xFFC8FF2E), Color(0xFF34D399)],
-  ),
-  cobaltPulse(
-    id: 'cobalt_pulse',
-    label: 'Cobalt Pulse',
-    sparkCost: 12,
-    isAnimated: false,
-    colors: [Color(0xFF38BDF8), Color(0xFF0A84FF)],
-  ),
-  infraredRing(
-    id: 'infrared_ring',
-    label: 'Infrared Ring',
-    sparkCost: 15,
-    isAnimated: false,
-    colors: [Color(0xFFFF5A47), Color(0xFFF59E0B)],
   ),
   goldCrown(
     id: 'gold_crown',
-    label: 'Gold Crown',
+    label: 'Royal Crown',
     sparkCost: 20,
     isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_royal_crown.png',
+    artScale: 1.72,
     colors: [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFEA580C)],
+  ),
+  catEarsNeon(
+    id: 'cat_ears_neon',
+    label: 'Cyber Neko',
+    sparkCost: 22,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_cyber_neko.png',
+    artScale: 1.72,
+    colors: [Color(0xFF22D3EE), Color(0xFFF472B6), Color(0xFF818CF8)],
+  ),
+  sakuraDrift(
+    id: 'sakura_drift',
+    label: 'Sakura Bloom',
+    sparkCost: 25,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_sakura_blossom.png',
+    artScale: 1.72,
+    colors: [Color(0xFFF9A8D4), Color(0xFFF472B6), Color(0xFFFDE68A)],
+  ),
+  angelHalo(
+    id: 'angel_halo',
+    label: 'Seraph Wings',
+    sparkCost: 28,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_angel_wings.png',
+    artScale: 2.22,
+    colors: [Color(0xFFFEF08A), Color(0xFFFFFFFF), Color(0xFFF59E0B)],
+  ),
+  frostWings(
+    id: 'frost_wings',
+    label: 'Frost Wings',
+    sparkCost: 25,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_frost_wings.png',
+    artScale: 2.22,
+    colors: [Color(0xFF93E2FF), Color(0xFFE0F2FE), Color(0xFF38BDF8)],
+  ),
+  newYearBlossom(
+    id: 'newyear_blossom',
+    label: 'New Year Gold',
+    sparkCost: 28,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_newyear_blossom.png',
+    artScale: 1.72,
+    colors: [Color(0xFFFCD34D), Color(0xFFF59E0B), Color(0xFFFEF08A)],
+  ),
+  cyberHorns(
+    id: 'cyber_horns',
+    label: 'Crimson Royal',
+    sparkCost: 25,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_crimson_royal.png',
+    artScale: 1.72,
+    colors: [Color(0xFFFF453A), Color(0xFFDC2626), Color(0xFFF59E0B)],
+  ),
+  voltHalo(
+    id: 'volt_halo',
+    label: 'Volt Neko',
+    sparkCost: 20,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/frame_volt_neko.png',
+    artScale: 1.72,
+    colors: [Color(0xFFC8FF2E), Color(0xFF34D399), Color(0xFF22D3EE)],
   ),
   prismEdge(
     id: 'prism_edge',
-    label: 'Prism Edge',
-    sparkCost: 22,
+    label: 'Prism Halo',
+    sparkCost: 15,
     isAnimated: true,
+    assetPath: null,
+    artScale: 1.0,
     colors: [
       Color(0xFFC8FF2E),
-      Color(0xFF0A84FF),
+      Color(0xFF38BDF8),
       Color(0xFFA855F7),
       Color(0xFFFF5A47),
     ],
   ),
-  cyberHorns(
-    id: 'cyber_horns',
-    label: 'Cyber Horns',
-    sparkCost: 25,
+  cobaltPulse(
+    id: 'cobalt_pulse',
+    label: 'Glacier Ring',
+    sparkCost: 10,
     isAnimated: true,
-    colors: [Color(0xFFEC4899), Color(0xFFA855F7), Color(0xFF6366F1)],
+    assetPath: null,
+    artScale: 1.0,
+    colors: [Color(0xFF93E2FF), Color(0xFF0A84FF), Color(0xFF38BDF8)],
   ),
-  catEarsNeon(
-    id: 'cat_ears_neon',
-    label: 'Neon Ears',
-    sparkCost: 25,
+  infraredRing(
+    id: 'infrared_ring',
+    label: 'Solar Ring',
+    sparkCost: 12,
     isAnimated: true,
-    colors: [Color(0xFF22D3EE), Color(0xFFC8FF2E)],
-  ),
-  angelHalo(
-    id: 'angel_halo',
-    label: 'Angel Halo',
-    sparkCost: 30,
-    isAnimated: true,
-    colors: [Color(0xFFFEF08A), Color(0xFFFFFFFF), Color(0xFF93C5FD)],
-  ),
-  flameAura(
-    id: 'flame_aura',
-    label: 'Flame Aura',
-    sparkCost: 30,
-    isAnimated: true,
-    colors: [Color(0xFFFF3B30), Color(0xFFFF9500), Color(0xFFFDE047)],
-  ),
-  orbitStars(
-    id: 'orbit_stars',
-    label: 'Star Orbit',
-    sparkCost: 35,
-    isAnimated: true,
-    colors: [Color(0xFF818CF8), Color(0xFF38BDF8), Color(0xFFC084FC)],
-  ),
-  sakuraDrift(
-    id: 'sakura_drift',
-    label: 'Sakura Drift',
-    sparkCost: 35,
-    isAnimated: true,
-    colors: [Color(0xFFF9A8D4), Color(0xFFF472B6), Color(0xFFFDE68A)],
+    assetPath: null,
+    artScale: 1.0,
+    colors: [Color(0xFFFF5A47), Color(0xFFF59E0B), Color(0xFFFDE047)],
   );
 
   final String id;
   final String label;
   final int sparkCost;
   final bool isAnimated;
+  final String? assetPath;
+  final double artScale;
   final List<Color> colors;
 
   String get shopKey => 'frame:$id';
@@ -293,6 +443,8 @@ enum DrimAvatarFrame {
     required this.label,
     required this.sparkCost,
     required this.isAnimated,
+    required this.assetPath,
+    required this.artScale,
     required this.colors,
   });
 
@@ -304,70 +456,108 @@ enum DrimAvatarFrame {
   }
 }
 
-/// Decorative chat message bubble frames with patterns, animated shimmer, and
-/// out-of-frame ornaments (TikTok / Discord style).
+/// Unified one-piece 9-slice illustrated chat bubble styles (100% original DrimLink designs).
+/// Each bubble's silhouette, sculpted corner details, and body are ONE continuous artwork
+/// that stretches seamlessly via native 9-slice (`centerSlice`) to fit any text length.
 enum DrimBubbleStyle {
   matteClassic(
     id: 'classic',
-    label: 'Matte Classic',
+    label: 'Default',
     sparkCost: 0,
     isAnimated: false,
+    bubbleAsset: null,
+    textColor: Color(0xFF0A0A0D),
+    contentPadding: EdgeInsets.symmetric(horizontal: 15, vertical: 10),
     previewTint: Color(0xFFF5F5F7),
   ),
-  neonOutline(
+  meshPulse(
     id: 'neon_outline',
-    label: 'Neon Outline',
-    sparkCost: 10,
+    label: 'Mesh Pulse',
+    sparkCost: 12,
     isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_mesh_pulse.png',
+    textColor: Color(0xFFF5FAF0),
+    contentPadding: EdgeInsets.fromLTRB(22, 20, 22, 18),
     previewTint: Color(0xFFC8FF2E),
   ),
-  cyberCircuit(
-    id: 'cyber_circuit',
-    label: 'Cyber Circuit',
-    sparkCost: 15,
+  frostGlacier(
+    id: 'winter_frost',
+    label: 'Glacier Snow',
+    sparkCost: 16,
     isAnimated: false,
-    previewTint: Color(0xFF38BDF8),
+    bubbleAsset: 'assets/shop/bubbles/bubble_frost_glacier.png',
+    textColor: Color(0xFFEBF8FF),
+    contentPadding: EdgeInsets.fromLTRB(22, 22, 22, 18),
+    previewTint: Color(0xFF93E2FF),
   ),
-  holoShimmer(
-    id: 'holo_shimmer',
-    label: 'Holo Shimmer',
+  midnightSpark(
+    id: 'crown_vip',
+    label: 'Midnight Spark',
     sparkCost: 18,
-    isAnimated: true,
-    previewTint: Color(0xFFA855F7),
-  ),
-  ribbonHeart(
-    id: 'ribbon_heart',
-    label: 'Ribbon Pop',
-    sparkCost: 20,
-    isAnimated: true,
-    previewTint: Color(0xFFF472B6),
-  ),
-  catEarFrame(
-    id: 'cat_ear_frame',
-    label: 'Neko Bubble',
-    sparkCost: 22,
     isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_midnight_spark.png',
+    textColor: Color(0xFFFFF8E8),
+    contentPadding: EdgeInsets.fromLTRB(24, 20, 22, 18),
+    previewTint: Color(0xFFFCD34D),
+  ),
+  sakuraSilk(
+    id: 'sakura_petal',
+    label: 'Sakura Silk',
+    sparkCost: 18,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_sakura_silk.png',
+    textColor: Color(0xFFFFEEF6),
+    contentPadding: EdgeInsets.fromLTRB(24, 20, 24, 18),
+    previewTint: Color(0xFFF9A8D4),
+  ),
+  cyberVisor(
+    id: 'cat_ear_frame',
+    label: 'Cyber Visor',
+    sparkCost: 18,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_cyber_visor.png',
+    textColor: Color(0xFFECFAFF),
+    contentPadding: EdgeInsets.fromLTRB(24, 20, 24, 18),
     previewTint: Color(0xFF22D3EE),
   ),
-  crownVip(
-    id: 'crown_vip',
-    label: 'Crown VIP',
-    sparkCost: 25,
-    isAnimated: true,
-    previewTint: Color(0xFFFDE047),
+  auroraGlass(
+    id: 'holo_shimmer',
+    label: 'Aurora Mist',
+    sparkCost: 20,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_aurora_glass.png',
+    textColor: Color(0xFFECFFF8),
+    contentPadding: EdgeInsets.fromLTRB(22, 20, 22, 18),
+    previewTint: Color(0xFF34D399),
   ),
-  starlightCosmic(
+  moonCloud(
+    id: 'ribbon_heart',
+    label: 'Moon Cloud',
+    sparkCost: 20,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_moon_cloud.png',
+    textColor: Color(0xFF302654),
+    contentPadding: EdgeInsets.fromLTRB(24, 21, 24, 19),
+    previewTint: Color(0xFFE8E4F8),
+  ),
+  eclipseGold(
     id: 'starlight_cosmic',
-    label: 'Starlight',
-    sparkCost: 30,
-    isAnimated: true,
-    previewTint: Color(0xFF818CF8),
+    label: 'Solar Eclipse',
+    sparkCost: 24,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_eclipse_gold.png',
+    textColor: Color(0xFFFFF4E8),
+    contentPadding: EdgeInsets.fromLTRB(22, 20, 24, 18),
+    previewTint: Color(0xFFF2C252),
   );
 
   final String id;
   final String label;
   final int sparkCost;
   final bool isAnimated;
+  final String? bubbleAsset;
+  final Color textColor;
+  final EdgeInsets contentPadding;
   final Color previewTint;
 
   String get shopKey => 'bubble:$id';
@@ -377,6 +567,9 @@ enum DrimBubbleStyle {
     required this.label,
     required this.sparkCost,
     required this.isAnimated,
+    required this.bubbleAsset,
+    required this.textColor,
+    required this.contentPadding,
     required this.previewTint,
   });
 
@@ -388,69 +581,78 @@ enum DrimBubbleStyle {
   }
 }
 
-/// Matte OLED & Animated Chat Wallpapers unlocked in the Drim Spark Shop.
+/// Illustrated Dark Luxury OLED & Animated Chat Wallpapers unlocked in the Drim Spark Shop.
 enum DrimChatWallpaper {
   pureOled(
     id: 'pure_oled',
     label: 'Pure OLED',
     sparkCost: 0,
     isAnimated: false,
+    assetPath: null,
     swatch: Color(0xFF0A0A0D),
+  ),
+  winterSnow(
+    id: 'winter_snow',
+    label: 'Winter Snow',
+    sparkCost: 15,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_winter_snow.jpg',
+    swatch: Color(0xFF0E1F38),
+  ),
+  newYearEve(
+    id: 'new_year',
+    label: 'New Year Eve',
+    sparkCost: 18,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_newyear_fireworks.jpg',
+    swatch: Color(0xFF231730),
+  ),
+  sakuraNight(
+    id: 'sakura_night',
+    label: 'Sakura Moon',
+    sparkCost: 22,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_sakura_moon.jpg',
+    swatch: Color(0xFF281320),
+  ),
+  auroraNight(
+    id: 'aurora_night',
+    label: 'Aurora Fjord',
+    sparkCost: 20,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_aurora_fjord.jpg',
+    swatch: Color(0xFF0E232A),
+  ),
+  crimsonEclipse(
+    id: 'neon_rain',
+    label: 'Crimson Eclipse',
+    sparkCost: 20,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_crimson_eclipse.jpg',
+    swatch: Color(0xFF2B1113),
+  ),
+  cyberGrid(
+    id: 'cyber_grid',
+    label: 'Cyber Prism',
+    sparkCost: 18,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_cyber_prism.jpg',
+    swatch: Color(0xFF102230),
   ),
   topoMesh(
     id: 'topo_mesh',
     label: 'Topo Contour',
     sparkCost: 10,
     isAnimated: false,
+    assetPath: null,
     swatch: Color(0xFF1F2B1A),
-  ),
-  starfieldDrift(
-    id: 'starfield',
-    label: 'Starfield',
-    sparkCost: 15,
-    isAnimated: true,
-    swatch: Color(0xFF14182C),
-  ),
-  cyberGrid(
-    id: 'cyber_grid',
-    label: 'Cyber Grid',
-    sparkCost: 15,
-    isAnimated: false,
-    swatch: Color(0xFF102230),
-  ),
-  auroraNight(
-    id: 'aurora_night',
-    label: 'Aurora Night',
-    sparkCost: 20,
-    isAnimated: true,
-    swatch: Color(0xFF1A1433),
-  ),
-  neonRain(
-    id: 'neon_rain',
-    label: 'Neon Rain',
-    sparkCost: 20,
-    isAnimated: true,
-    swatch: Color(0xFF0F2129),
-  ),
-  sakuraNight(
-    id: 'sakura_night',
-    label: 'Sakura Night',
-    sparkCost: 25,
-    isAnimated: true,
-    swatch: Color(0xFF281320),
-  ),
-  hexMatrix(
-    id: 'hex_matrix',
-    label: 'Hex Matrix',
-    sparkCost: 25,
-    isAnimated: false,
-    swatch: Color(0xFF142420),
   );
 
   final String id;
   final String label;
   final int sparkCost;
   final bool isAnimated;
+  final String? assetPath;
   final Color swatch;
 
   String get shopKey => 'wall:$id';
@@ -460,6 +662,7 @@ enum DrimChatWallpaper {
     required this.label,
     required this.sparkCost,
     required this.isAnimated,
+    required this.assetPath,
     required this.swatch,
   });
 
@@ -471,7 +674,7 @@ enum DrimChatWallpaper {
   }
 }
 
-/// Clean Matte OLED neutral ramp + semantic colors. Zero ambient washes or glass glare.
+/// Clean Matte OLED neutral ramp + semantic colors.
 class DrimColors {
   static const Color canvas = Color(0xFF000000);
   static const Color surface = Color(0xFF121216);
@@ -490,7 +693,6 @@ class DrimColors {
   static const Color warning = Color(0xFFF59E0B);
   static const Color danger = Color(0xFFFF453A);
 
-  // Flat circular attachment badge colors (v3 Liquid Glass popover)
   static const Color badgePhoto = Color(0xFF0284C7);
   static const Color badgeCamera = Color(0xFF525566);
   static const Color badgeMeetup = Color(0xFF059669);
@@ -593,7 +795,7 @@ class DrimTheme {
       onPrimary: DrimColors.inkOnLight,
       secondary: finish.accent,
       onSecondary: finish.accentInk,
-      surface: DrimColors.surface,
+      surface: finish.surfaceColor,
       onSurface: DrimColors.inkPrimary,
       error: DrimColors.danger,
       onError: Colors.white,
@@ -603,19 +805,19 @@ class DrimTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: scheme,
-      scaffoldBackgroundColor: DrimColors.canvas,
+      scaffoldBackgroundColor: finish.canvasColor,
       dividerColor: DrimColors.hairline,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: DrimColors.canvas,
+      appBarTheme: AppBarTheme(
+        backgroundColor: finish.canvasColor,
         foregroundColor: DrimColors.inkPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: DrimColors.surfaceRaised,
+        backgroundColor: finish.surfaceRaisedColor,
         contentTextStyle: const TextStyle(
           color: DrimColors.inkPrimary,
           fontSize: 13.5,
@@ -639,7 +841,7 @@ class DrimTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: DrimColors.surface,
+        fillColor: finish.surfaceColor,
         hintStyle: const TextStyle(
           color: DrimColors.inkMuted,
           fontWeight: FontWeight.w400,
@@ -660,7 +862,7 @@ class DrimTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
-          borderSide: const BorderSide(color: Color(0x33FFFFFF), width: 1),
+          borderSide: BorderSide(color: finish.accent.withAlpha(80), width: 1),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
