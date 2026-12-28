@@ -272,7 +272,9 @@ class RichPayloadEnvelope {
         spotLabel == null &&
         avatarBytes == null &&
         avatarFrameId == null &&
-        bubbleStyleId == null &&
+        (bubbleStyleId == null ||
+            bubbleStyleId!.isEmpty ||
+            bubbleStyleId == 'classic') &&
         statusText == null &&
         replyToMsgId == null &&
         replyToPreview == null &&

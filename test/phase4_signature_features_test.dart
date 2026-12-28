@@ -321,33 +321,33 @@ void main() {
 
   group('v0.6.1 Lightweight BLE Bubble Sync & Per-Chat Appearance', () {
     test('RichPayloadEnvelope omits bubbleStyleId for classic (0 extra bytes) and encodes tiny ID only (< 25B)', () {
-      final classicEnv = RichPayloadEnvelope(
+      const plainEnv = RichPayloadEnvelope(
         kind: RichMessageKind.text,
         text: 'Hello mesh',
-        bubbleStyleId: DrimBubbleStyle.classic.id,
+        senderName: 'Martin',
+        bubbleStyleId: 'classic',
       );
       final styledEnv = RichPayloadEnvelope(
         kind: RichMessageKind.text,
         text: 'Hello mesh',
-        bubbleStyleId: DrimBubbleStyle.glacierSnow.id,
+        senderName: 'Martin',
+        bubbleStyleId: DrimBubbleStyle.frostGlacier.id,
       );
 
-      final classicBytes = classicEnv.encode();
-      final styledBytes = styledEnv.encode();
+      final classicWire = plainEnv.encodeToPlaintext();
+      final styledWire = styledEnv.encodeToPlaintext();
 
-      final decodedClassic = RichPayloadEnvelope.tryDecode(classicBytes);
-      final decodedStyled = RichPayloadEnvelope.tryDecode(styledBytes);
+      final decodedClassic = RichPayloadEnvelope.decodeFromPlaintext(classicWire);
+      final decodedStyled = RichPayloadEnvelope.decodeFromPlaintext(styledWire);
 
-      expect(decodedClassic, isNotNull);
-      expect(decodedClassic!.bubbleStyleId, isNull);
-      expect(decodedStyled, isNotNull);
-      expect(decodedStyled!.bubbleStyleId, equals('glacier_snow'));
+      expect(decodedClassic.bubbleStyleId, isNull);
+      expect(decodedStyled.bubbleStyleId, equals(DrimBubbleStyle.frostGlacier.id));
       expect(decodedStyled.text, equals('Hello mesh'));
 
-      // Proof: zero image pixels sent over BLE — overhead is just ,"bs":"glacier_snow" (~20 bytes).
-      final overheadBytes = styledBytes.length - classicBytes.length;
+      // Proof: zero image pixels sent over BLE — overhead is just ,"bs":"winter_frost" (~20 bytes).
+      final overheadBytes = styledWire.length - classicWire.length;
       expect(overheadBytes, greaterThan(0));
-      expect(overheadBytes, lessThanOrEqualTo(26));
+      expect(overheadBytes, lessThanOrEqualTo(24));
     });
 
     test('ChatAppearance JSON round-trip preserves independent per-chat theme, wallpaper & bubble', () {
