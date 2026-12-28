@@ -1,17 +1,17 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' as ui show Image, ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/drim_theme.dart';
 
-/// Unified one-piece 9-slice bubble decorator (TikTok DM style).
+/// Unified one-piece 9-slice bubble decorator (100% original DrimLink designs).
 ///
-/// Renders each sculpted bubble PNG (`300x150` at `@3x` logical scale = `100x50` lp)
-/// using native `centerSlice: Rect.fromLTRB(108, 60, 192, 90)` so the entire character
-/// or holiday frame IS one continuous body with zero floating stickers and zero distortion
-/// from tiny 1-word messages up to multi-line paragraphs.
-class DrimBubbleDecorator extends StatelessWidget {
+/// Renders each sculpted `300x150` (@3x) bubble PNG using explicit 9-patch
+/// `canvas.drawImageRect` slicing (bypassing iOS Impeller's `drawImageNine` scale
+/// bug!) so the entire frame stretches pixel-perfectly from tiny 1-word replies
+/// up to multi-line paragraphs with zero seams and zero floating stickers.
+class DrimBubbleDecorator extends StatefulWidget {
   final DrimBubbleStyle style;
   final DrimFinish finish;
   final BorderRadius borderRadius;
@@ -29,47 +29,211 @@ class DrimBubbleDecorator extends StatelessWidget {
     required this.builder,
   });
 
-  /// Standardized 9-slice stretchable safe zone inside our 300x150 (@3x) bubble PNGs.
-  /// Fixed horizontal caps = (300 - 84) / 3 = 72 lp; fixed vertical caps = (150 - 30) / 3 = 40 lp.
-  static const Rect _kNineSliceCenter = Rect.fromLTRB(108, 60, 192, 90);
-  static const double _kNineSliceScale = 3.0;
+  @override
+  State<DrimBubbleDecorator> createState() => _DrimBubbleDecoratorState();
+}
+
+class _DrimBubbleDecoratorState extends State<DrimBubbleDecorator> {
+  static final Map<String, ui.Image> _decodedCache = {};
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  ui.Image? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveAsset();
+  }
+
+  @override
+  void didUpdateWidget(covariant DrimBubbleDecorator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.style.bubbleAsset != widget.style.bubbleAsset) {
+      _resolveAsset();
+    }
+  }
+
+  void _resolveAsset() {
+    _detachStream();
+    final asset = widget.style.bubbleAsset;
+    if (asset == null) {
+      _image = null;
+      return;
+    }
+    final cached = _decodedCache[asset];
+    if (cached != null) {
+      _image = cached;
+      return;
+    }
+    final provider = AssetImage(asset);
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (ImageInfo info, bool _) {
+        _decodedCache[asset] = info.image;
+        if (mounted && widget.style.bubbleAsset == asset) {
+          setState(() => _image = info.image);
+        }
+      },
+      onError: (_, __) {},
+    );
+    _stream = stream;
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  void _detachStream() {
+    if (_stream != null && _listener != null) {
+      _stream!.removeListener(_listener!);
+    }
+    _stream = null;
+    _listener = null;
+  }
+
+  @override
+  void dispose() {
+    _detachStream();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final style = widget.style;
+    final finish = widget.finish;
     final asset = style.bubbleAsset;
+
     if (style == DrimBubbleStyle.matteClassic || asset == null) {
       return Container(
-        constraints: BoxConstraints(maxWidth: maxWidth),
+        constraints: BoxConstraints(maxWidth: widget.maxWidth),
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
         decoration: BoxDecoration(
           color: finish.bubbleFill,
-          borderRadius: borderRadius,
+          borderRadius: widget.borderRadius,
         ),
-        child: builder(finish.bubbleInk),
+        child: widget.builder(finish.bubbleInk),
       );
     }
 
-    // Ensure dstRect always satisfies Flutter's 9-slice minimum cap constraint (72 x 40 lp)
-    // with comfortable headroom so tiny 1-word bubbles never clip or throw assertions.
-    final safeMaxW = math.max(96.0, maxWidth);
-    return Container(
+    final safeMaxW = math.max(96.0, widget.maxWidth);
+    final decoded = _image ?? _decodedCache[asset];
+
+    return ConstrainedBox(
       constraints: BoxConstraints(
         minWidth: 92,
         minHeight: 52,
         maxWidth: safeMaxW,
       ),
-      padding: style.contentPadding,
-      decoration: BoxDecoration(
-        image: DecorationImage(
-          image: ExactAssetImage(asset, scale: _kNineSliceScale),
-          centerSlice: _kNineSliceCenter,
-          fit: BoxFit.fill,
-          filterQuality: FilterQuality.medium,
+      child: CustomPaint(
+        painter: decoded != null
+            ? _NineSliceBubblePainter(image: decoded)
+            : _NineSliceFallbackPainter(tint: style.previewTint),
+        child: Padding(
+          padding: style.contentPadding,
+          child: widget.builder(style.textColor),
         ),
       ),
-      child: builder(style.textColor),
     );
   }
+}
+
+/// Impeller-safe explicit 9-slice renderer using 9 `canvas.drawImageRect` calls.
+/// Source PNGs are `300x150` (@3x) with stretchable center band `x=[108..192], y=[60..90]`.
+class _NineSliceBubblePainter extends CustomPainter {
+  final ui.Image image;
+
+  const _NineSliceBubblePainter({required this.image});
+
+  static const double _srcL = 108.0;
+  static const double _srcR = 192.0;
+  static const double _srcT = 60.0;
+  static const double _srcB = 90.0;
+  static const double _scale = 3.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sw = image.width.toDouble();
+    final sh = image.height.toDouble();
+    if (sw <= 0 || sh <= 0 || size.width <= 0 || size.height <= 0) return;
+
+    // Logical corner cap dimensions (shrink proportionally only if container is smaller than caps)
+    final rawCapL = _srcL / _scale; // 36.0 lp
+    final rawCapR = (sw - _srcR) / _scale; // 36.0 lp
+    final rawCapT = _srcT / _scale; // 20.0 lp
+    final rawCapB = (sh - _srcB) / _scale; // 20.0 lp
+
+    final hScale = size.width < (rawCapL + rawCapR)
+        ? size.width / (rawCapL + rawCapR)
+        : 1.0;
+    final vScale = size.height < (rawCapT + rawCapB)
+        ? size.height / (rawCapT + rawCapB)
+        : 1.0;
+
+    final dl = rawCapL * hScale;
+    final dr = rawCapR * hScale;
+    final dt = rawCapT * vScale;
+    final db = rawCapB * vScale;
+
+    final dx1 = dl;
+    final dx2 = math.max(dx1, size.width - dr);
+    final dy1 = dt;
+    final dy2 = math.max(dy1, size.height - db);
+
+    final sx = [0.0, _srcL, _srcR, sw];
+    final sy = [0.0, _srcT, _srcB, sh];
+    final dx = [0.0, dx1, dx2, size.width];
+    final dy = [0.0, dy1, dy2, size.height];
+
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+
+    for (var row = 0; row < 3; row++) {
+      final dstTop = dy[row];
+      final dstBot = dy[row + 1];
+      if (dstBot <= dstTop) continue;
+      final srcTop = sy[row];
+      final srcBot = sy[row + 1];
+      for (var col = 0; col < 3; col++) {
+        final dstLeft = dx[col];
+        final dstRight = dx[col + 1];
+        if (dstRight <= dstLeft) continue;
+        final srcLeft = sx[col];
+        final srcRight = sx[col + 1];
+        canvas.drawImageRect(
+          image,
+          Rect.fromLTRB(srcLeft, srcTop, srcRight, srcBot),
+          Rect.fromLTRB(dstLeft, dstTop, dstRight, dstBot),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NineSliceBubblePainter oldDelegate) =>
+      oldDelegate.image != image;
+}
+
+/// Instant fallback while the tiny 8 KB PNG decodes on its very first frame.
+class _NineSliceFallbackPainter extends CustomPainter {
+  final Color tint;
+
+  const _NineSliceFallbackPainter({required this.tint});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(8, 8, math.max(0, size.width - 16), math.max(0, size.height - 16));
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(18));
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFF141820));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = tint.withAlpha(180)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _NineSliceFallbackPainter oldDelegate) =>
+      oldDelegate.tint != tint;
 }
 
 /// Renders Dark Luxury Illustrated OLED, Custom Album Photo, & Animated Chat Wallpapers
@@ -168,6 +332,8 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
       baseImage = Image.asset(
         asset,
         fit: BoxFit.cover,
+        // Frame top sky (moon, fireworks, aurora, eclipse) cleanly in compact shop cards!
+        alignment: widget.compact ? Alignment.topCenter : Alignment.center,
         filterQuality: FilterQuality.medium,
         errorBuilder: (_, __, ___) => ColoredBox(color: wall.swatch),
       );
@@ -178,7 +344,7 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
     if (widget.blurEnabled) {
       final sigma = widget.compact ? 6.0 : 16.0;
       baseImage = ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         child: baseImage,
       );
     }
