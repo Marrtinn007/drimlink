@@ -49,6 +49,13 @@ jobs:
             fi
           fi
 
+          # Black launch screens: the generated ones are white and flash before the first Flutter frame.
+          for sb in LaunchScreen Main; do
+            f="ios/Runner/Base.lproj/$sb.storyboard"
+            perl -0pi -e 's|<color key="backgroundColor"[^>]*/>|<color key="backgroundColor" red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>|g' "$f"
+            grep -q 'key="backgroundColor" red="0" green="0" blue="0"' "$f"
+          done
+
           ICON_SRC="assets/icon/app_icon.png"
           ICON_SET="ios/Runner/Assets.xcassets/AppIcon.appiconset"
           if [ -f "$ICON_SRC" ] && [ -d "$ICON_SET" ]; then
@@ -257,6 +264,26 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      # Only main ships a release. Pull requests keep the debug key because forks cannot read secrets.
+      - name: Decode Android release keystore
+        if: github.ref == 'refs/heads/main'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub secret: $name"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/drimlink-release.jks"
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -277,6 +304,9 @@ jobs:
           set -euo pipefail
           flutter create --platforms=android --org com.drimlink.app --project-name drimlink .
           rm -f test/widget_test.dart
+          # Black launch window in light mode too, otherwise it flashes white before the first Flutter frame.
+          cp android/app/src/main/res/values-night/styles.xml android/app/src/main/res/values/styles.xml
+          grep -q "Theme.Black" android/app/src/main/res/values/styles.xml
 
       - name: Generate Android launcher icons, permissions & FileProvider
         run: |
@@ -411,6 +441,46 @@ jobs:
                   print(f"Patched {root_gradle}")
           PY
 
+      - name: Use the release keystore for Android release builds
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY_SIGNING'
+          import pathlib, re, sys
+
+          gradle = next(
+              (p for p in map(pathlib.Path, ["android/app/build.gradle.kts", "android/app/build.gradle"]) if p.exists()),
+              None,
+          )
+          if gradle is None:
+              sys.exit("Release signing patch failed: no android/app/build.gradle(.kts)")
+
+          release = 'create("release")' if gradle.suffix == ".kts" else "release"
+          signing_block = (
+              '    signingConfigs {\n'
+              f'        {release} {{\n'
+              '            storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH"))\n'
+              '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+              '            keyAlias = System.getenv("ANDROID_KEY_ALIAS")\n'
+              '            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
+              '        }\n'
+              '    }\n\n'
+          )
+          release_ref = 'signingConfigs.getByName("release")' if gradle.suffix == ".kts" else "signingConfigs.release"
+
+          txt = gradle.read_text(encoding="utf-8")
+          txt, blocks = re.subn(r"^[ \t]*buildTypes\s*\{", lambda m: signing_block + m.group(0), txt, flags=re.M)
+          txt, refs = re.subn(
+              r'signingConfig\s*=?\s*signingConfigs\.(?:getByName\("debug"\)|debug\b)',
+              lambda m: f"signingConfig = {release_ref}",
+              txt,
+          )
+          if (blocks, refs) != (1, 1):
+              sys.exit(f"Release signing patch failed in {gradle}: buildTypes={blocks}, debug signingConfig={refs}, expected 1 each")
+          gradle.write_text(txt, encoding="utf-8")
+          print(f"Patched release signing in {gradle}")
+          PY_SIGNING
+
       - name: Install Dart & Flutter dependencies
         run: flutter pub get
 
@@ -420,12 +490,28 @@ jobs:
           flutter test
 
       - name: Build Android Release APK
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/drimlink-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           flutter build apk --release
           mkdir -p build/apk
           cp build/app/outputs/flutter-apk/app-release.apk build/apk/DrimLink-android.apk
           ls -lh build/apk/DrimLink-android.apk
+
+      - name: Verify APK signing certificate
+        run: |
+          set -euo pipefail
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs build/apk/DrimLink-android.apk)
+          echo "$certs"
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && grep -qi "CN=Android Debug" <<<"$certs"; then
+            echo "::error::APK on main is signed with the Android Debug certificate"
+            exit 1
+          fi
 
       - name: Upload DrimLink-android.apk artifact
         uses: actions/upload-artifact@v4

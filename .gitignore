@@ -31,6 +31,11 @@ migrate_working_dir/
 app.*.symbols
 app.*.map.json
 
+# Android signing secrets
+*.jks
+*.keystore
+key.properties
+
 # Android / iOS build outputs
 /android/app/debug
 /android/app/profile
