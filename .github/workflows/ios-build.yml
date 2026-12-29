@@ -79,7 +79,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Run unit tests (Crypto, Mesh, Phase 3 Data Mule & Notifications)
-        run: flutter test
+        run: python3 tool/ci_test.py
 
       - name: Generate iOS build configuration (Podfile & xcconfig)
         run: flutter build ios --config-only --release --no-codesign
@@ -495,7 +495,7 @@ jobs:
       - name: Static analysis & unit/widget tests
         run: |
           flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter test
+          python3 tool/ci_test.py
 
       - name: Build Android Release APK
         env:
