@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/drim_theme.dart';
 import 'drim_avatar_decorations.dart';
+import 'idle_motion.dart';
 
 /// Tactile press wrapper respecting iOS 44pt touch target & Reduced Motion.
 class DrimTouchable extends StatefulWidget {
@@ -692,12 +693,12 @@ class DrimIosGlassSurface extends StatelessWidget {
   }
 }
 
-/// Compact icon-only floating iOS 26 Liquid Glass tab bar (Instagram style).
-/// Features:
-/// - Strict lens containment inside the pill (`ClipRRect` + clamped `[0, maxX]`)
-/// - Elastic rubber-band stretch of the entire outer capsule when dragged past left/right edges
-/// - Horizontal drag-to-scrub gesture with haptic tick across tabs
-/// - Active icon bounce & automatic Reduce Transparency / Reduce Motion adaptation
+/// Instagram-style floating glass tab bar, drawn by us where the system one is unavailable.
+/// - A flat, borderless capsule marks the current tab
+/// - While switching, the capsule turns into a glass lens that swells past the bar's edges,
+///   then settles flat on the new tab
+/// - Drag along the bar to scrub, with a rubber-band stretch past either end
+/// - Reduce Motion moves the lens instantly; Reduce Transparency makes the bar opaque
 class DrimLiquidTabBar extends StatefulWidget {
   final int currentIndex;
   final ValueChanged<int> onChanged;
@@ -727,18 +728,20 @@ class DrimLiquidTabBar extends StatefulWidget {
 }
 
 class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
-    with SingleTickerProviderStateMixin {
-  static const double _barWidth = 224.0;
-  static const double _barHeight = 50.0;
+    with TickerProviderStateMixin {
+  static const double _barWidth = 300.0;
+  static const double _barHeight = 64.0;
   static const double _innerPad = 4.0;
+  static const double _slotW = (_barWidth - _innerPad * 2) / 3;
 
   late final AnimationController _settleCtrl;
+  // 0 = lens at rest inside the bar, 1 = lens fully swollen.
+  late final AnimationController _liftCtrl;
   // Normalized lens slot index in [0.0, 2.0] — immune to border/padding rounding.
   double _lensPos = 0.0;
   double _startLensPos = 0.0;
   double _targetLensPos = 0.0;
   double _dragRawPos = 0.0;
-  double _lastTrackWidth = 214.0;
   double _overdrag = 0.0;
   double _startOverdrag = 0.0;
   bool _isDragging = false;
@@ -752,8 +755,14 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     _targetLensPos = _lensPos;
     _settleCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
-    )..addListener(() {
+      duration: const Duration(milliseconds: 400),
+    )
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && !_isDragging) {
+          _liftCtrl.reverse();
+        }
+      })
+      ..addListener(() {
         final t = DrimTokens.curveSpring.transform(_settleCtrl.value);
         setState(() {
           _lensPos = (_startLensPos + (_targetLensPos - _startLensPos) * t)
@@ -762,6 +771,11 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
               (1.0 - DrimTokens.curveOut.transform(_settleCtrl.value));
         });
       });
+    _liftCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+      reverseDuration: const Duration(milliseconds: 240),
+    )..addListener(() => setState(() {}));
   }
 
   @override
@@ -776,6 +790,7 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
   @override
   void dispose() {
     _settleCtrl.dispose();
+    _liftCtrl.dispose();
     super.dispose();
   }
 
@@ -792,6 +807,7 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     final target = index.clamp(0, 2).toDouble();
     if (_noMotion) {
       _settleCtrl.stop();
+      _liftCtrl.value = 0;
       setState(() {
         _lensPos = target;
         _overdrag = 0.0;
@@ -801,14 +817,14 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     _startLensPos = _lensPos;
     _targetLensPos = target;
     _startOverdrag = _overdrag;
+    _liftCtrl.forward();
     _settleCtrl.forward(from: 0);
   }
 
   void _handleTapTab(int index) {
-    if (index != widget.currentIndex) {
-      HapticFeedback.selectionClick();
-      widget.onChanged(index);
-    }
+    if (index == widget.currentIndex) return;
+    HapticFeedback.selectionClick();
+    widget.onChanged(index);
     _hoverIndex = index;
     _animateToIndex(index);
   }
@@ -819,13 +835,13 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     _dragRawPos = _lensPos;
     _overdrag = 0.0;
     _hoverIndex = widget.currentIndex;
+    if (!_noMotion) _liftCtrl.forward();
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    final slotW = (_lastTrackWidth / 3.0).clamp(1.0, 200.0);
-    _dragRawPos += details.delta.dx / slotW;
+    _dragRawPos += details.delta.dx / _slotW;
     final clampedPos = _dragRawPos.clamp(0.0, 2.0);
-    final rawOverPx = (_dragRawPos - clampedPos) * slotW;
+    final rawOverPx = (_dragRawPos - clampedPos) * _slotW;
     final newHover = clampedPos.round().clamp(0, 2);
     if (newHover != _hoverIndex) {
       _hoverIndex = newHover;
@@ -838,6 +854,8 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
   }
 
   void _onDragEnd([DragEndDetails? _]) {
+    // Every plain tap also cancels the drag recogniser.
+    if (!_isDragging) return;
     _isDragging = false;
     final targetIdx = _lensPos.round().clamp(0, 2);
     _hoverIndex = targetIdx;
@@ -852,8 +870,15 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
     final overFrac = (_overdrag.abs() / 18.0).clamp(0.0, 1.0);
     final stretchX = 1.0 + (overFrac * 0.075);
     final stretchY = 1.0 - (overFrac * 0.032);
-    final lensCompressX = 1.0 - (overFrac * 0.11);
-    final lensCompressY = 1.0 + (overFrac * 0.045);
+    final lift = Curves.easeOut.transform(_liftCtrl.value);
+    // Longest halfway through the trip, and longer the further it travels.
+    final travel = _settleCtrl.isAnimating
+        ? (_targetLensPos - _startLensPos).abs() *
+            math.sin(math.pi * _settleCtrl.value)
+        : 0.0;
+    final lensW = _slotW * (1.0 + lift * 0.26 + travel * 0.24);
+    final lensH = _barHeight - _innerPad * 2 + lift * 36;
+    final lensCenter = _innerPad + (_lensPos + 0.5) * _slotW;
     final activeVisualIndex = _isDragging ? _hoverIndex : widget.currentIndex;
     final noMotion = _noMotion;
 
@@ -874,173 +899,131 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
             alignment: _overdrag < 0
                 ? Alignment.centerRight
                 : (_overdrag > 0 ? Alignment.centerLeft : Alignment.center),
-            child: DrimIosGlassSurface(
+            child: SizedBox(
               width: _barWidth,
               height: _barHeight,
-              borderRadius: DrimTokens.radiusPill,
-              reduceTransparency: widget.reduceTransparency,
-              padding: const EdgeInsets.all(_innerPad),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final trackW = constraints.maxWidth;
-                  final trackH = constraints.maxHeight;
-                  _lastTrackWidth = trackW;
-                  final slotW = trackW / 3.0;
-                  final maxX = (trackW - slotW).clamp(0.0, trackW);
-                  final lensLeft = (_lensPos.clamp(0.0, 2.0) * slotW)
-                      .clamp(0.0, maxX);
-
-                  return Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      // Sliding inner lens — strictly clamped & clipped inside the pill!
-                      Positioned(
-                        left: lensLeft,
-                        top: 0,
-                        bottom: 0,
-                        child: Center(
-                          child: Transform.scale(
-                            scaleX: lensCompressX,
-                            scaleY: lensCompressY,
-                            child: Container(
-                              width: slotW,
-                              height: trackH,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  DrimTokens.radiusPill,
-                                ),
-                                color: widget.reduceTransparency
-                                    ? const Color(0xFF2E2E37)
-                                    : Colors.white.withAlpha(38),
-                                gradient: widget.reduceTransparency
-                                    ? null
-                                    : LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          Colors.white.withAlpha(64),
-                                          Colors.white.withAlpha(24),
-                                        ],
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  DrimIosGlassSurface(
+                    width: _barWidth,
+                    height: _barHeight,
+                    borderRadius: DrimTokens.radiusPill,
+                    reduceTransparency: widget.reduceTransparency,
+                    tintColor: const Color(0xA61C1C1E),
+                    child: const SizedBox.shrink(),
+                  ),
+                  // Outside the glass surface, which clips, so it can swell past the edges.
+                  Positioned(
+                    left: lensCenter - lensW / 2,
+                    top: (_barHeight - lensH) / 2,
+                    width: lensW,
+                    height: lensH,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
+                        color: Color.lerp(
+                          const Color(0x26FFFFFF),
+                          const Color(0xF234343A),
+                          lift,
+                        ),
+                        border: Border.all(
+                          color: Colors.white.withAlpha((lift * 110).round()),
+                          width: 0.8,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(_innerPad),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _TabSlot(
+                            onTap: () => _handleTapTab(0),
+                            child: _bounceIcon(
+                              active: activeVisualIndex == 0,
+                              noMotion: noMotion,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  CustomPaint(
+                                    size: const Size.square(27),
+                                    painter: _TabIconPainter.chat(
+                                      filled: activeVisualIndex == 0,
+                                    ),
+                                  ),
+                                  if (widget.unreadCount > 0)
+                                    Positioned(
+                                      right: -3,
+                                      top: -2,
+                                      child: Container(
+                                        width: 10,
+                                        height: 10,
+                                        decoration: const BoxDecoration(
+                                          color: DrimColors.danger,
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
-                                border: Border.all(
-                                  color: widget.reduceTransparency
-                                      ? Colors.white.withAlpha(20)
-                                      : Colors.white.withAlpha(46),
-                                  width: 0.7,
-                                ),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
                         ),
-                      ),
-
-                      // 3 icon-only tabs using Expanded (zero overflow possible)
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _TabSlot(
-                              onTap: () => _handleTapTab(0),
-                              child: _bounceIcon(
-                                active: activeVisualIndex == 0,
-                                noMotion: noMotion,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Icon(
-                                      activeVisualIndex == 0
-                                          ? Icons.chat_bubble_rounded
-                                          : Icons.chat_bubble_outline_rounded,
-                                      size: 21,
-                                      color: activeVisualIndex == 0
-                                          ? DrimColors.inkPrimary
-                                          : DrimColors.inkSecondary,
-                                    ),
-                                    if (widget.unreadCount > 0)
-                                      Positioned(
-                                        right: -3,
-                                        top: -2,
-                                        child: Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: const BoxDecoration(
-                                            color: DrimColors.danger,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: _TabSlot(
-                              onTap: () => _handleTapTab(1),
-                              child: _bounceIcon(
-                                active: activeVisualIndex == 1,
-                                noMotion: noMotion,
-                                child: Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Icon(
-                                      activeVisualIndex == 1
-                                          ? Icons.radar_rounded
-                                          : Icons.track_changes_rounded,
-                                      size: 22,
-                                      color: activeVisualIndex == 1
-                                          ? DrimColors.inkPrimary
-                                          : DrimColors.inkSecondary,
-                                    ),
-                                    if (widget.nearbyCount > 0)
-                                      Positioned(
-                                        right: -3,
-                                        top: -2,
-                                        child: Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: const BoxDecoration(
-                                            color: DrimColors.signalLive,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: _TabSlot(
-                              onTap: () => _handleTapTab(2),
-                              child: _bounceIcon(
-                                active: activeVisualIndex == 2,
-                                noMotion: noMotion,
-                                child: Container(
-                                  padding: const EdgeInsets.all(1.6),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: activeVisualIndex == 2
-                                          ? DrimColors.inkPrimary
-                                          : Colors.transparent,
-                                      width: 1.6,
+                        Expanded(
+                          child: _TabSlot(
+                            onTap: () => _handleTapTab(1),
+                            child: _bounceIcon(
+                              active: activeVisualIndex == 1,
+                              noMotion: noMotion,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  CustomPaint(
+                                    size: const Size.square(27),
+                                    painter: _TabIconPainter.nearby(
+                                      filled: activeVisualIndex == 1,
                                     ),
                                   ),
-                                  child: DrimAvatar(
-                                    label: widget.userNickname,
-                                    avatarBytes: widget.userAvatarBytes,
-                                    size: 23,
-                                    finish: widget.finish,
-                                  ),
-                                ),
+                                  if (widget.nearbyCount > 0)
+                                    Positioned(
+                                      right: -3,
+                                      top: -2,
+                                      child: Container(
+                                        width: 9,
+                                        height: 9,
+                                        decoration: const BoxDecoration(
+                                          color: DrimColors.signalLive,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
+                        ),
+                        Expanded(
+                          child: _TabSlot(
+                            onTap: () => _handleTapTab(2),
+                            child: _bounceIcon(
+                              active: activeVisualIndex == 2,
+                              noMotion: noMotion,
+                              child: DrimAvatar(
+                                label: widget.userNickname,
+                                avatarBytes: widget.userAvatarBytes,
+                                size: 28,
+                                finish: widget.finish,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1061,6 +1044,55 @@ class _DrimLiquidTabBarState extends State<DrimLiquidTabBar>
       child: child,
     );
   }
+}
+
+/// Rounded 24-unit line icons matching the SF Symbols on the native bar.
+class _TabIconPainter extends CustomPainter {
+  final bool isChat;
+  final bool filled;
+
+  const _TabIconPainter.chat({required this.filled}) : isChat = true;
+  const _TabIconPainter.nearby({required this.filled}) : isChat = false;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final stroke = Paint()
+      ..color = DrimColors.inkPrimary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = filled && !isChat ? 2.6 : 1.9
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fill = Paint()..color = DrimColors.inkPrimary;
+
+    if (isChat) {
+      // A circle, open at the lower left where the tail pokes out.
+      final bubble = Path()
+        ..moveTo(3, 21)
+        ..lineTo(4.4, 16.6)
+        ..arcToPoint(
+          const Offset(7.6, 19.8),
+          radius: const Radius.circular(9),
+          largeArc: true,
+        )
+        ..close();
+      if (filled) canvas.drawPath(bubble, fill);
+      canvas.drawPath(bubble, stroke);
+      return;
+    }
+
+    const center = Offset(12, 12);
+    canvas.drawCircle(center, filled ? 2.8 : 2.2, fill);
+    for (final radius in const [6.0, 10.2]) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      canvas.drawArc(rect, -math.pi / 4, math.pi / 2, false, stroke);
+      canvas.drawArc(rect, math.pi * 3 / 4, math.pi / 2, false, stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TabIconPainter old) =>
+      old.filled != filled || old.isChat != isChat;
 }
 
 class _TabSlot extends StatelessWidget {
@@ -1394,11 +1426,14 @@ class _DrimRadarBreathingRippleState extends State<DrimRadarBreathingRipple>
       vsync: this,
       duration: const Duration(milliseconds: 3600),
     );
+    IdleMotion.isQuiet.addListener(_syncRunning);
     _syncRunning();
   }
 
   void _syncRunning() {
-    if (widget.active && !widget.reduceMotion) {
+    if (widget.active &&
+        !widget.reduceMotion &&
+        !IdleMotion.isQuiet.value) {
       if (!_ctrl.isAnimating) _ctrl.repeat();
     } else {
       if (_ctrl.isAnimating) _ctrl.stop();
@@ -1416,6 +1451,7 @@ class _DrimRadarBreathingRippleState extends State<DrimRadarBreathingRipple>
 
   @override
   void dispose() {
+    IdleMotion.isQuiet.removeListener(_syncRunning);
     _ctrl.dispose();
     super.dispose();
   }

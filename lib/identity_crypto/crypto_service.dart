@@ -64,7 +64,270 @@ class CryptoService {
     _localIdentity = identity;
     _cachedKeyPair = keyPair;
     _sessionKeyCache.clear();
+    _signingKeyPair = null;
+    _prekeys = null;
     return identity;
+  }
+
+  // MARK: - Group sender signatures (Ed25519)
+
+  static final Ed25519 _ed25519 = Ed25519();
+  static final RegExp _signatureTail =
+      RegExp(r'^,"sp":"([\w-]{43})","sg":"([\w-]{86})"\}$');
+  static const int _signatureTailLength = 146;
+
+  SimpleKeyPair? _signingKeyPair;
+
+  /// Derived from the identity seed, so it survives a backup and needs no storage.
+  Future<SimpleKeyPair> _signingKeys() async {
+    final me = _localIdentity;
+    if (me == null) throw StateError('Local identity not initialized');
+    final existing = _signingKeyPair;
+    if (existing != null) return existing;
+    final seed = await _hkdf.deriveKey(
+      secretKey: SecretKey(me.privateKeySeed),
+      nonce: me.userIdBytes,
+      info: utf8.encode('drimlink-sign-v1'),
+    );
+    return _signingKeyPair =
+        await _ed25519.newKeyPairFromSeed(await seed.extractBytes());
+  }
+
+  /// Protects the message database on this phone. Differs per identity.
+  Future<List<int>> databaseKey(LocalIdentity identity) async {
+    final key = await _hkdf.deriveKey(
+      secretKey: SecretKey(identity.privateKeySeed),
+      nonce: identity.userIdBytes,
+      info: utf8.encode('drimlink-db-v1'),
+    );
+    return key.extractBytes();
+  }
+
+  Future<Uint8List> signingPublicKey() async => Uint8List.fromList(
+        (await (await _signingKeys()).extractPublicKey()).bytes,
+      );
+
+  static Future<List<int>> _signedDigest(
+    String body,
+    String groupId,
+    String msgIdHex,
+    String senderUserId,
+  ) async {
+    final bodyHash = await Sha256().hash(utf8.encode(body));
+    return [
+      ...utf8.encode(
+        'drimlink-group-sig-v1|${groupId.toLowerCase()}|'
+        '${msgIdHex.toLowerCase()}|${senderUserId.toLowerCase()}|',
+      ),
+      ...bodyHash.bytes,
+    ];
+  }
+
+  /// Appends the sender's signature as two extra JSON fields (ignored by old versions).
+  Future<String> signGroupPayload({
+    required String jsonBody,
+    required String groupId,
+    required String msgIdHex,
+  }) async {
+    final me = _localIdentity;
+    if (me == null) throw StateError('Local identity not initialized');
+    final signature = await _ed25519.sign(
+      await _signedDigest(jsonBody, groupId, msgIdHex, me.userId),
+      keyPair: await _signingKeys(),
+    );
+    final sp = ByteCodec.toBase64UrlNoPad(await signingPublicKey());
+    final sg =
+        ByteCodec.toBase64UrlNoPad(Uint8List.fromList(signature.bytes));
+    return '${jsonBody.substring(0, jsonBody.length - 1)},"sp":"$sp","sg":"$sg"}';
+  }
+
+  /// Returns the key that signed [payload], or null when it carries no signature.
+  /// Throws when a signature is present but wrong.
+  Future<Uint8List?> verifyGroupPayload({
+    required String payload,
+    required String groupId,
+    required String msgIdHex,
+    required String senderUserId,
+  }) async {
+    if (payload.length <= _signatureTailLength) return null;
+    final split = payload.length - _signatureTailLength;
+    final match = _signatureTail.firstMatch(payload.substring(split));
+    if (match == null) return null;
+    final signer = ByteCodec.fromBase64Url(match.group(1)!);
+    final valid = await _ed25519.verify(
+      await _signedDigest(
+        '${payload.substring(0, split)}}',
+        groupId,
+        msgIdHex,
+        senderUserId,
+      ),
+      signature: Signature(
+        ByteCodec.fromBase64Url(match.group(2)!),
+        publicKey: SimplePublicKey(signer, type: KeyPairType.ed25519),
+      ),
+    );
+    if (!valid) throw const FormatException('Bad group sender signature');
+    return signer;
+  }
+
+  Uint8List generateGroupKey() =>
+      Uint8List.fromList(List<int>.generate(32, (_) => _rng.nextInt(256)));
+
+  // MARK: - Rotating 1-to-1 keys
+
+  /// Friends encrypt to the newest key. A key's private half is erased after
+  /// [prekeyLifetime], after which captured messages sealed to it stay unreadable
+  /// even if the identity key leaks.
+  static const Duration prekeyRotation = Duration(days: 1);
+  static const Duration prekeyLifetime = Duration(days: 5);
+
+  /// First byte is invalid UTF-8, so it can never be mistaken for a plain message.
+  static const List<int> _sealedMagic = [0xFF, 0x44, 0x4C, 0x46, 0x53, 0x01];
+
+  List<({PeerPrekey public, Uint8List seed})>? _prekeys;
+  Future<void> _prekeyLock = Future<void>.value();
+
+  Future<List<({PeerPrekey public, Uint8List seed})>> _loadPrekeys() async {
+    final cached = _prekeys;
+    if (cached != null) return cached;
+    final out = <({PeerPrekey public, Uint8List seed})>[];
+    final raw = await _keyStorage.loadPrekeys();
+    if (raw != null) {
+      try {
+        for (final item in jsonDecode(raw) as List) {
+          final map = item as Map<String, dynamic>;
+          out.add((
+            public: PeerPrekey.fromControl(map)!,
+            seed: ByteCodec.fromBase64Url(map['s'] as String),
+          ));
+        }
+      } catch (_) {
+        out.clear();
+      }
+    }
+    return _prekeys = out;
+  }
+
+  /// The key to hand to friends. Creates a new one daily and erases expired ones.
+  Future<PeerPrekey> currentPrekey({DateTime? now}) {
+    final result = _prekeyLock.then((_) => _rotatePrekeys(now));
+    _prekeyLock = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<PeerPrekey> _rotatePrekeys(DateTime? now) async {
+    final nowMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final keys = await _loadPrekeys();
+    final kept = keys
+        .where((k) =>
+            nowMs - k.public.createdAtMs < prekeyLifetime.inMilliseconds &&
+            k.public.createdAtMs <= nowMs + prekeyRotation.inMilliseconds)
+        .toList();
+    var changed = kept.length != keys.length;
+    if (kept.isEmpty ||
+        nowMs - kept.last.public.createdAtMs >= prekeyRotation.inMilliseconds) {
+      final seed = generateGroupKey();
+      final pair = await _x25519.newKeyPairFromSeed(seed);
+      kept.add((
+        public: PeerPrekey(
+          id: ByteCodec.toHex(generateGroupKey().sublist(0, 8)),
+          publicKey:
+              Uint8List.fromList((await pair.extractPublicKey()).bytes),
+          createdAtMs: nowMs,
+        ),
+        seed: seed,
+      ));
+      changed = true;
+    }
+    if (changed) {
+      await _keyStorage.savePrekeys(jsonEncode([
+        for (final k in kept)
+          {
+            ...k.public.toControl(),
+            's': ByteCodec.toBase64UrlNoPad(k.seed),
+          },
+      ]));
+      _prekeys = kept;
+    }
+    return kept.last.public;
+  }
+
+  Future<SecretKey> _prekeySecret({
+    required SimpleKeyPair mine,
+    required List<int> theirs,
+    required String prekeyId,
+    required String senderUserId,
+    required String recipientUserId,
+  }) async {
+    final shared = await _x25519.sharedSecretKey(
+      keyPair: mine,
+      remotePublicKey: SimplePublicKey(theirs, type: KeyPairType.x25519),
+    );
+    return _hkdf.deriveKey(
+      secretKey: shared,
+      nonce: ByteCodec.fromHex(prekeyId),
+      info: utf8.encode('drimlink-fs-v1:$senderUserId->$recipientUserId'),
+    );
+  }
+
+  Future<List<int>> _sealToPrekey(
+    List<int> clear,
+    PeerPrekey prekey,
+    String recipientUserId,
+    Uint8List aad,
+  ) async {
+    final ephemeral = await _x25519.newKeyPair();
+    final ephemeralPub = (await ephemeral.extractPublicKey()).bytes;
+    final box = await _aead.encrypt(
+      clear,
+      secretKey: await _prekeySecret(
+        mine: ephemeral,
+        theirs: prekey.publicKey,
+        prekeyId: prekey.id,
+        senderUserId: _localIdentity!.userId,
+        recipientUserId: recipientUserId.toLowerCase(),
+      ),
+      nonce: _aead.newNonce(),
+      aad: [...aad, ...ephemeralPub],
+    );
+    return [
+      ..._sealedMagic,
+      ...ByteCodec.fromHex(prekey.id),
+      ...ephemeralPub,
+      ...box.nonce,
+      ...box.mac.bytes,
+      ...box.cipherText,
+    ];
+  }
+
+  Future<List<int>> _openPrekeySeal(
+    List<int> data,
+    String senderUserId,
+    Uint8List aad,
+  ) async {
+    final idStart = _sealedMagic.length;
+    final id =
+        ByteCodec.toHex(Uint8List.fromList(data.sublist(idStart, idStart + 8)));
+    final ephemeralPub = data.sublist(idStart + 8, idStart + 40);
+    for (final key in await _loadPrekeys()) {
+      if (key.public.id != id) continue;
+      return _aead.decrypt(
+        SecretBox(
+          data.sublist(idStart + 68),
+          nonce: data.sublist(idStart + 40, idStart + 52),
+          mac: Mac(data.sublist(idStart + 52, idStart + 68)),
+        ),
+        secretKey: await _prekeySecret(
+          mine: await _x25519.newKeyPairFromSeed(key.seed),
+          theirs: ephemeralPub,
+          prekeyId: id,
+          senderUserId: senderUserId.toLowerCase(),
+          recipientUserId: _localIdentity!.userId,
+        ),
+        aad: [...aad, ...ephemeralPub],
+      );
+    }
+    throw const PrekeyMissingException();
   }
 
   Future<LocalIdentity> updateDisplayHandle(String nickname) async {
@@ -89,6 +352,8 @@ class CryptoService {
     _localIdentity = null;
     _cachedKeyPair = null;
     _sessionKeyCache.clear();
+    _signingKeyPair = null;
+    _prekeys = null;
     await _keyStorage.deleteIdentity();
   }
 
@@ -114,6 +379,8 @@ class CryptoService {
     _localIdentity = verified;
     _cachedKeyPair = keyPair;
     _sessionKeyCache.clear();
+    _signingKeyPair = null;
+    _prekeys = null;
     return verified;
   }
 
@@ -188,6 +455,7 @@ class CryptoService {
     required String recipientUserId,
     required Uint8List recipientPublicKeyBytes,
     required Uint8List aad,
+    PeerPrekey? prekey,
   }) async {
     final me = _localIdentity;
     if (me == null) {
@@ -199,7 +467,11 @@ class CryptoService {
       recipientUserId: recipientUserId.toLowerCase(),
     );
 
-    final clearBytes = utf8.encode(plaintext);
+    // The outer layer with the identity keys still proves who sent it.
+    final encoded = utf8.encode(plaintext);
+    final clearBytes = prekey == null
+        ? encoded
+        : await _sealToPrekey(encoded, prekey, recipientUserId, aad);
     final nonce = _aead.newNonce();
     final secretBox = await _aead.encrypt(
       clearBytes,
@@ -243,6 +515,9 @@ class CryptoService {
       secretKey: secretKey,
       aad: aad,
     );
+    if (clearBytes.isNotEmpty && clearBytes.first == _sealedMagic.first) {
+      return utf8.decode(await _openPrekeySeal(clearBytes, senderUserId, aad));
+    }
     return utf8.decode(clearBytes);
   }
 
@@ -368,4 +643,39 @@ class CryptoService {
     _sessionKeyCache[cacheKey] = derived;
     return derived;
   }
+}
+
+/// Public half of a friend's rotating key.
+class PeerPrekey {
+  final String id;
+  final Uint8List publicKey;
+  final int createdAtMs;
+
+  const PeerPrekey({
+    required this.id,
+    required this.publicKey,
+    required this.createdAtMs,
+  });
+
+  Map<String, dynamic> toControl() => {
+        'pi': id,
+        'pk': ByteCodec.toBase64UrlNoPad(publicKey),
+        'pt': createdAtMs,
+      };
+
+  static PeerPrekey? fromControl(Map<String, dynamic> map) {
+    try {
+      final id = map['pi'] as String;
+      final key = ByteCodec.fromBase64Url(map['pk'] as String);
+      if (ByteCodec.fromHex(id).length != 8 || key.length != 32) return null;
+      return PeerPrekey(id: id, publicKey: key, createdAtMs: map['pt'] as int);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// The message was sealed to a rotating key this device has erased or never had.
+class PrekeyMissingException implements Exception {
+  const PrekeyMissingException();
 }

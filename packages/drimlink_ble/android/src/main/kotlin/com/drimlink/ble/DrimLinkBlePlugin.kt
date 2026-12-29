@@ -38,11 +38,13 @@ import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -97,6 +99,9 @@ class DrimLinkBlePlugin :
         private const val REQ_AUDIO_PERMS = 7404
         private const val REQ_CAM_PERM = 7405
         private const val REQ_MIC_PERM = 7406
+        // Android silently blocks an app that restarts scanning 5 times in 30 seconds.
+        private const val SCAN_MODE_DELAY_MS = 8000L
+        private const val FAST_SEARCH_MS = 15000L
         private const val CHANNEL_MESSAGES = "drimlink_messages"
         private const val CHANNEL_SOS = "drimlink_sos"
     }
@@ -126,6 +131,9 @@ class DrimLinkBlePlugin :
     private var localUserId: String = ""
     private var shouldRunDualRole: Boolean = false
     private var isScanning: Boolean = false
+    private var scanMode: Int = ScanSettings.SCAN_MODE_LOW_LATENCY
+    private var runInBackground: Boolean = false
+    private var fastUntil: Long = 0L
     private var isAdvertising: Boolean = false
     private var gattServiceAdded: Boolean = false
 
@@ -200,7 +208,6 @@ class DrimLinkBlePlugin :
         activity = binding.activity
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
-        startedActivityCount = max(startedActivityCount, 1)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
@@ -222,10 +229,18 @@ class DrimLinkBlePlugin :
     }
 
     override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) {}
-    override fun onActivityStarted(a: Activity) { startedActivityCount++ }
+    override fun onActivityStarted(a: Activity) {
+        startedActivityCount++
+        mainHandler.removeCallbacks(applyScanMode)
+        mainHandler.postDelayed(applyScanMode, SCAN_MODE_DELAY_MS)
+    }
     override fun onActivityResumed(a: Activity) {}
     override fun onActivityPaused(a: Activity) {}
-    override fun onActivityStopped(a: Activity) { startedActivityCount = max(0, startedActivityCount - 1) }
+    override fun onActivityStopped(a: Activity) {
+        startedActivityCount = max(0, startedActivityCount - 1)
+        mainHandler.removeCallbacks(applyScanMode)
+        mainHandler.postDelayed(applyScanMode, SCAN_MODE_DELAY_MS)
+    }
     override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) {}
     override fun onActivityDestroyed(a: Activity) {}
 
@@ -287,6 +302,7 @@ class DrimLinkBlePlugin :
                 serviceUUID = UUID.fromString(serviceStr)
                 ingressCharUUID = UUID.fromString(ingressStr)
                 identityCharUUID = UUID.fromString(identityStr)
+                runInBackground = call.argument<Boolean>("inBackground") ?: false
                 shouldRunDualRole = true
 
                 if (hasBlePermissions()) {
@@ -309,8 +325,13 @@ class DrimLinkBlePlugin :
 
             "refreshScan" -> {
                 if (shouldRunDualRole && hasBlePermissions() && bluetoothAdapter?.isEnabled == true) {
-                    stopScanning()
-                    startScanning()
+                    // A search that is already fast only needs more time, not a restart.
+                    val alreadyFast = isScanning && scanMode == ScanSettings.SCAN_MODE_LOW_LATENCY
+                    searchFast()
+                    if (!alreadyFast) {
+                        stopScanning()
+                        startScanning()
+                    }
                     if (!isAdvertising) startAdvertising()
                     syncConnectedPeersInternal()
                 }
@@ -379,6 +400,11 @@ class DrimLinkBlePlugin :
             // Notifications & Lifecycle
             "requestNotificationPermission" -> handleRequestNotificationPermission(result)
             "showLocalNotification" -> handleShowLocalNotification(call, result)
+            "getBatteryLevel" -> {
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                result.success(if (level in 0..100) level else null)
+            }
             "isAppInForeground" -> result.success(startedActivityCount > 0)
 
             // Custom Photo Library Picker & Media Utilities
@@ -548,6 +574,8 @@ class DrimLinkBlePlugin :
             emitAdapterState()
             return
         }
+        if (runInBackground) DrimMeshService.start(context) else DrimMeshService.stop(context)
+        searchFast()
         setupGattServer()
         startAdvertising()
         startScanning()
@@ -557,6 +585,8 @@ class DrimLinkBlePlugin :
     }
 
     private fun stopDualRoleInternal() {
+        DrimMeshService.stop(context)
+        mainHandler.removeCallbacks(applyScanMode)
         stopScanning()
         stopAdvertising()
         try {
@@ -720,7 +750,10 @@ class DrimLinkBlePlugin :
         stopAdvertising()
 
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(
+                if (wantedScanMode() == ScanSettings.SCAN_MODE_LOW_LATENCY) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY
+                else AdvertiseSettings.ADVERTISE_MODE_BALANCED
+            )
             .setConnectable(true)
             .setTimeout(0)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -769,6 +802,27 @@ class DrimLinkBlePlugin :
 
     // MARK: - Central Role (Scanning + GATT Client)
 
+    /** Scanning is the main battery cost: full speed only for a moment after opening or refreshing. */
+    private fun wantedScanMode(): Int = when {
+        startedActivityCount == 0 -> ScanSettings.SCAN_MODE_LOW_POWER
+        SystemClock.elapsedRealtime() < fastUntil -> ScanSettings.SCAN_MODE_LOW_LATENCY
+        else -> ScanSettings.SCAN_MODE_BALANCED
+    }
+
+    private fun searchFast() {
+        fastUntil = SystemClock.elapsedRealtime() + FAST_SEARCH_MS
+        mainHandler.removeCallbacks(applyScanMode)
+        mainHandler.postDelayed(applyScanMode, FAST_SEARCH_MS + 100L)
+    }
+
+    private val applyScanMode = Runnable {
+        if (shouldRunDualRole && isScanning && scanMode != wantedScanMode()) {
+            stopScanning()
+            startScanning()
+            startAdvertising()
+        }
+    }
+
     private fun startScanning() {
         val adapter = bluetoothAdapter ?: return
         val sUuid = serviceUUID ?: return
@@ -779,7 +833,7 @@ class DrimLinkBlePlugin :
             .setServiceUuid(ParcelUuid(sUuid))
             .build()
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(wantedScanMode().also { scanMode = it })
             .build()
 
         try {

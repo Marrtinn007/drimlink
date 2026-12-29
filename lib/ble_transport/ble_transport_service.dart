@@ -65,7 +65,8 @@ class BleTransportService {
 
   StreamSubscription<DrimBleEvent>? _eventSub;
   Timer? _pruneTimer;
-  Future<void> _sendChain = Future<void>.value();
+  final List<({bool urgent, Future<void> Function() run})> _sendQueue = [];
+  bool _sending = false;
   String? _localUserId;
   bool _isRunning = false;
   bool _wifiBurstEnabled = true;
@@ -105,11 +106,9 @@ class BleTransportService {
   Future<void> setWifiBurstEnabled(bool enabled) async {
     _wifiBurstEnabled = enabled;
     if (!_isRunning || _localUserId == null) return;
-    if (enabled) {
-      await _nativeBle.startWifiBurst(userId: _localUserId!);
-    } else {
-      await _nativeBle.stopWifiBurst();
-      _connectedWifiPeerIds = const {};
+    if (!enabled) _connectedWifiPeerIds = const {};
+    _syncWifiBurst();
+    if (!enabled) {
       if (!_wifiPeersController.isClosed) {
         _wifiPeersController.add(_connectedWifiPeerIds);
       }
@@ -123,7 +122,7 @@ class BleTransportService {
     return _nearbyByPeripheral.values.any(
       (p) =>
           p.userId?.toLowerCase() == target &&
-          now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout,
+          now.difference(p.lastSeenAt) <= _staleAfter,
     );
   }
 
@@ -133,7 +132,7 @@ class BleTransportService {
     NearbyBlePeer? best;
     for (final p in _nearbyByPeripheral.values) {
       if (p.userId?.toLowerCase() == target &&
-          now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout) {
+          now.difference(p.lastSeenAt) <= _staleAfter) {
         if (best == null || p.rssi > best.rssi) {
           best = p;
         }
@@ -142,7 +141,28 @@ class BleTransportService {
     return best;
   }
 
-  Future<void> start({required String localUserId}) async {
+  bool get isRunning => _isRunning;
+
+  /// Off screen, phones search less often to save battery, so a silent peer is kept for
+  /// longer. Otherwise peers would seem to leave and return all the time.
+  bool onScreen = true;
+  Duration get _staleAfter => onScreen
+      ? BleConstants.peerStaleTimeout
+      : BleConstants.peerStaleTimeoutOffScreen;
+
+  /// Completes when nothing is left to send, or after [limit].
+  Future<void> waitUntilSent(Duration limit) async {
+    final deadline = DateTime.now().add(limit);
+    while (_sending && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// [inBackground]: keep receiving while the app is not on screen.
+  Future<void> start({
+    required String localUserId,
+    bool inBackground = false,
+  }) async {
     _localUserId = localUserId.toLowerCase();
     _eventSub ??= _nativeBle.events.listen(_handleNativeEvent);
     _pruneTimer ??= Timer.periodic(
@@ -155,13 +175,28 @@ class BleTransportService {
       serviceUuid: BleConstants.serviceUuid,
       ingressCharUuid: BleConstants.ingressCharUuid,
       identityCharUuid: BleConstants.identityCharUuid,
+      inBackground: inBackground,
     );
-    if (_wifiBurstEnabled) {
-      try {
-        await _nativeBle.startWifiBurst(userId: _localUserId!);
-      } catch (_) {}
-    }
     _isRunning = true;
+    _syncWifiBurst();
+  }
+
+  bool _wifiBurstOn = false;
+
+  /// Peer-to-peer Wi-Fi costs far more power than Bluetooth, so it only runs while
+  /// there is someone to use it with.
+  void _syncWifiBurst() {
+    final wanted = _isRunning &&
+        _wifiBurstEnabled &&
+        (_connectedWifiPeerIds.isNotEmpty || _sortedActivePeers().isNotEmpty);
+    if (wanted == _wifiBurstOn) return;
+    _wifiBurstOn = wanted;
+    unawaited(
+      (wanted
+              ? _nativeBle.startWifiBurst(userId: _localUserId!)
+              : _nativeBle.stopWifiBurst())
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
   }
 
   DrimLinkBle get nativePlatform => _nativeBle;
@@ -179,11 +214,12 @@ class BleTransportService {
 
   Future<void> stop() async {
     _isRunning = false;
-    await _nativeBle.stopDualRole();
-    try {
-      await _nativeBle.stopWifiBurst();
-    } catch (_) {}
+    _pruneTimer?.cancel();
+    _pruneTimer = null;
     _connectedWifiPeerIds = const {};
+    _nearbyByPeripheral.clear();
+    _emitNearbyList();
+    await _nativeBle.stopDualRole();
     if (!_wifiPeersController.isClosed) {
       _wifiPeersController.add(_connectedWifiPeerIds);
     }
@@ -193,40 +229,66 @@ class BleTransportService {
   Future<void> sendDirectPacket({
     required String targetUserId,
     required Uint8List packetBytes,
+    bool urgent = false,
   }) {
-    final completer = Completer<void>();
-    _sendChain = _sendChain.then((_) async {
-      try {
-        await _executeDirectSendWithRetry(
-          targetUserId: targetUserId.toLowerCase(),
-          packetBytes: packetBytes,
-        );
-        completer.complete();
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
+    return _enqueueSend(
+      () => _executeDirectSendWithRetry(
+        targetUserId: targetUserId.toLowerCase(),
+        packetBytes: packetBytes,
+      ),
+      urgent: urgent,
+    );
+  }
+
+  /// The radio sends one packet at a time. [urgent] (SOS) goes ahead of everything
+  /// still waiting, though not ahead of the transfer already in progress.
+  Future<T> _enqueueSend<T>(
+    Future<T> Function() send, {
+    required bool urgent,
+  }) {
+    final completer = Completer<T>();
+    final entry = (
+      urgent: urgent,
+      run: () async {
+        try {
+          completer.complete(await send());
+        } catch (e, st) {
+          completer.completeError(e, st);
+        }
+      },
+    );
+    final firstNormal = _sendQueue.indexWhere((e) => !e.urgent);
+    if (urgent && firstNormal >= 0) {
+      _sendQueue.insert(firstNormal, entry);
+    } else {
+      _sendQueue.add(entry);
+    }
+    unawaited(_drainSendQueue());
     return completer.future;
+  }
+
+  Future<void> _drainSendQueue() async {
+    if (_sending) return;
+    _sending = true;
+    while (_sendQueue.isNotEmpty) {
+      await _sendQueue.removeAt(0).run();
+    }
+    _sending = false;
   }
 
   /// Broadcasts [packetBytes] to all nearby DrimLink peers (used by Group Chat & Multi-Hop Relay).
   Future<int> broadcastPacket({
     required Uint8List packetBytes,
     Set<String> excludeUserIds = const {},
+    bool urgent = false,
   }) {
-    final completer = Completer<int>();
-    _sendChain = _sendChain.then((_) async {
-      try {
-        final count = await _executeBroadcast(
-          packetBytes: packetBytes,
-          excludeUserIds: excludeUserIds,
-        );
-        completer.complete(count);
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
-    return completer.future;
+    return _enqueueSend(
+      () => _executeBroadcast(
+        packetBytes: packetBytes,
+        excludeUserIds: excludeUserIds,
+      ),
+      urgent: urgent,
+    );
   }
 
   Future<int> _executeBroadcast({
@@ -512,7 +574,7 @@ class BleTransportService {
     final before = _nearbyByPeripheral.length;
     _nearbyByPeripheral.removeWhere(
       (_, peer) =>
-          now.difference(peer.lastSeenAt) > BleConstants.peerStaleTimeout,
+          now.difference(peer.lastSeenAt) > _staleAfter,
     );
     if (_nearbyByPeripheral.length != before) {
       _emitNearbyList();
@@ -522,7 +584,7 @@ class BleTransportService {
   List<NearbyBlePeer> _sortedActivePeers() {
     final now = DateTime.now();
     final active = _nearbyByPeripheral.values.where(
-      (p) => now.difference(p.lastSeenAt) <= BleConstants.peerStaleTimeout,
+      (p) => now.difference(p.lastSeenAt) <= _staleAfter,
     );
     final byUserId = <String, NearbyBlePeer>{};
     final unidentified = <NearbyBlePeer>[];
@@ -545,6 +607,7 @@ class BleTransportService {
   }
 
   void _emitNearbyList() {
+    _syncWifiBurst();
     if (!_nearbyController.isClosed) {
       _nearbyController.add(_sortedActivePeers());
     }

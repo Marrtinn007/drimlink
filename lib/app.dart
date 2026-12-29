@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
@@ -16,6 +17,7 @@ import 'ui_storage/screens/spark_shop_screen.dart';
 import 'ui_storage/storage/models.dart';
 import 'ui_storage/theme/drim_theme.dart';
 import 'ui_storage/widgets/drim_launch_intro.dart';
+import 'ui_storage/widgets/idle_motion.dart';
 
 /// Compile-time flag (false in all production .ipa builds; true only in CI iOS Simulator screenshot step).
 const bool _kScreenshotTourMode =
@@ -47,8 +49,12 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller = DrimController();
+    IdleMotion.touched();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
     _initApp();
   }
+
+  void _onPointer(PointerEvent _) => IdleMotion.touched();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -58,6 +64,8 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      IdleMotion.stop();
+      if (!_kScreenshotTourMode) unawaited(_controller.onAppHidden());
       if (_controller.biometricLockEnabled &&
           _controller.isOnboarded &&
           !_kScreenshotTourMode) {
@@ -68,6 +76,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
       }
     }
     if (state == AppLifecycleState.resumed) {
+      IdleMotion.touched();
       unawaited(_controller.onAppResumed());
       if (_biometricLocked &&
           _didBackgroundSinceUnlock &&
@@ -138,6 +147,8 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    IdleMotion.stop();
     _tourTimer?.cancel();
     _controller.dispose();
     super.dispose();

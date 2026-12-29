@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/drim_theme.dart';
+import 'idle_motion.dart';
 
 /// Full-app Living Theme ambient layer rendered smoothly behind Home, Nearby,
 /// Profile, Spark Shop, and theme preview cards.
@@ -35,6 +36,7 @@ class _DrimThemeAtmosphereState extends State<DrimThemeAtmosphere>
   @override
   void initState() {
     super.initState();
+    IdleMotion.isQuiet.addListener(_syncAnim);
     _syncAnim();
   }
 
@@ -48,7 +50,8 @@ class _DrimThemeAtmosphereState extends State<DrimThemeAtmosphere>
   }
 
   void _syncAnim() {
-    if (widget.finish.isAnimated && !widget.reduceMotion) {
+    if (widget.finish.isAnimated && !widget.reduceMotion &&
+        !IdleMotion.isQuiet.value) {
       _ctrl ??= AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 14000),
@@ -61,6 +64,7 @@ class _DrimThemeAtmosphereState extends State<DrimThemeAtmosphere>
 
   @override
   void dispose() {
+    IdleMotion.isQuiet.removeListener(_syncAnim);
     _ctrl?.dispose();
     super.dispose();
   }

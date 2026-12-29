@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/drim_theme.dart';
+import 'idle_motion.dart';
 
 /// Renders high-craft 3D transparent PNG avatar decoration frames
 /// (Royal Crown, Cyber Neko, Sakura Bloom, Seraph Wings, Frost Wings, New Year Gold,
@@ -35,6 +36,7 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
   @override
   void initState() {
     super.initState();
+    IdleMotion.isQuiet.addListener(_syncController);
     _syncController();
   }
 
@@ -47,7 +49,7 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
   }
 
   void _syncController() {
-    if (widget.frame.isAnimated) {
+    if (widget.frame.isAnimated && !IdleMotion.isQuiet.value) {
       _ctrl ??= AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 4800),
@@ -60,6 +62,7 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
 
   @override
   void dispose() {
+    IdleMotion.isQuiet.removeListener(_syncController);
     _ctrl?.dispose();
     super.dispose();
   }

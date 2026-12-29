@@ -1,5 +1,10 @@
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  exclude:
+    # Separate package with its own dependencies, which CI does not fetch.
+    - tool/**
+
 linter:
   rules:
     prefer_const_constructors: false

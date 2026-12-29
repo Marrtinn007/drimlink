@@ -25,7 +25,9 @@ class BleConstants {
   static const int maxSingleChunkPayload = 236;
 
   /// How long a discovered BLE peer remains marked "Nearby" without new advertisements or liveness pings.
-  static const Duration peerStaleTimeout = Duration(seconds: 6);
+  /// Longer than two rounds of Android's balanced scan, which listens 1 second in every 4.
+  static const Duration peerStaleTimeout = Duration(seconds: 10);
+  static const Duration peerStaleTimeoutOffScreen = Duration(seconds: 30);
 
   /// Activity-refreshed reassembly window (supports fast compact photo & voice transfers over BLE).
   static const Duration reassemblyTimeout = Duration(seconds: 90);

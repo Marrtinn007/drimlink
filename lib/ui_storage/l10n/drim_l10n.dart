@@ -130,6 +130,12 @@ class DrimL10n {
         'Listen for messages over Bluetooth',
         'เปิดรับข้อความผ่านบลูทูธ',
       );
+  String get settingBackground =>
+      t('Receive in background', 'รับข้อความตอนพับหรือล็อกจอ');
+  String get settingBackgroundSub => t(
+        'Turn off to save the most battery. Messages and SOS then wait until you open the app.',
+        'ปิดเพื่อประหยัดแบตที่สุด แต่ข้อความและ SOS จะเข้าเมื่อเปิดแอป',
+      );
   String get settingRelay => t('Relay & custody', 'ช่วยส่งต่อข้อความ');
   String get settingRelaySub => t(
         'Bridge encrypted packets to earn Spark',
@@ -185,19 +191,21 @@ class DrimL10n {
   String get cancelShort => t('Cancel', 'ยกเลิก');
   String get statusSending => t('Sending…', 'กำลังส่ง…');
   String get statusQueued =>
-      t('Waiting for friend to open app', 'รอเพื่อนเปิดแอป');
+      t('Waiting to meet your friend', 'รอเจอเพื่อน');
   String get statusSentAwaitingDelivery =>
-      t('Relaying · waiting for delivery', 'ส่งออกแล้ว · รอเครื่องเพื่อนรับ');
-  String get statusSentGroup => t('Sent to mesh', 'ส่งเข้าเมชแล้ว');
+      t('Someone is carrying it', 'มีคนพกไปแล้ว');
+  String get statusSentGroup => t('Sent · waiting for members', 'ส่งแล้ว · รอสมาชิกรับ');
   String get statusFailed => t('Not sent · tap to retry', 'ส่งไม่สำเร็จ · แตะลองใหม่');
   String get statusRead => t('Read', 'อ่านแล้ว');
   String statusReadBy(int count) =>
       isThai ? 'อ่านแล้ว $count' : 'Read by $count';
-  String get statusDelivered => t('Delivered', 'ส่งถึงแล้ว');
+  String statusReachedMembers(int reached, int total) =>
+      isThai ? 'ถึงแล้ว $reached/$total คน' : 'Reached $reached of $total';
+  String get statusDelivered => t('Delivered', 'ถึงแล้ว');
   String statusDeliveredHops(int hops) =>
-      isThai ? 'ส่งถึงแล้ว · $hops ฮอป' : 'Delivered · $hops hops';
+      isThai ? 'ถึงแล้ว · ผ่าน $hops ทอด' : 'Delivered · $hops hops';
   String get groupDisbandedToast =>
-      t('The owner disbanded this group', 'หัวกลุ่มได้ยุบกลุ่มนี้แล้ว');
+      t('You are no longer in this group', 'คุณไม่ได้อยู่ในกลุ่มนี้แล้ว');
   String get groupQrShortcut =>
       t('Group QR pass (Save / Share)', 'QR โค้ดกลุ่ม (บันทึก / แชร์)');
   String get groupMembersTitle => t('Members', 'สมาชิกในกลุ่ม');
@@ -342,10 +350,6 @@ class DrimL10n {
         'Scan a friend\'s QR pass to add them to your offline contacts.',
         'สแกน QR Pass ของเพื่อนเพื่อเพิ่มในรายชื่อออฟไลน์',
       );
-  String friendsCountLabel(int mutual, int total) => t(
-        '$mutual mutual · $total total',
-        'ยืนยันคู่ $mutual · ทั้งหมด $total',
-      );
   String get deleteFriendAction => t('Delete friend & chat', 'ลบเพื่อนและแชท');
 
   // ---- Block / Unblock ----
@@ -370,15 +374,14 @@ class DrimL10n {
   String get langThai => 'ไทย';
 
   // ---- Settings Sections & New Controls ----
-  String get segmentSettings => t('Settings', 'ตั้งค่า');
-  String get segmentInfo => t('Info', 'คู่มือ');
-  String get sectionPeople => t('Contacts & general', 'เพื่อนและทั่วไป');
-  String get sectionRadio => t('Radio & transport', 'วิทยุและการรับส่ง');
-  String get sectionPrivacy => t('Privacy & security', 'ความเป็นส่วนตัวและความปลอดภัย');
+  String get settingGuide => t('Guide', 'คู่มือ');
+  String get sectionGeneral => t('General', 'ทั่วไป');
+  String get sectionConnection => t('Connection', 'การเชื่อมต่อ');
+  String get sectionPrivacy => t('Privacy & security', 'ความเป็นส่วนตัว');
   String get sectionDanger => t('Reset & wipe', 'ล้างข้อมูลฉุกเฉิน');
 
   // ---- Storage & Auto-Delete ----
-  String get settingStorage => t('Storage & auto-delete', 'พื้นที่จัดเก็บ & วันหมดอายุ');
+  String get settingStorage => t('Storage & auto-delete', 'พื้นที่จัดเก็บ');
   String get storageScreenTitle => t('Storage & auto-delete', 'พื้นที่จัดเก็บข้อมูล');
   String get storageUsedTotal => t('App data on this device', 'พื้นที่แอปบนเครื่องนี้');
   String get storageWhereNote => t(
@@ -557,10 +560,10 @@ class DrimL10n {
         'No phone number, no email, no central server, no analytics. Your keys and chats live only on this device.',
         'ไม่ต้องใช้เบอร์โทร อีเมล หรือเซิร์ฟเวอร์กลาง คีย์และประวัติแชทเก็บไว้บนเครื่องของคุณเท่านั้น',
       );
-  String get infoPrivacyBgTitle => t('Background receive & Spark', 'รับข้อความเบื้องหลัง & Spark');
+  String get infoPrivacyBgTitle => t('Battery & background', 'แบตเตอรี่และเบื้องหลัง');
   String get infoPrivacyBgBody => t(
-        'iOS keeps Bluetooth listening while locked or minimized so messages arrive offline with lock-screen alerts, and pocket-carry relays earn +1 Spark.',
-        'iOS เปิดรับบลูทูธแบบออฟไลน์แม้พับจอหรือล็อกหน้าจอพร้อมเด้งแจ้งเตือนทันที และเครื่องที่ช่วยพกฝากข้อความไปส่งต่อจะได้ +1 Spark',
+        'DrimLink keeps receiving, with less power, while minimized or locked. Swipe the app away and it stops completely until you open it again. Helping carry messages earns +1 Spark.',
+        'พับแอปหรือล็อกจอก็ยังรับข้อความ โดยใช้แบตน้อยลง ถ้าปัดแอปทิ้ง แอปจะหยุดทำงานทั้งหมดจนกว่าจะเปิดใหม่ เครื่องที่ช่วยพกข้อความไปส่งต่อจะได้ +1 Spark',
       );
   String get infoPrivacyWipeTitle => t('Privacy shield & panic wipe', 'ม่านบังหน้าจอ & ล้างฉุกเฉิน');
   String get infoPrivacyWipeBody => t(
@@ -598,6 +601,46 @@ class DrimL10n {
       t('No photos shared in this chat yet.', 'ยังไม่มีรูปภาพในห้องแชทนี้');
   String get spotCustomHint =>
       t('Or type custom spot name…', 'หรือพิมพ์ชื่อจุดนัดพบเอง…');
+  String get sosAcknowledge => t('Got it', 'รับทราบ');
+  String get sosSomeone => t('Someone', 'มีคน');
+  String get sosNobodyYet =>
+      t('Nobody has answered yet', 'ยังไม่มีใครรับทราบ');
+  String sosAcknowledgedBy(String names) =>
+      isThai ? 'รับทราบแล้ว: $names' : 'Answered: $names';
+
+  String get removeMemberAction => t('Remove', 'นำออก');
+  String removeMemberTitle(String name) =>
+      isThai ? 'นำ $name ออกจากกลุ่ม?' : 'Remove $name from the group?';
+  String get removeMemberBody => t(
+        'They cannot read new messages, and the group leaves their phone next time you meet. Other members get the new key when you meet them.',
+        'เขาจะอ่านข้อความใหม่ไม่ได้ และกลุ่มจะหายจากเครื่องเขาเมื่อเจอคุณครั้งหน้า สมาชิกคนอื่นจะได้กุญแจใหม่เมื่อเจอคุณ',
+      );
+  String membersMustRescan(String names) => isThai
+      ? '$names ใช้แอปรุ่นเก่า หรือยังไม่เคยเจอกันในกลุ่ม ต้องสแกน QR กลุ่มใหม่'
+      : '$names must scan the group QR again: their app is older, or you have not met in this group yet.';
+
+  // Field test
+  String get fieldTest => t('Field test', 'ทดสอบสนาม');
+  String get fieldTestSub => t(
+        'Measure real delivery with friends',
+        'วัดผลส่งข้อความจริงกับเพื่อน',
+      );
+  String get fieldTestIntro => t(
+        'Start, then chat as usual and walk around. Results count only messages sent from this phone after you start.',
+        'กดเริ่ม แล้วคุยและเดินไปมาตามปกติ ผลจะนับเฉพาะข้อความที่ส่งจากเครื่องนี้หลังกดเริ่ม',
+      );
+  String get fieldTestStart => t('Start', 'เริ่ม');
+  String get fieldTestRestart => t('Start over', 'เริ่มใหม่');
+  String get fieldTestCopy => t('Copy results', 'คัดลอกผล');
+  String get fieldTestCopied => t('Copied', 'คัดลอกแล้ว');
+  String get fieldTestDuration => t('Time', 'เวลาทดสอบ');
+  String get fieldTestDelivered => t('Delivered', 'ส่งถึง');
+  String get fieldTestDelay => t('Typical time to arrive', 'เวลาส่งถึงโดยทั่วไป');
+  String get fieldTestHops => t('Most hops', 'ผ่านคนมากสุด');
+  String get fieldTestNearby => t('In range now', 'อยู่ในระยะตอนนี้');
+  String get fieldTestCarrying => t('Carrying for others', 'กำลังพกไปส่ง');
+  String get fieldTestBattery => t('Battery used', 'แบตที่ใช้ไป');
+
   String get sosQuickComing => t('On my way', 'กำลังไปหา');
   String get sosQuickSafe => t("I'm safe", 'ปลอดภัยแล้ว');
 
@@ -684,7 +727,7 @@ class DrimL10n {
   String get permNotifTitle => t('Notifications', 'การแจ้งเตือน');
   String get permNotifSub => t(
         'Deliver offline message & SOS alerts on the lock screen',
-        'เด้งแจ้งเตือนข้อความและ SOS บนหน้าจอล็อก',
+        'แจ้งเตือนเมื่อมีข้อความหรือ SOS',
       );
   String get permPhotosTitle => t('Photos', 'คลังรูปภาพ');
   String get permPhotosSub => t(

@@ -116,6 +116,10 @@ public class DrimLinkBlePlugin: NSObject,
     let instance = DrimLinkBlePlugin()
     registrar.addMethodCallDelegate(instance, channel: methodChannel)
     eventChannel.setStreamHandler(instance)
+    registrar.register(
+      DrimNativeTabBarFactory(messenger: registrar.messenger()),
+      withId: "com.drimlink.ble/tab_bar"
+    )
     UNUserNotificationCenter.current().delegate = instance
   }
 
@@ -388,9 +392,15 @@ public class DrimLinkBlePlugin: NSObject,
       }
       discoveredIngressChars.removeAll()
       discoveredIdentityChars.removeAll()
+      // Every job must be answered, otherwise Dart keeps waiting for it.
+      let unfinished = activeBatchJobs.values
       activeBatchJobs.removeAll()
+      unfinished.forEach { $0.completion(makeError("BLE stopped")) }
+      stopWifiBurstInternal()
       emitAdapterState()
       result(true)
+      // Lets iOS suspend the app right away when it is no longer on screen.
+      DispatchQueue.main.async { [weak self] in self?.endBackgroundExecutionLease() }
 
     case "refreshScan":
       if shouldRunDualRole, centralManager?.state == .poweredOn {
@@ -511,6 +521,11 @@ public class DrimLinkBlePlugin: NSObject,
           result(error == nil)
         }
       }
+
+    case "getBatteryLevel":
+      UIDevice.current.isBatteryMonitoringEnabled = true
+      let level = UIDevice.current.batteryLevel
+      result(level < 0 ? nil : Int((level * 100).rounded()))
 
     case "isAppInForeground":
       let active = UIApplication.shared.applicationState == .active
@@ -953,7 +968,8 @@ public class DrimLinkBlePlugin: NSObject,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    if UIApplication.shared.applicationState != .active {
+    let isSos = (notification.request.content.userInfo["isSos"] as? Bool) ?? false
+    if isSos || UIApplication.shared.applicationState != .active {
       completionHandler([.banner, .list, .sound, .badge])
     } else {
       completionHandler([])

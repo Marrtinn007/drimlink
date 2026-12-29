@@ -235,8 +235,10 @@ class DrimLinkBle {
     required String serviceUuid,
     required String ingressCharUuid,
     required String identityCharUuid,
+    bool inBackground = false,
   }) async {
     await _methods.invokeMethod<bool>('startDualRole', {
+      'inBackground': inBackground,
       'userId': userId,
       'serviceUuid': serviceUuid,
       'ingressCharUuid': ingressCharUuid,
@@ -328,6 +330,15 @@ class DrimLinkBle {
         'isSos': isSos,
       });
     } catch (_) {}
+  }
+
+  /// Battery charge in percent, or null when the device cannot tell.
+  Future<int?> getBatteryLevel() async {
+    try {
+      return await _methods.invokeMethod<int>('getBatteryLevel');
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<bool> isAppInForeground() async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:drimlink_ble/drimlink_ble.dart';
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,9 @@ import 'notification_policy.dart';
 /// Stored independently for every DM and Group chat so each chat has its own unique look.
 /// Theme and wallpaper are shared with everyone in the chat; the bubble style stays personal.
 class ChatAppearance {
+  /// Starting dim for a new chat's wallpaper, so messages stay readable over it.
+  static const double defaultWallpaperDim = 0.25;
+
   final DrimFinish finish;
   final DrimChatWallpaper wallpaper;
   final DrimBubbleStyle bubbleStyle;
@@ -172,6 +176,8 @@ class DrimController extends ChangeNotifier {
   static const _kPrefAvatar = 'local_avatar_b64_v1';
   static const _kPrefMultiHop = 'mesh_multihop_enabled_v1';
   static const _kPrefBleReceive = 'ble_receive_enabled_v1';
+  static const _kPrefBackgroundReceive = 'background_receive_v1';
+  static const _kPrefFieldTest = 'field_test_v1';
   static const _kPrefRelayed = 'mesh_relayed_count_v1';
   static const _kPrefSparks = 'drim_sparks_balance_v1';
   static const _kPrefLanguage = 'app_language_v1';
@@ -237,6 +243,12 @@ class DrimController extends ChangeNotifier {
       StreamController<String>.broadcast();
 
   bool _bleReceiveEnabled = true;
+
+  /// Off: nothing runs while the app is not on screen. Swiping the app away always stops it.
+  bool _backgroundReceive = true;
+  int _hiddenTicks = 0;
+  bool _onScreen = true;
+  bool _meshStarted = false;
   bool _multiHopEnabled = true;
   bool _wifiBurstEnabled = true;
   bool _sendReadReceiptsEnabled = true;
@@ -278,6 +290,15 @@ class DrimController extends ChangeNotifier {
   final Map<String, List<GroupMember>> _membersByGroup = {};
   final Map<String, Map<String, int>> _groupReadCountsByGroup = {};
   final Map<String, String> _lastReadSentByConv = {};
+
+  /// Group id -> message id -> members who confirmed it.
+  final Map<String, Map<String, Set<String>>> _groupAcks = {};
+
+  /// Receipts waiting to go out together, keyed by `groupId|authorId`.
+  final Map<String, Set<String>> _pendingGroupAcks = {};
+  final Map<String, Timer> _groupAckTimers = {};
+  final Map<String, DateTime> _lastKeyNoticeAt = {};
+  final Map<String, _OpenSos> _openSos = {};
   final Set<String> _cancelledMsgIds = {};
   final Map<String, DateTime> _lastGroupHelloAt = {};
   final StreamController<String> _groupDisbandedController =
@@ -289,6 +310,7 @@ class DrimController extends ChangeNotifier {
   StreamSubscription<IncomingDecryptedMessage>? _incomingMsgSub;
   StreamSubscription<DeliveryReceiptEvent>? _ackSub;
   StreamSubscription<int>? _relayRewardSub;
+  StreamSubscription<String>? _prekeyMissSub;
   StreamSubscription<double>? _progressSub;
   StreamSubscription<Set<String>>? _wifiPeersSub;
   StreamSubscription<String>? _voiceEndedSub;
@@ -318,6 +340,9 @@ class DrimController extends ChangeNotifier {
         }
         return _db.getGroupSecretKey(gid);
       },
+      memberKeyLookup: _db.getMemberPublicKey,
+      peerPrekeyLookup: _usablePrekeyFor,
+      groupSignerCheck: _isGenuineGroupSender,
       dataMule: _dataMule,
       enableMultiHopRelay: true,
       defaultTtl: 6,
@@ -348,6 +373,7 @@ class DrimController extends ChangeNotifier {
           finish: DrimFinish.voltField,
           wallpaper: DrimChatWallpaper.pureOled,
           bubbleStyle: _activeBubbleStyle,
+          wallpaperDim: ChatAppearance.defaultWallpaperDim,
         );
   }
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
@@ -361,6 +387,7 @@ class DrimController extends ChangeNotifier {
   bool isShopItemUnlocked(String shopKey) =>
       _unlockedShopKeys.contains(shopKey);
   bool get bleReceiveEnabled => _bleReceiveEnabled;
+  bool get backgroundReceive => _backgroundReceive;
   bool get multiHopEnabled => _multiHopEnabled;
   bool get wifiBurstEnabled => _wifiBurstEnabled;
   bool get sendReadReceiptsEnabled => _sendReadReceiptsEnabled;
@@ -454,6 +481,18 @@ class DrimController extends ChangeNotifier {
       lastSeenAt: now,
     );
     return [selfMember, ...others];
+  }
+
+  /// How many of the other members confirmed [msgId], and how many there are.
+  ({int reached, int total}) groupReachFor(String groupId, String msgId) {
+    final gid = groupId.toLowerCase();
+    final myId = _identity?.userId.toLowerCase();
+    final others = (_membersByGroup[gid] ?? const <GroupMember>[])
+        .map((m) => m.userId.toLowerCase())
+        .where((id) => id != myId)
+        .toSet();
+    final acked = _groupAcks[gid]?[msgId.toLowerCase()] ?? const <String>{};
+    return (reached: acked.intersection(others).length, total: others.length);
   }
 
   int groupReadCountFor(String groupId, String msgId) =>
@@ -630,12 +669,14 @@ class DrimController extends ChangeNotifier {
       finish: DrimFinish.winterSnow,
       wallpaper: DrimChatWallpaper.winterSnow,
       bubbleStyle: DrimBubbleStyle.frostGlacier,
+      wallpaperDim: ChatAppearance.defaultWallpaperDim,
     );
     _chatAppearances[_convKey(groupCreds.groupId, isGroup: true)] =
         const ChatAppearance(
       finish: DrimFinish.newYearEve,
       wallpaper: DrimChatWallpaper.newYearEve,
       bubbleStyle: DrimBubbleStyle.midnightSpark,
+      wallpaperDim: ChatAppearance.defaultWallpaperDim,
     );
     _unlockedShopKeys = {
       ..._defaultFreeShopKeys(),
@@ -829,6 +870,9 @@ class DrimController extends ChangeNotifier {
       final bleRxRaw = await _db.getPref(_kPrefBleReceive);
       _bleReceiveEnabled = bleRxRaw == null ? true : bleRxRaw == '1';
 
+      _backgroundReceive =
+          await _db.getPref(_kPrefBackgroundReceive) != '0';
+
       final mhRaw = await _db.getPref(_kPrefMultiHop);
       _multiHopEnabled = mhRaw == null ? true : mhRaw == '1';
       _router.enableMultiHopRelay = _multiHopEnabled;
@@ -872,6 +916,9 @@ class DrimController extends ChangeNotifier {
           int.tryParse((await _db.getPref(_kPrefSparks)) ?? '') ?? 25;
 
       _identity = await _crypto.initialize();
+      if (_identity != null) {
+        await _db.unlock(await _crypto.databaseKey(_identity!));
+      }
       // Upgrading users who already have an identity skip first-install permissions wizard.
       _permissionsSetupDone =
           permRaw == '1' || (_identity != null && permRaw == null);
@@ -1513,8 +1560,11 @@ class DrimController extends ChangeNotifier {
     await stopVoicePlayback();
     await _ble.stop();
 
+    final databaseKey = await _crypto.databaseKey(payload.identity);
+    await _db.allowIdentityKey(databaseKey);
     await _crypto.restoreIdentity(payload.identity);
     _identity = payload.identity;
+    await _db.unlock(databaseKey);
 
     _localAvatarBytes = payload.localAvatarBytes;
     await _db.setPref(
@@ -1585,14 +1635,78 @@ class DrimController extends ChangeNotifier {
 
     final me = _identity;
     if (me == null) return;
-    if (value) {
-      await _ble.start(localUserId: me.userId);
-      unawaited(_flushQueuedOutbox());
-    } else {
-      _nearbyPeers = const [];
-      await _ble.stop();
-      notifyListeners();
+    await _syncRadio();
+    if (value) unawaited(_flushQueuedOutbox());
+  }
+
+  Future<void> setBackgroundReceive(bool value) async {
+    if (_backgroundReceive == value) return;
+    _backgroundReceive = value;
+    notifyListeners();
+    await _db.setPref(_kPrefBackgroundReceive, value ? '1' : '0');
+    // Android has to start or stop its background service while the app is on screen.
+    if (_ble.isRunning) {
+      await _ble.start(localUserId: _identity!.userId, inBackground: value);
     }
+  }
+
+  Future<void> _radioQueue = Future.value();
+
+  /// Turns Bluetooth and the periodic work on or off to match the settings and whether
+  /// the app is on screen. Runs one change at a time.
+  Future<void> _syncRadio() =>
+      _radioQueue = _radioQueue.then((_) => _applyRadio()).catchError((Object e) {
+        debugPrint('Radio change failed: $e');
+      });
+
+  bool get _wantsRadio =>
+      _meshStarted &&
+      _identity != null &&
+      _bleReceiveEnabled &&
+      (_onScreen || _backgroundReceive);
+
+  Future<void> _applyRadio() async {
+    if (_wantsRadio) {
+      _outboxTimer ??=
+          Timer.periodic(const Duration(seconds: 3), (_) => _periodicWork());
+      if (!_ble.isRunning) {
+        await _ble.start(
+          localUserId: _identity!.userId,
+          inBackground: _backgroundReceive,
+        );
+      }
+      return;
+    }
+    if (_ble.isRunning) {
+      // Someone who sends and at once locks the phone expects the message to go out.
+      await _ble.waitUntilSent(const Duration(seconds: 5));
+      if (_wantsRadio) return;
+    }
+    _outboxTimer?.cancel();
+    _outboxTimer = null;
+    if (_ble.isRunning) await _ble.stop();
+  }
+
+  void _periodicWork() {
+    // Meeting someone already triggers sending at once; off screen, save battery.
+    if (!_onScreen && ++_hiddenTicks % 5 != 0) return;
+    unawaited(() async {
+      await _remindOpenSos();
+      if (!_ble.hasAnyNearbyPeers && _ble.connectedWifiPeerIds.isEmpty) return;
+      await _flushQueuedOutbox();
+      await _flushGroupKeyNotices();
+      await _flushUnsentLooks();
+      await _router.onNearbyPeersChanged(_nearbyPeers);
+    }());
+  }
+
+  /// The app left the screen: go on receiving with less power, or stop if so chosen.
+  Future<void> onAppHidden() async {
+    if (!_onScreen) return;
+    _onScreen = false;
+    _ble.onScreen = false;
+    if (!_backgroundReceive) await stopVoicePlayback();
+    await _syncRadio();
   }
 
   Future<void> setMultiHopEnabled(bool value) async {
@@ -1762,9 +1876,9 @@ class DrimController extends ChangeNotifier {
   /// Irreversibly wipes all local chats, friends, groups, custody packets, prefs, and identity keys.
   Future<void> panicWipe() async {
     await stopVoicePlayback();
-    _outboxTimer?.cancel();
-    _outboxTimer = null;
+    _meshStarted = false;
     await _ble.stop();
+    await _syncRadio();
     await _db.wipeAllData();
     await _crypto.clearIdentity();
 
@@ -1781,6 +1895,8 @@ class DrimController extends ChangeNotifier {
     _localStatusText = '';
     _peerStatusById.clear();
     _bleReceiveEnabled = true;
+    _backgroundReceive = true;
+    _meshStarted = false;
     _multiHopEnabled = true;
     _wifiBurstEnabled = true;
     _sendReadReceiptsEnabled = true;
@@ -1803,6 +1919,9 @@ class DrimController extends ChangeNotifier {
     _membersByGroup.clear();
     _groupReadCountsByGroup.clear();
     _lastReadSentByConv.clear();
+    _groupAcks.clear();
+    _pendingGroupAcks.clear();
+    _openSos.clear();
     _cancelledMsgIds.clear();
     _lastGroupHelloAt.clear();
     _lastMutualPingAt.clear();
@@ -1819,6 +1938,7 @@ class DrimController extends ChangeNotifier {
   }) async {
     final created = await _crypto.createIdentity(nickname: nickname);
     _identity = created;
+    await _db.unlock(await _crypto.databaseKey(created));
     _permissionsSetupDone = false;
     await _db.setPref(_kPrefPermissionsDone, '0');
     if (avatarBytes != null && avatarBytes.isNotEmpty) {
@@ -1953,30 +2073,39 @@ class DrimController extends ChangeNotifier {
       await _db.setPref(_kPrefRelayed, '$_relayedCount');
       await _db.setPref(_kPrefSparks, '$_sparkBalance');
     });
+    _prekeyMissSub ??= _router.prekeyMisses.listen((userId) async {
+      final friend = findContact(userId);
+      final last = _lastPresencePingAt[userId];
+      if (friend == null ||
+          (last != null &&
+              DateTime.now().difference(last) < const Duration(seconds: 5))) {
+        return;
+      }
+      _lastPresencePingAt[userId] = DateTime.now();
+      await _sendMutualProfileHandshake(friend);
+    });
+    // Lets group passes shown on this phone include our own signing key.
+    await _db.saveSigningKey(
+      scope: DrimDatabase.friendScope,
+      userId: me.userId,
+      publicKey: await _crypto.signingPublicKey(),
+      overwrite: true,
+    );
+    for (final g in _groups) {
+      _groupAcks[g.groupId] = await _db.getGroupAcks(g.groupId);
+    }
     _progressSub ??= _ble.transferProgressStream.listen((p) {
       _activeTransferProgress = p >= 0.995 ? null : p;
       notifyListeners();
     });
-    _outboxTimer ??= Timer.periodic(
-      const Duration(seconds: 3),
-      (_) {
-        if (!_bleReceiveEnabled) return;
-        unawaited(() async {
-          await _ble.syncConnectedPeers();
-          await _flushQueuedOutbox();
-          await _flushUnsentLooks();
-          await _router.onNearbyPeersChanged(_nearbyPeers);
-        }());
-      },
-    );
-
     _router.startListening();
-    if (_bleReceiveEnabled) {
-      await _ble.start(localUserId: me.userId);
+    _meshStarted = true;
+    await _syncRadio();
+    if (_ble.isRunning) {
       // Announce presence & flush outbox shortly after cold launch so messages arrive on Home Chats
       unawaited(
         Future<void>.delayed(const Duration(milliseconds: 1200), () async {
-          if (!_bleReceiveEnabled || _identity == null) return;
+          if (!_ble.isRunning || _identity == null) return;
           await _ble.syncConnectedPeers();
           await _flushQueuedOutbox();
           await _announcePresenceToNearbyFriends();
@@ -1998,6 +2127,9 @@ class DrimController extends ChangeNotifier {
   /// presence ping to nearby paired friends so they immediately flush any messages queued for us!
   Future<void> onAppResumed() async {
     unawaited(refreshUiPreferences());
+    _onScreen = true;
+    _ble.onScreen = true;
+    await _syncRadio();
     if (_identity == null || !_bleReceiveEnabled) return;
     _unackedResendCount.clear();
     _lastResendAt.clear();
@@ -2058,7 +2190,16 @@ class DrimController extends ChangeNotifier {
         name: groupInvite.groupName,
         secretKeyBytes: groupInvite.secretKeyBytes,
         creatorId: groupInvite.creatorId,
+        keyEpoch: groupInvite.keyEpoch,
       );
+      if (groupInvite.creatorId != null && groupInvite.creatorSignKey != null) {
+        await _db.saveSigningKey(
+          scope: groupInvite.groupId,
+          userId: groupInvite.creatorId!,
+          publicKey: groupInvite.creatorSignKey!,
+          overwrite: true,
+        );
+      }
       await _db.upsertGroupMember(
         groupId: groupInvite.groupId,
         userId: me.userId,
@@ -2133,6 +2274,10 @@ class DrimController extends ChangeNotifier {
           statusText: _localStatusText,
           chatTheme:
               appearanceForChat(peer.userId, isGroup: false).toShared(),
+          control: {
+            ...(await _crypto.currentPrekey()).toControl(),
+            'sp': ByteCodec.toBase64UrlNoPad(await _crypto.signingPublicKey()),
+          },
         ),
         ttlOverride: 2,
       );
@@ -2173,7 +2318,9 @@ class DrimController extends ChangeNotifier {
           avatarBytes: _localAvatarBytes,
           avatarFrameId: _activeAvatarFrame.id,
           text: '${me.nickname} เข้าร่วมกลุ่ม',
+          control: await _groupIntroduction(group.groupId),
         ),
+        carryIfAlone: true,
       );
     } catch (_) {
       // Best-effort announcement when joining offline
@@ -2201,9 +2348,343 @@ class DrimController extends ChangeNotifier {
           avatarFrameId: _activeAvatarFrame.id,
           chatTheme:
               appearanceForChat(group.groupId, isGroup: true).toShared(),
+          control: await _groupIntroduction(group.groupId),
         ),
       );
     } catch (_) {}
+  }
+
+  // MARK: - Verified senders, group receipts & group key changes
+
+  /// Tells the group our public key (needed to hand us a new group key) and when we
+  /// joined (so nobody re-sends us messages from before that).
+  Future<Map<String, dynamic>> _groupIntroduction(String groupId) async {
+    final me = _identity!;
+    final members = await _db.getGroupMembers(groupId);
+    final joinedAt = members
+        .where((m) => m.userId == me.userId.toLowerCase())
+        .map((m) => m.joinedAt.millisecondsSinceEpoch)
+        .firstOrNull;
+    return {
+      'xp': ByteCodec.toBase64UrlNoPad(me.publicKeyBytes),
+      if (joinedAt != null) 'j': joinedAt,
+    };
+  }
+
+  /// The friend's rotating key, unless it is so old they may have erased it.
+  Future<PeerPrekey?> _usablePrekeyFor(String userId) async {
+    final prekey = await _db.getPeerPrekey(userId);
+    if (prekey == null) return null;
+    final age = DateTime.now().millisecondsSinceEpoch - prekey.createdAtMs;
+    return age < const Duration(days: 3).inMilliseconds ? prekey : null;
+  }
+
+  /// A member who has ever signed must sign from then on, always with the same key.
+  Future<bool> _isGenuineGroupSender(
+    String groupId,
+    String userId,
+    Uint8List? signerKey,
+  ) async {
+    if (groupId.toLowerCase() == publicMeshGroupId) return true;
+    final known = await _db.getSigningKey(groupId: groupId, userId: userId);
+    if (known != null) return signerKey != null && listEquals(known, signerKey);
+    if (signerKey != null) {
+      await _db.saveSigningKey(
+        scope: groupId,
+        userId: userId,
+        publicKey: signerKey,
+      );
+    }
+    return true;
+  }
+
+  Future<void> _rememberFriendKeys(
+    String friendId,
+    Map<String, dynamic>? control,
+  ) async {
+    if (control == null) return;
+    final prekey = PeerPrekey.fromControl(control);
+    final latestPlausible = DateTime.now()
+        .add(CryptoService.prekeyRotation)
+        .millisecondsSinceEpoch;
+    if (prekey != null && prekey.createdAtMs < latestPlausible) {
+      await _db.savePeerPrekey(friendId, prekey);
+    }
+    final signingKey = _keyFrom(control['sp']);
+    if (signingKey != null) {
+      await _db.saveSigningKey(
+        scope: DrimDatabase.friendScope,
+        userId: friendId,
+        publicKey: signingKey,
+        overwrite: true,
+      );
+    }
+  }
+
+  static Uint8List? _keyFrom(Object? encoded) {
+    if (encoded is! String) return null;
+    try {
+      final bytes = ByteCodec.fromBase64Url(encoded);
+      return bytes.length == 32 ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Confirms a group message to its author. Receipts are collected for a moment so a
+  /// burst of messages costs one packet.
+  void _queueGroupAck(String groupId, String authorId, String msgId) {
+    final key = '$groupId|$authorId';
+    _pendingGroupAcks.putIfAbsent(key, () => {}).add(msgId.toLowerCase());
+    _groupAckTimers[key] ??= Timer(
+      Duration(milliseconds: 900 + math.Random().nextInt(900)),
+      () => unawaited(_sendGroupAcks(groupId, authorId)),
+    );
+  }
+
+  Future<void> _sendGroupAcks(String groupId, String authorId) async {
+    final key = '$groupId|$authorId';
+    _groupAckTimers.remove(key);
+    final ids = _pendingGroupAcks.remove(key);
+    final me = _identity;
+    if (ids == null || me == null) return;
+    final group = await _db.getGroupById(groupId);
+    if (group == null) return;
+    final env = RichPayloadEnvelope(
+      kind: RichMessageKind.groupHello,
+      senderName: me.nickname,
+      control: {
+        ...await _groupIntroduction(groupId),
+        'ack': ids.toList(),
+      },
+    );
+    if (_ble.isUserNearby(authorId)) {
+      try {
+        await _router.sendGroupEnvelope(
+          groupId: group.groupId,
+          groupSecretKeyBytes: group.secretKeyBytes,
+          envelope: env,
+          targetUserId: authorId,
+        );
+        return;
+      } catch (_) {
+        // The author just left: let others carry the receipt instead.
+      }
+    }
+    try {
+      await _router.sendGroupEnvelope(
+        groupId: group.groupId,
+        groupSecretKeyBytes: group.secretKeyBytes,
+        envelope: env,
+        carryIfAlone: true,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _handleGroupAcks(
+    String groupId,
+    String memberId,
+    List<dynamic> msgIds,
+  ) async {
+    for (final raw in msgIds.take(100)) {
+      final msgId = '$raw'.toLowerCase();
+      final isMine = await _db.recordGroupAck(
+        groupId: groupId,
+        msgId: msgId,
+        userId: memberId,
+      );
+      if (!isMine) continue;
+      _groupAcks[groupId] = await _db.getGroupAcks(groupId);
+      final reach = groupReachFor(groupId, msgId);
+      if (reach.total > 0 && reach.reached == reach.total) {
+        await _dataMule.removeCustodyPacket(msgId);
+        await _db.updateMessageStatus(msgId, ChatMessageStatus.delivered);
+      }
+    }
+    await _reloadConversation(groupId, isGroup: true);
+  }
+
+  /// Members in range who still miss [message]. Only those whose version confirms
+  /// messages, otherwise we would repeat ourselves to them forever.
+  Future<List<String>> _nearbyMembersMissing(PendingMessage message) async {
+    final myId = _identity?.userId.toLowerCase();
+    final acked = _groupAcks[message.conversationId]?[message.msgId] ?? const {};
+    return [
+      for (final m in await _db.getGroupMembers(message.conversationId))
+        if (m.userId != myId &&
+            m.publicKeyBytes != null &&
+            !m.joinedAt.isAfter(message.createdAt) &&
+            !acked.contains(m.userId) &&
+            _ble.isUserNearby(m.userId))
+          m.userId,
+    ];
+  }
+
+  /// Creator only: removes [userId] and gives everyone else a new group key, so the
+  /// removed person cannot read anything sent from now on. Returns the members whose
+  /// app is too old to receive the key; they have to scan the group pass again.
+  Future<List<String>> removeGroupMember(String groupId, String userId) async {
+    final me = _identity;
+    final grp = await _db.getGroupById(groupId);
+    if (me == null ||
+        grp == null ||
+        grp.creatorId?.toLowerCase() != me.userId.toLowerCase() ||
+        userId.toLowerCase() == me.userId.toLowerCase()) {
+      return const [];
+    }
+    final gid = grp.groupId;
+    final unreachable = [
+      for (final m in await _db.getGroupMembers(gid))
+        if (m.publicKeyBytes == null &&
+            m.userId != me.userId.toLowerCase() &&
+            m.userId != userId.toLowerCase())
+          m.nickname,
+    ];
+    await _db.removeMemberAndRotateKey(
+      groupId: gid,
+      removedUserId: userId,
+      myUserId: me.userId,
+      newKey: _crypto.generateGroupKey(),
+      // Clock based, so a creator who restored an old backup still moves forward.
+      epoch: math.max(
+        grp.keyEpoch + 1,
+        DateTime.now().millisecondsSinceEpoch,
+      ),
+      newNoticeId: () => ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
+    );
+    _membersByGroup[gid] = await _db.getGroupMembers(gid);
+    await _refreshLists();
+    unawaited(_flushGroupKeyNotices());
+    return unreachable;
+  }
+
+  /// Hands the current group key to each member privately until they confirm it.
+  Future<void> _flushGroupKeyNotices() async {
+    if (!_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) return;
+    final now = DateTime.now();
+    for (final notice in await _db.getGroupKeyNotices()) {
+      final direct = _ble.isUserNearby(notice.userId);
+      final last = _lastKeyNoticeAt[notice.msgId];
+      final wait =
+          direct ? const Duration(seconds: 10) : const Duration(minutes: 10);
+      if (last != null && now.difference(last) < wait) continue;
+      final grp = await _db.getGroupById(notice.groupId);
+      // A disbanded group is already gone here.
+      if (grp == null && !notice.isRemoved) continue;
+      _lastKeyNoticeAt[notice.msgId] = now;
+      try {
+        await _router.sendDirectEnvelope(
+          recipientUserId: notice.userId,
+          recipientPublicKeyBytes: notice.publicKeyBytes,
+          existingMsgIdHex: notice.msgId,
+          envelope: RichPayloadEnvelope(
+            kind: RichMessageKind.profile,
+            control: {
+              'rk': {
+                'g': notice.groupId,
+                'e': grp?.keyEpoch ?? now.millisecondsSinceEpoch,
+                if (!notice.isRemoved) ...{
+                  'k': ByteCodec.toBase64UrlNoPad(grp!.secretKeyBytes),
+                  // Whoever is no longer on this list has been removed.
+                  'm': [
+                    for (final m in await _db.getGroupMembers(grp.groupId))
+                      m.userId,
+                  ],
+                },
+              },
+            },
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// A key change counts only if it comes from the group's creator (proven by the
+  /// 1-to-1 encryption it arrived in) and is newer than the key we have.
+  Future<void> _handleGroupKeyNotice(String senderId, Object? raw) async {
+    if (raw is! Map) return;
+    final groupId = '${raw['g']}'.toLowerCase();
+    final epoch = raw['e'];
+    final grp = await _db.getGroupById(groupId);
+    if (grp == null ||
+        epoch is! int ||
+        epoch <= grp.keyEpoch ||
+        grp.creatorId?.toLowerCase() != senderId) {
+      return;
+    }
+    if (raw['k'] == null) {
+      await deleteGroup(groupId);
+      if (!_groupDisbandedController.isClosed) {
+        _groupDisbandedController.add(groupId);
+      }
+      return;
+    }
+    final newKey = _keyFrom(raw['k']);
+    final current = raw['m'];
+    if (newKey == null || current is! List) return;
+    final currentIds = current.map((e) => '$e'.toLowerCase()).toSet();
+    final myId = _identity?.userId.toLowerCase();
+    await _db.applyNewGroupKey(
+      groupId: groupId,
+      newKey: newKey,
+      epoch: epoch,
+      removedUserIds: [
+        for (final m in await _db.getGroupMembers(groupId))
+          if (m.userId != myId && !currentIds.contains(m.userId)) m.userId,
+      ],
+    );
+    _membersByGroup[groupId] = await _db.getGroupMembers(groupId);
+    await _refreshLists();
+  }
+
+  // MARK: - Field test
+
+  Future<void> startFieldTest() async {
+    await _db.setPref(
+      _kPrefFieldTest,
+      jsonEncode({
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'bat': await nativePlatform.getBatteryLevel(),
+      }),
+    );
+  }
+
+  /// Results so far, or null when no field test has been started.
+  Future<({DateTime startedAt, FieldTestStats stats, int? batteryUsed})?>
+      readFieldTest() async {
+    final raw = await _db.getPref(_kPrefFieldTest);
+    if (raw == null) return null;
+    final saved = jsonDecode(raw) as Map<String, dynamic>;
+    final startedAt = DateTime.fromMillisecondsSinceEpoch(saved['at'] as int);
+    final before = saved['bat'] as int?;
+    final now = await nativePlatform.getBatteryLevel();
+    return (
+      startedAt: startedAt,
+      stats: await _db.getFieldTestStats(startedAt),
+      batteryUsed: before == null || now == null ? null : before - now,
+    );
+  }
+
+  // MARK: - SOS
+
+  /// Repeats the alert on this phone every minute until the user answers the SOS.
+  Future<void> _remindOpenSos() async {
+    final now = DateTime.now();
+    for (final sos in _openSos.values.toList()) {
+      if (now.difference(sos.lastAlertAt) < const Duration(minutes: 1)) {
+        continue;
+      }
+      sos.lastAlertAt = now;
+      if (++sos.reminders > 10) {
+        _openSos.remove(sos.incoming.msgId.toLowerCase());
+        continue;
+      }
+      await _maybeNotify(
+        incoming: sos.incoming,
+        resolvedSenderName: sos.senderName,
+        groupName: sos.groupName,
+      );
+    }
   }
 
   // MARK: - Conversation Lifecycle
@@ -2320,6 +2801,13 @@ class DrimController extends ChangeNotifier {
   Future<void> deleteGroup(String groupId) async {
     final id = groupId.toLowerCase();
     await _db.deleteGroupAndHistory(id);
+    await _forgetGroup(id);
+  }
+
+  Future<void> _forgetGroup(String groupId) async {
+    final id = groupId.toLowerCase();
+    _groupAcks.remove(id);
+    _openSos.removeWhere((_, s) => s.incoming.groupId?.toLowerCase() == id);
     _messagesByConv.remove(_convKey(id, isGroup: true));
     _reactionsByConv.remove(_convKey(id, isGroup: true));
     _membersByGroup.remove(id);
@@ -2335,6 +2823,7 @@ class DrimController extends ChangeNotifier {
     final grp = await _db.getGroupById(groupId);
     if (grp == null) return;
     if (me != null && grp.creatorId != null && grp.creatorId == me.userId) {
+      // Members who are away, or whose radio misses this, get the notices queued below.
       try {
         await _router.sendGroupEnvelope(
           groupId: grp.groupId,
@@ -2346,8 +2835,14 @@ class DrimController extends ChangeNotifier {
           ),
         );
       } catch (_) {}
+      await _db.disbandGroup(
+        groupId: grp.groupId,
+        myUserId: me.userId,
+        newNoticeId: () => ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
+      );
+      unawaited(_flushGroupKeyNotices());
     }
-    await deleteGroup(groupId);
+    await _forgetGroup(groupId);
   }
 
   // MARK: - Sending Messages, Photos, Stage Pins & SOS Alerts
@@ -2366,6 +2861,7 @@ class DrimController extends ChangeNotifier {
   }) async {
     final me = _identity;
     if (me == null) return;
+    _openSos.remove(replyToMsgId?.toLowerCase());
 
     // Permanently stamp the exact bubble style active at send time on this message.
     // Changing bubble styles later NEVER alters earlier messages!
@@ -2413,6 +2909,7 @@ class DrimController extends ChangeNotifier {
   }) async {
     final me = _identity;
     if (me == null) return;
+    _openSos.remove(replyToMsgId?.toLowerCase());
 
     // Permanently stamp the exact bubble style active at send time on this message.
     final chatBubble =
@@ -2585,6 +3082,7 @@ class DrimController extends ChangeNotifier {
   Future<void> _transmitGroupMessage({
     required GroupRoom group,
     required ChatMessage message,
+    String? onlyTo,
   }) async {
     final me = _identity;
     if (me == null) return;
@@ -2602,6 +3100,7 @@ class DrimController extends ChangeNotifier {
       replyToPreview: message.replyToPreview,
       replyToSenderName: message.replyToSenderName,
       bubbleStyleId: message.bubbleStyleId,
+      control: await _groupIntroduction(group.groupId),
     );
 
     if (!_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) {
@@ -2620,11 +3119,15 @@ class DrimController extends ChangeNotifier {
         groupSecretKeyBytes: group.secretKeyBytes,
         envelope: envelope,
         existingMsgIdHex: message.msgId,
+        targetUserId: onlyTo,
+        carry: true,
       );
       if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
     } catch (e) {
       if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
+      // A repeat to one member may fail; the message itself has already gone out.
+      if (onlyTo != null) return;
       debugPrint('Queued group message ${message.msgId} in outbox: $e');
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.queued);
     } finally {
@@ -2644,30 +3147,37 @@ class DrimController extends ChangeNotifier {
     try {
       do {
         _flushRequested = false;
-        final pending = await _db.getPendingOutgoingMessages();
-        // Directly reachable friends first so a returning friend gets messages instantly
+        final pending = await _db.getPendingOutgoing();
+        // SOS first, then directly reachable friends so a returning friend gets messages instantly
         pending.sort((a, b) {
+          if (a.isSos != b.isSos) return a.isSos ? -1 : 1;
           final an = !a.isGroup && _ble.isUserNearby(a.conversationId) ? 0 : 1;
           final bn = !b.isGroup && _ble.isUserNearby(b.conversationId) ? 0 : 1;
           if (an != bn) return an - bn;
           return a.createdAt.compareTo(b.createdAt);
         });
         final now = DateTime.now();
-        for (final msg in pending) {
+        for (final entry in pending) {
           if (!_bleReceiveEnabled ||
               (_nearbyPeers.isEmpty && _ble.connectedWifiPeerIds.isEmpty)) {
             break;
           }
-          final id = msg.msgId.toLowerCase();
+          final id = entry.msgId;
           if (_cancelledMsgIds.contains(id)) continue;
 
-          if (msg.status == ChatMessageStatus.sent) {
-            // Unacknowledged 1-to-1: re-send directly (max 5x per connect session, every 10s)
-            // once the friend is in range so a dropped ACK recovers promptly.
-            if (!_ble.isUserNearby(msg.conversationId)) continue;
+          var missing = const <String>[];
+          if (entry.status == ChatMessageStatus.sent) {
+            // Unacknowledged: re-send directly (max 5x per connect session, every 10s)
+            // once the friend or group member is in range.
+            if (entry.isGroup) {
+              missing = await _nearbyMembersMissing(entry);
+              if (missing.isEmpty) continue;
+            } else if (!_ble.isUserNearby(entry.conversationId)) {
+              continue;
+            }
             final count = _unackedResendCount[id] ?? 0;
             final last = _lastResendAt[id];
-            if (count >= 5) continue;
+            if (count >= 5 && !entry.isSos) continue;
             if (last != null && now.difference(last) < const Duration(seconds: 10)) {
               continue;
             }
@@ -2675,15 +3185,29 @@ class DrimController extends ChangeNotifier {
             _lastResendAt[id] = now;
           }
 
+          if (!entry.isGroup &&
+              !_ble.isUserNearby(entry.conversationId) &&
+              !(_multiHopEnabled && _ble.hasAnyNearbyPeers)) {
+            continue;
+          }
+          final msg = await _db.getMessageById(id);
+          if (msg == null) continue;
+
           if (msg.isGroup) {
             final grp = await _db.getGroupById(msg.conversationId);
-            if (grp != null) {
+            if (grp == null) continue;
+            if (entry.status == ChatMessageStatus.sent) {
+              for (final memberId in missing) {
+                await _transmitGroupMessage(
+                  group: grp,
+                  message: msg,
+                  onlyTo: memberId,
+                );
+              }
+            } else {
               await _transmitGroupMessage(group: grp, message: msg);
             }
           } else {
-            final canSend = _ble.isUserNearby(msg.conversationId) ||
-                (_multiHopEnabled && _ble.hasAnyNearbyPeers);
-            if (!canSend) continue;
             final peer = await _db.getPeerById(msg.conversationId);
             if (peer != null) {
               await _transmitPeerMessage(peer: peer, message: msg);
@@ -2703,6 +3227,12 @@ class DrimController extends ChangeNotifier {
   Future<void> _handleIncomingMessage(IncomingDecryptedMessage incoming) async {
     final env = incoming.envelope;
     final senderId = incoming.senderUserId.toLowerCase();
+
+    // Before the block check: a blocked creator still runs the group we share.
+    if (incoming.groupId == null && env.control?['rk'] != null) {
+      await _handleGroupKeyNotice(senderId, env.control!['rk']);
+      return;
+    }
 
     // Drop ALL packets from blocked senders silently
     if (_blockedIds.contains(senderId) || await _db.isPeerBlocked(senderId)) {
@@ -2751,6 +3281,13 @@ class DrimController extends ChangeNotifier {
       return;
     }
 
+    if (incoming.isDuplicate) {
+      if (_confirmsReceipt(env.kind)) {
+        _queueGroupAck(incoming.groupId!.toLowerCase(), senderId, incoming.msgId);
+      }
+      return;
+    }
+
     // Mutual QR cryptographic proof: any validly decrypted 1-to-1 packet proves the peer also scanned our QR
     if (incoming.groupId == null) {
       await _db.markPeerMutual(senderId);
@@ -2780,6 +3317,7 @@ class DrimController extends ChangeNotifier {
     // immediately flush any messages queued for this returning friend (even while they sit on Home Chats!)
     if (env.kind == RichMessageKind.profile) {
       if (incoming.groupId == null) {
+        await _rememberFriendKeys(senderId, env.control);
         await _mergeSharedLook(env, senderId, isGroup: false);
       }
       await _refreshLists();
@@ -2805,14 +3343,27 @@ class DrimController extends ChangeNotifier {
 
     // Update group member roster on any group packet
     if (isGroup) {
+      // The user id is a hash of this key, so a wrong key cannot be passed off as theirs.
+      var publicKey = _keyFrom(env.control?['xp']);
+      if (publicKey != null &&
+          await _crypto.deriveUserIdFromPublicKey(publicKey) != senderId) {
+        publicKey = null;
+      }
+      final joinedMs = env.control?['j'];
       await _db.upsertGroupMember(
         groupId: convId,
         userId: senderId,
         nickname: resolvedName,
         avatarBytes: env.avatarBytes,
+        publicKeyBytes: publicKey,
+        joinedAt: joinedMs is int
+            ? DateTime.fromMillisecondsSinceEpoch(joinedMs)
+            : null,
         seenAt: incoming.receivedAt,
       );
       _membersByGroup[convId] = await _db.getGroupMembers(convId);
+      // Anyone who can write with the current key no longer has to be sent it.
+      await _db.deleteGroupKeyNotice(userId: senderId, groupId: convId);
     }
 
     // Handle remote Unsend control packet
@@ -2903,6 +3454,8 @@ class DrimController extends ChangeNotifier {
 
     // Handle silent group member hello
     if (env.kind == RichMessageKind.groupHello && isGroup) {
+      final acks = env.control?['ack'];
+      if (acks is List) await _handleGroupAcks(convId, senderId, acks);
       await _mergeSharedLook(env, convId, isGroup: true);
       notifyListeners();
       return;
@@ -2980,6 +3533,10 @@ class DrimController extends ChangeNotifier {
       status: ChatMessageStatus.delivered,
     );
 
+    if (isGroup && _confirmsReceipt(env.kind)) {
+      _queueGroupAck(convId, senderId, incoming.msgId);
+    }
+
     // Ignore duplicate re-sends (sender retries until it receives our delivery ACK)
     if (await _db.getMessageById(incoming.msgId) != null) {
       return;
@@ -3000,12 +3557,31 @@ class DrimController extends ChangeNotifier {
     if (isGroup) {
       grp = await _db.getGroupById(convId);
     }
+    if (env.kind == RichMessageKind.sos) {
+      _openSos[incoming.msgId.toLowerCase()] = _OpenSos(
+        incoming: incoming,
+        senderName: resolvedName,
+        groupName: grp?.name,
+      );
+    }
     await _maybeNotify(
       incoming: incoming,
       resolvedSenderName: resolvedName,
       groupName: grp?.name,
     );
   }
+
+  /// Message kinds a person wrote, as opposed to background updates.
+  static bool _confirmsReceipt(RichMessageKind kind) => switch (kind) {
+        RichMessageKind.text ||
+        RichMessageKind.image ||
+        RichMessageKind.voice ||
+        RichMessageKind.pin ||
+        RichMessageKind.sos ||
+        RichMessageKind.nudge =>
+          true,
+        _ => false,
+      };
 
   Future<void> _maybeNotify({
     required IncomingDecryptedMessage incoming,
@@ -3047,6 +3623,9 @@ class DrimController extends ChangeNotifier {
     final ackedId = receipt.acknowledgedMsgId.toLowerCase();
     _unackedResendCount.remove(ackedId);
     _lastResendAt.remove(ackedId);
+    await _db.deleteGroupKeyNotice(userId: peerId, msgId: ackedId);
+    final acked = await _db.getMessageById(ackedId);
+    if (acked == null || acked.isGroup || acked.conversationId != peerId) return;
     await _dataMule.removeCustodyPacket(ackedId);
     await _db.updateMessageStatus(
       receipt.acknowledgedMsgId,
@@ -3085,6 +3664,10 @@ class DrimController extends ChangeNotifier {
     _incomingMsgSub?.cancel();
     _ackSub?.cancel();
     _relayRewardSub?.cancel();
+    _prekeyMissSub?.cancel();
+    for (final t in _groupAckTimers.values) {
+      t.cancel();
+    }
     _progressSub?.cancel();
     _wifiPeersSub?.cancel();
     _voiceEndedSub?.cancel();
@@ -3094,4 +3677,19 @@ class DrimController extends ChangeNotifier {
     _ble.dispose();
     super.dispose();
   }
+}
+
+/// An SOS the user of this phone has not answered yet.
+class _OpenSos {
+  final IncomingDecryptedMessage incoming;
+  final String senderName;
+  final String? groupName;
+  DateTime lastAlertAt = DateTime.now();
+  int reminders = 0;
+
+  _OpenSos({
+    required this.incoming,
+    required this.senderName,
+    this.groupName,
+  });
 }

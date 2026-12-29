@@ -51,6 +51,10 @@ class GroupRoom {
   final String? lastMessagePreview;
   final DateTime? lastMessageAt;
   final bool isPinned;
+  final Uint8List? creatorSignKey;
+
+  /// Grows each time the creator removes someone and replaces the group key.
+  final int keyEpoch;
 
   const GroupRoom({
     required this.groupId,
@@ -62,6 +66,8 @@ class GroupRoom {
     this.lastMessagePreview,
     this.lastMessageAt,
     this.isPinned = false,
+    this.creatorSignKey,
+    this.keyEpoch = 0,
   });
 
   String get shortTag => '#G-${groupId.substring(0, 4).toUpperCase()}';
@@ -72,6 +78,8 @@ class GroupRoom {
       groupName: name,
       secretKeyBytes: secretKeyBytes,
       creatorId: creatorId,
+      creatorSignKey: creatorSignKey,
+      keyEpoch: keyEpoch,
     );
   }
 
@@ -87,6 +95,9 @@ class GroupMember {
   final String userId;
   final String nickname;
   final Uint8List? avatarBytes;
+
+  /// Null until this member has announced itself with a version that sends receipts.
+  final Uint8List? publicKeyBytes;
   final DateTime joinedAt;
   final DateTime lastSeenAt;
 
@@ -95,8 +106,60 @@ class GroupMember {
     required this.userId,
     required this.nickname,
     this.avatarBytes,
+    this.publicKeyBytes,
     required this.joinedAt,
     required this.lastSeenAt,
+  });
+}
+
+/// Someone who still has to receive a changed group key, or the news of being removed.
+class GroupKeyNotice {
+  final String groupId;
+  final String userId;
+  final String msgId;
+  final Uint8List publicKeyBytes;
+  final bool isRemoved;
+
+  const GroupKeyNotice({
+    required this.groupId,
+    required this.userId,
+    required this.msgId,
+    required this.publicKeyBytes,
+    required this.isRemoved,
+  });
+}
+
+/// Outbox entry without its photo or audio.
+class PendingMessage {
+  final String msgId;
+  final String conversationId;
+  final bool isGroup;
+  final bool isSos;
+  final ChatMessageStatus status;
+  final DateTime createdAt;
+
+  const PendingMessage({
+    required this.msgId,
+    required this.conversationId,
+    required this.isGroup,
+    required this.isSos,
+    required this.status,
+    required this.createdAt,
+  });
+}
+
+/// Real delivery results on this phone since a field test started.
+class FieldTestStats {
+  final int sent;
+  final int delivered;
+  final Duration? medianDelay;
+  final int maxHops;
+
+  const FieldTestStats({
+    this.sent = 0,
+    this.delivered = 0,
+    this.medianDelay,
+    this.maxHops = 0,
   });
 }
 

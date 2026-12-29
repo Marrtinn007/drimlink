@@ -41,9 +41,15 @@ class NotificationDecisionEngine {
   }) {
     if (!bleReceiveEnabled) return null;
     if (isRelayedForStranger) return null;
-    if (isAppInForeground) return null;
 
     final env = incoming.envelope;
+    // An SOS must be noticed even while the user looks at another screen of the app.
+    final openChat =
+        '${incoming.groupId != null ? 'g' : 'p'}:${(incoming.groupId ?? incoming.senderUserId).toLowerCase()}';
+    if (isAppInForeground &&
+        (env.kind != RichMessageKind.sos || activeConversationKey == openChat)) {
+      return null;
+    }
     switch (env.kind) {
       case RichMessageKind.profile:
       case RichMessageKind.groupHello:

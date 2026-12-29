@@ -1,9 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../identity_crypto/identity_models.dart';
+import '../../identity_crypto/crypto_service.dart';
+import 'field_cipher.dart';
 import 'models.dart';
 
 /// Local SQLite storage v9: paired friends + avatars + frames + pin + mutual QR + block list,
@@ -11,9 +15,17 @@ import 'models.dart';
 /// Data Mule custody buffer, read receipts, and replies (100% Offline).
 class DrimDatabase {
   static const _dbName = 'drimlink_offline_v1.db';
-  static const _dbVersion = 10;
+  static const _dbVersion = 11;
 
   Database? _db;
+
+  /// Null until [unlock]; values are then stored and read as they are.
+  FieldCipher? _cipher;
+  List<int>? _fieldKey;
+
+  static const _kPrefFieldKeys = 'field_keys_v1';
+  static const _kPrefFieldsSealed = 'fields_sealed_v1';
+  static const _keyPlace = 'field_key';
 
   Future<void> initialize() async {
     if (_db != null) return;
@@ -65,6 +77,7 @@ class DrimDatabase {
             bubble_style_id TEXT,
             hop_count INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,
+            delivered_at INTEGER,
             status TEXT NOT NULL
           )
         ''');
@@ -75,6 +88,7 @@ class DrimDatabase {
         ''');
 
         await _createPrefsTable(db);
+        await _createDeliveryAndKeyTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -176,6 +190,21 @@ class DrimDatabase {
             'ALTER TABLE messages ADD COLUMN bubble_style_id TEXT',
           );
         }
+        if (oldVersion < 11) {
+          await _tryAlter(
+            db,
+            'ALTER TABLE messages ADD COLUMN delivered_at INTEGER',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE groups ADD COLUMN key_epoch INTEGER NOT NULL DEFAULT 0',
+          );
+          await _tryAlter(
+            db,
+            'ALTER TABLE group_members ADD COLUMN public_key BLOB',
+          );
+          await _createDeliveryAndKeyTables(db);
+        }
       },
     );
   }
@@ -186,6 +215,47 @@ class DrimDatabase {
     } catch (_) {
       // Column already exists
     }
+  }
+
+  Future<void> _createDeliveryAndKeyTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS message_acks (
+        conversation_id TEXT NOT NULL,
+        msg_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        acked_at INTEGER NOT NULL,
+        PRIMARY KEY (msg_id, user_id)
+      )
+    ''');
+    // scope is a group id, or '*' for a key learned from a paired friend.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS signing_keys (
+        scope TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        PRIMARY KEY (scope, user_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS peer_prekeys (
+        user_id TEXT PRIMARY KEY,
+        prekey_id TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    // One row per person who still has to be told about a new group key.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_key_notices (
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        msg_id TEXT NOT NULL,
+        public_key BLOB NOT NULL,
+        is_removed INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, user_id)
+      )
+    ''');
   }
 
   Future<void> _createPrefsTable(Database db) async {
@@ -206,7 +276,8 @@ class DrimDatabase {
         creator_id TEXT,
         created_at INTEGER NOT NULL,
         unread_count INTEGER NOT NULL DEFAULT 0,
-        is_pinned INTEGER NOT NULL DEFAULT 0
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        key_epoch INTEGER NOT NULL DEFAULT 0
       )
     ''');
   }
@@ -218,6 +289,7 @@ class DrimDatabase {
         user_id TEXT NOT NULL,
         nickname TEXT NOT NULL,
         avatar_bytes BLOB,
+        public_key BLOB,
         joined_at INTEGER NOT NULL,
         last_seen_at INTEGER NOT NULL,
         PRIMARY KEY (group_id, user_id)
@@ -286,6 +358,139 @@ class DrimDatabase {
     }
     return d;
   }
+
+  // MARK: - Encryption of stored messages
+
+  /// Turns on encryption. The key for the data is random and kept in the database, itself
+  /// encrypted with [identityKey], which lives in the phone's secure storage.
+  Future<void> unlock(List<int> identityKey) async {
+    if (_cipher != null) return;
+    final wrapper = FieldCipher(identityKey);
+    final wraps = await _wrappedKeys();
+    List<int>? key;
+    for (final wrap in wraps) {
+      key = await wrapper.openBlob(base64Decode(wrap), _keyPlace);
+      if (key != null) break;
+    }
+    if (key == null) {
+      final random = Random.secure();
+      key = List<int>.generate(32, (_) => random.nextInt(256));
+      await _saveWrappedKey(key, wrapper, wraps);
+    }
+    _fieldKey = key;
+    _cipher = FieldCipher(key);
+    if (await getPref(_kPrefFieldsSealed) != '1') await _sealExistingRows();
+  }
+
+  /// Lets [identityKey] open the current data too. Call before switching identity.
+  Future<void> allowIdentityKey(List<int> identityKey) async {
+    final key = _fieldKey;
+    if (key == null) return;
+    await _saveWrappedKey(key, FieldCipher(identityKey), await _wrappedKeys());
+  }
+
+  Future<List<String>> _wrappedKeys() async {
+    final raw = await getPref(_kPrefFieldKeys);
+    return raw == null ? const [] : List<String>.from(jsonDecode(raw) as List);
+  }
+
+  /// Older entries stay: they open again if that identity is restored from a backup.
+  Future<void> _saveWrappedKey(
+    List<int> key,
+    FieldCipher wrapper,
+    List<String> others,
+  ) async {
+    final wrap = await wrapper.sealBlob(Uint8List.fromList(key), _keyPlace);
+    await setPref(_kPrefFieldKeys, jsonEncode([base64Encode(wrap!), ...others]));
+  }
+
+  /// Encrypts what older app versions stored openly. Safe to interrupt and repeat.
+  Future<void> _sealExistingRows() async {
+    final db = _requireDb;
+    final ids = await db.query('messages', columns: ['msg_id']);
+    for (final row in ids) {
+      final id = row['msg_id'] as String;
+      final rows = await db.query(
+        'messages',
+        columns: ['msg_id', ..._sealedTexts, ..._sealedBlobs],
+        where: 'msg_id = ?',
+        whereArgs: [id],
+      );
+      final open = await _openMessageRow(rows.first);
+      await db.update(
+        'messages',
+        await _sealMessageValues(id, open),
+        where: 'msg_id = ?',
+        whereArgs: [id],
+      );
+    }
+    for (final g in await db.query('groups', columns: ['group_id', 'secret_key'])) {
+      final id = g['group_id'] as String;
+      final key = await _openGroupKey(id, g['secret_key']);
+      if (key == null) continue;
+      await db.update(
+        'groups',
+        {'secret_key': await _sealGroupKey(id, key)},
+        where: 'group_id = ?',
+        whereArgs: [id],
+      );
+    }
+    // Rewrites the file, otherwise the old open values stay in its unused parts.
+    try {
+      await db.execute('VACUUM');
+    } catch (_) {}
+    await setPref(_kPrefFieldsSealed, '1');
+  }
+
+  static const _sealedTexts = ['body', 'spot_label', 'reply_to_preview'];
+  static const _sealedBlobs = ['image_bytes', 'audio_bytes'];
+
+  Future<Map<String, Object?>> _sealMessageValues(
+    String msgId,
+    Map<String, Object?> values,
+  ) async {
+    final cipher = _cipher;
+    return {
+      for (final c in _sealedTexts)
+        c: cipher == null
+            ? values[c]
+            : await cipher.sealText(values[c] as String?, '$msgId.$c'),
+      for (final c in _sealedBlobs)
+        c: cipher == null
+            ? values[c]
+            : await cipher.sealBlob(_asBytes(values[c]), '$msgId.$c'),
+    };
+  }
+
+  /// [row] with its message columns readable; needs `msg_id` in it.
+  Future<Map<String, Object?>> _openMessageRow(Map<String, Object?> row) async {
+    final cipher = _cipher;
+    final id = row['msg_id'];
+    if (cipher == null || id == null) return row;
+    return {
+      ...row,
+      for (final c in _sealedTexts)
+        if (row.containsKey(c))
+          c: await cipher.openText(row[c] as String?, '$id.$c'),
+      for (final c in _sealedBlobs)
+        if (row.containsKey(c))
+          c: await cipher.openBlob(_asBytes(row[c]), '$id.$c'),
+    };
+  }
+
+  Future<Uint8List> _sealGroupKey(String groupId, Uint8List key) async =>
+      await _cipher?.sealBlob(key, '$groupId.secret_key') ?? key;
+
+  Future<Uint8List?> _openGroupKey(String groupId, Object? stored) async {
+    final bytes = _asBytes(stored);
+    final cipher = _cipher;
+    return cipher == null
+        ? bytes
+        : cipher.openBlob(bytes, '$groupId.secret_key');
+  }
+
+  Future<List<ChatMessage>> _toMessages(List<Map<String, Object?>> rows) async =>
+      [for (final r in rows) _rowToMessage(await _openMessageRow(r))];
 
   Future<String?> getPref(String key) async {
     final rows = await _requireDb.query(
@@ -464,7 +669,13 @@ class DrimDatabase {
       await txn.delete('peers');
       await txn.delete('custody_packets');
       await txn.delete('app_prefs');
+      await txn.delete('message_acks');
+      await txn.delete('signing_keys');
+      await txn.delete('peer_prekeys');
+      await txn.delete('group_key_notices');
     });
+    _cipher = null;
+    _fieldKey = null;
     try {
       await _requireDb.execute('VACUUM');
     } catch (_) {}
@@ -587,6 +798,29 @@ class DrimDatabase {
     return _asBytes(rows.first['public_key']);
   }
 
+  static const _silentKinds =
+      "'unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename'";
+
+  /// One line for the chat list, from the columns of an opened message row.
+  static String? _previewOf(Map<String, Object?> r) {
+    if (r['msg_id'] == null) return null;
+    final body = r['body'] as String;
+    final kind = r['msg_kind'];
+    if (kind == 'system') return body;
+    final recalled = r['status'] == ChatMessageStatus.recalled.name;
+    final sender = r['sender_name'] as String?;
+    final text = switch (kind) {
+      _ when recalled => 'ยกเลิกข้อความแล้ว',
+      'image' when body.isNotEmpty && sender == null => '[รูปภาพ] $body',
+      'image' => '[รูปภาพ]',
+      'voice' => '[ข้อความเสียง]',
+      'pin' => '[หมุดนัดพบ] ${r['spot_label'] ?? 'จุดนัดพบ'}',
+      'sos' => '[SOS] ${r['spot_label'] ?? 'แจ้งฉุกเฉิน'}',
+      _ => body,
+    };
+    return sender == null ? text : '$sender: $text';
+  }
+
   Future<PeerContact?> getPeerById(String userId) async {
     final all = await getPeersWithLatestMessage(includeBlocked: true);
     final target = userId.toLowerCase();
@@ -612,46 +846,34 @@ class DrimDatabase {
         p.is_blocked,
         p.is_pinned,
         p.avatar_frame,
-        (
-          SELECT CASE
-            WHEN m.status = 'recalled' THEN 'ยกเลิกข้อความแล้ว'
-            WHEN m.msg_kind = 'image' THEN CASE WHEN m.body != '' THEN '[รูปภาพ] ' || m.body ELSE '[รูปภาพ]' END
-            WHEN m.msg_kind = 'voice' THEN '[ข้อความเสียง]'
-            WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
-            WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
-            ELSE m.body
-          END
-          FROM messages m
-          WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
-          ORDER BY m.created_at DESC
-          LIMIT 1
-        ) AS last_body,
-        (
-          SELECT m.created_at
-          FROM messages m
-          WHERE m.peer_user_id = p.user_id AND m.is_group = 0
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
-          ORDER BY m.created_at DESC
-          LIMIT 1
-        ) AS last_time
+        m.msg_id, m.status, m.msg_kind, m.body, m.spot_label,
+        m.created_at AS last_time
       FROM peers p
+      LEFT JOIN messages m ON m.msg_id = (
+        SELECT x.msg_id FROM messages x
+        WHERE x.peer_user_id = p.user_id AND x.is_group = 0
+          AND x.msg_kind NOT IN ($_silentKinds)
+        ORDER BY x.created_at DESC
+        LIMIT 1
+      )
       $whereClause
       ORDER BY p.is_pinned DESC, COALESCE(last_time, p.added_at) DESC
     ''');
 
-    return rows.map((r) {
+    final peers = <PeerContact>[];
+    for (final sealed in rows) {
+      final r = await _openMessageRow(sealed);
       final pubBytes = _asBytes(r['public_key'])!;
       final avatar = _asBytes(r['avatar_bytes']);
       final lastTimeMs = r['last_time'] as int?;
-      return PeerContact(
+      peers.add(PeerContact(
         userId: r['user_id'] as String,
         nickname: r['nickname'] as String,
         publicKeyBytes: pubBytes,
         avatarBytes: avatar,
         addedAt: DateTime.fromMillisecondsSinceEpoch(r['added_at'] as int),
         unreadCount: (r['unread_count'] as int?) ?? 0,
-        lastMessagePreview: r['last_body'] as String?,
+        lastMessagePreview: _previewOf(r),
         lastMessageAt: lastTimeMs != null
             ? DateTime.fromMillisecondsSinceEpoch(lastTimeMs)
             : null,
@@ -659,8 +881,9 @@ class DrimDatabase {
         isBlocked: ((r['is_blocked'] as int?) ?? 0) == 1,
         isPinned: ((r['is_pinned'] as int?) ?? 0) == 1,
         avatarFrameId: r['avatar_frame'] as String?,
-      );
-    }).toList();
+      ));
+    }
+    return peers;
   }
 
   // MARK: - Offline E2EE Groups
@@ -670,12 +893,20 @@ class DrimDatabase {
     required String name,
     required Uint8List secretKeyBytes,
     String? creatorId,
+    int keyEpoch = 0,
   }) async {
     final db = _requireDb;
     final cleanId = groupId.toLowerCase();
     final existing = await db.query(
       'groups',
-      columns: ['created_at', 'unread_count', 'creator_id', 'is_pinned'],
+      columns: [
+        'created_at',
+        'unread_count',
+        'creator_id',
+        'is_pinned',
+        'key_epoch',
+        'secret_key',
+      ],
       where: 'group_id = ?',
       whereArgs: [cleanId],
       limit: 1,
@@ -694,12 +925,22 @@ class DrimDatabase {
         ? ((existing.first['is_pinned'] as int?) ?? 0)
         : 0;
 
+    // An old pass scanned again must not bring back a replaced key.
+    final knownEpoch = existing.isNotEmpty
+        ? ((existing.first['key_epoch'] as int?) ?? 0)
+        : 0;
+    final keepKnownKey = knownEpoch > keyEpoch;
+
     await db.insert(
       'groups',
       {
         'group_id': cleanId,
         'name': name.trim(),
-        'secret_key': secretKeyBytes,
+        'secret_key':
+            keepKnownKey
+                ? existing.first['secret_key']
+                : await _sealGroupKey(cleanId, secretKeyBytes),
+        'key_epoch': keepKnownKey ? knownEpoch : keyEpoch,
         'creator_id': preservedCreator,
         'created_at': createdAt,
         'unread_count': unread,
@@ -718,7 +959,7 @@ class DrimDatabase {
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    return _asBytes(rows.first['secret_key']);
+    return _openGroupKey(groupId.toLowerCase(), rows.first['secret_key']);
   }
 
   Future<GroupRoom?> getGroupById(String groupId) async {
@@ -740,53 +981,50 @@ class DrimDatabase {
         g.created_at,
         g.unread_count,
         g.is_pinned,
+        g.key_epoch,
         (
-          SELECT CASE
-            WHEN m.msg_kind = 'system' THEN m.body
-            WHEN m.status = 'recalled' THEN COALESCE(m.sender_name || ': ', '') || 'ยกเลิกข้อความแล้ว'
-            ELSE COALESCE(m.sender_name || ': ', '') || CASE
-              WHEN m.msg_kind = 'image' THEN '[รูปภาพ]'
-              WHEN m.msg_kind = 'voice' THEN '[ข้อความเสียง]'
-              WHEN m.msg_kind = 'pin' THEN '[หมุดนัดพบ] ' || COALESCE(m.spot_label, 'จุดนัดพบ')
-              WHEN m.msg_kind = 'sos' THEN '[SOS] ' || COALESCE(m.spot_label, 'แจ้งฉุกเฉิน')
-              ELSE m.body
-            END
-          END
-          FROM messages m
-          WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
-          ORDER BY m.created_at DESC
+          SELECT k.public_key FROM signing_keys k
+          WHERE k.user_id = g.creator_id AND k.scope IN ('*', g.group_id)
+          ORDER BY k.scope = '*' DESC
           LIMIT 1
-        ) AS last_body,
-        (
-          SELECT m.created_at
-          FROM messages m
-          WHERE m.peer_user_id = g.group_id AND m.is_group = 1
-            AND m.msg_kind NOT IN ('unsend', 'groupHello', 'profile', 'readReceipt', 'reaction', 'groupRename')
-          ORDER BY m.created_at DESC
-          LIMIT 1
-        ) AS last_time
+        ) AS creator_sign_key,
+        m.msg_id, m.status, m.msg_kind, m.body, m.spot_label, m.sender_name,
+        m.created_at AS last_time
       FROM groups g
+      LEFT JOIN messages m ON m.msg_id = (
+        SELECT x.msg_id FROM messages x
+        WHERE x.peer_user_id = g.group_id AND x.is_group = 1
+          AND x.msg_kind NOT IN ($_silentKinds)
+        ORDER BY x.created_at DESC
+        LIMIT 1
+      )
       ORDER BY g.is_pinned DESC, COALESCE(last_time, g.created_at) DESC
     ''');
 
-    return rows.map((r) {
-      final keyBytes = _asBytes(r['secret_key'])!;
+    final groups = <GroupRoom>[];
+    for (final sealed in rows) {
+      final r = await _openMessageRow(sealed);
+      final keyBytes =
+          await _openGroupKey(r['group_id'] as String, r['secret_key']);
+      if (keyBytes == null) continue;
       final lastTimeMs = r['last_time'] as int?;
-      return GroupRoom(
+      groups.add(GroupRoom(
         groupId: r['group_id'] as String,
         name: r['name'] as String,
         secretKeyBytes: keyBytes,
         creatorId: r['creator_id'] as String?,
+        creatorSignKey: _asBytes(r['creator_sign_key']),
+        keyEpoch: (r['key_epoch'] as int?) ?? 0,
         createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
         unreadCount: (r['unread_count'] as int?) ?? 0,
-        lastMessagePreview: r['last_body'] as String?,
+        lastMessagePreview: _previewOf(r),
         lastMessageAt: lastTimeMs != null
             ? DateTime.fromMillisecondsSinceEpoch(lastTimeMs)
             : null,
         isPinned: ((r['is_pinned'] as int?) ?? 0) == 1,
-      );
-    }).toList();
+      ));
+    }
+    return groups;
   }
 
   Future<void> upsertGroupMember({
@@ -794,6 +1032,8 @@ class DrimDatabase {
     required String userId,
     required String nickname,
     Uint8List? avatarBytes,
+    Uint8List? publicKeyBytes,
+    DateTime? joinedAt,
     DateTime? seenAt,
   }) async {
     final db = _requireDb;
@@ -802,15 +1042,19 @@ class DrimDatabase {
     final nowMs = (seenAt ?? DateTime.now()).millisecondsSinceEpoch;
     final existing = await db.query(
       'group_members',
-      columns: ['joined_at', 'avatar_bytes', 'nickname'],
+      columns: ['joined_at', 'avatar_bytes', 'nickname', 'public_key'],
       where: 'group_id = ? AND user_id = ?',
       whereArgs: [gId, uId],
       limit: 1,
     );
 
-    final joinedAt = existing.isNotEmpty
+    // We may hear of someone long after they joined; keep the earliest known time.
+    final knownJoinMs = existing.isNotEmpty
         ? (existing.first['joined_at'] as int)
         : nowMs;
+    final claimedJoinMs = joinedAt?.millisecondsSinceEpoch ?? knownJoinMs;
+    final joinedAtMs =
+        claimedJoinMs < knownJoinMs ? claimedJoinMs : knownJoinMs;
     final resolvedName = nickname.trim().isNotEmpty
         ? nickname.trim()
         : (existing.isNotEmpty
@@ -826,7 +1070,9 @@ class DrimDatabase {
         'user_id': uId,
         'nickname': resolvedName,
         'avatar_bytes': preservedAvatar,
-        'joined_at': joinedAt,
+        'public_key': publicKeyBytes ??
+            (existing.isNotEmpty ? _asBytes(existing.first['public_key']) : null),
+        'joined_at': joinedAtMs,
         'last_seen_at': nowMs,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -846,6 +1092,7 @@ class DrimDatabase {
         userId: r['user_id'] as String,
         nickname: r['nickname'] as String,
         avatarBytes: _asBytes(r['avatar_bytes']),
+        publicKeyBytes: _asBytes(r['public_key']),
         joinedAt: DateTime.fromMillisecondsSinceEpoch(r['joined_at'] as int),
         lastSeenAt:
             DateTime.fromMillisecondsSinceEpoch(r['last_seen_at'] as int),
@@ -856,23 +1103,27 @@ class DrimDatabase {
   // MARK: - Messages & Store-and-Forward Outbox
 
   Future<void> insertMessage(ChatMessage msg) async {
+    final msgId = msg.msgId.toLowerCase();
+    final content = await _sealMessageValues(msgId, {
+      'body': msg.body,
+      'image_bytes': msg.imageBytes,
+      'audio_bytes': msg.audioBytes,
+      'spot_label': msg.spotLabel,
+      'reply_to_preview': msg.replyToPreview,
+    });
     await _requireDb.insert(
       'messages',
       {
-        'msg_id': msg.msgId.toLowerCase(),
+        ...content,
+        'msg_id': msgId,
         'peer_user_id': msg.conversationId.toLowerCase(),
         'is_group': msg.isGroup ? 1 : 0,
         'is_outgoing': msg.isOutgoing ? 1 : 0,
         'msg_kind': msg.kind.name,
-        'body': msg.body,
-        'image_bytes': msg.imageBytes,
-        'audio_bytes': msg.audioBytes,
         'audio_duration_ms': msg.audioDurationMs,
-        'spot_label': msg.spotLabel,
         'sender_id': msg.senderUserId,
         'sender_name': msg.senderName,
         'reply_to_msg_id': msg.replyToMsgId,
-        'reply_to_preview': msg.replyToPreview,
         'reply_to_sender_name': msg.replyToSenderName,
         'bubble_style_id': msg.bubbleStyleId,
         'hop_count': msg.hopCount,
@@ -929,11 +1180,23 @@ class DrimDatabase {
     if (hopCount != null) {
       map['hop_count'] = hopCount;
     }
+    if (status == ChatMessageStatus.delivered) {
+      await _markDeliveredNow('msg_id = ?', [cleanId]);
+    }
     await _requireDb.update(
       'messages',
       map,
       where: 'msg_id = ?',
       whereArgs: [cleanId],
+    );
+  }
+
+  Future<void> _markDeliveredNow(String where, List<Object?> args) async {
+    await _requireDb.update(
+      'messages',
+      {'delivered_at': DateTime.now().millisecondsSinceEpoch},
+      where: 'delivered_at IS NULL AND is_outgoing = 1 AND ($where)',
+      whereArgs: args,
     );
   }
 
@@ -947,7 +1210,7 @@ class DrimDatabase {
       whereArgs: [conversationId.toLowerCase(), isGroup ? 1 : 0],
       orderBy: 'created_at ASC',
     );
-    return rows.map(_rowToMessage).toList();
+    return _toMessages(rows);
   }
 
   /// Returns all queued outgoing messages waiting for BLE mesh range (Store-and-Forward).
@@ -959,31 +1222,47 @@ class DrimDatabase {
       orderBy: 'created_at ASC',
       limit: 25,
     );
-    return rows.map(_rowToMessage).toList();
+    return _toMessages(rows);
   }
 
-  /// Queued messages plus recent unacknowledged 1-to-1 `sent` messages (eligible for direct re-send).
-  Future<List<ChatMessage>> getPendingOutgoingMessages({
+  /// Queued messages plus recent ones nobody (or not every group member) has confirmed.
+  /// Holds no photos or audio, so it is cheap to poll; SOS comes first.
+  Future<List<PendingMessage>> getPendingOutgoing({
     Duration unackedGrace = const Duration(seconds: 8),
   }) async {
     final now = DateTime.now();
-    final graceCutoff = now.subtract(unackedGrace).millisecondsSinceEpoch;
-    final freshCutoff =
-        now.subtract(const Duration(hours: 24)).millisecondsSinceEpoch;
     final rows = await _requireDb.query(
       'messages',
-      where:
-          'is_outgoing = 1 AND (status = ? OR (status = ? AND is_group = 0 AND created_at < ? AND created_at > ?))',
+      columns: [
+        'msg_id',
+        'peer_user_id',
+        'is_group',
+        'msg_kind',
+        'status',
+        'created_at',
+      ],
+      where: 'is_outgoing = 1 AND (status = ? OR '
+          '(status = ? AND created_at < ? AND created_at > ?))',
       whereArgs: [
         ChatMessageStatus.queued.name,
         ChatMessageStatus.sent.name,
-        graceCutoff,
-        freshCutoff,
+        now.subtract(unackedGrace).millisecondsSinceEpoch,
+        now.subtract(const Duration(hours: 24)).millisecondsSinceEpoch,
       ],
-      orderBy: 'created_at ASC',
-      limit: 40,
+      orderBy: "msg_kind = 'sos' DESC, created_at ASC",
     );
-    return rows.map(_rowToMessage).toList();
+    return [
+      for (final r in rows)
+        PendingMessage(
+          msgId: r['msg_id'] as String,
+          conversationId: r['peer_user_id'] as String,
+          isGroup: r['is_group'] == 1,
+          isSos: r['msg_kind'] == RichMessageKind.sos.name,
+          status: ChatMessageStatus.fromDb(r['status'] as String),
+          createdAt:
+              DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
+        ),
+    ];
   }
 
   /// Messages left in `sending` after the app was killed mid-transfer go back to the outbox.
@@ -1060,7 +1339,7 @@ class DrimDatabase {
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    return _rowToMessage(rows.first);
+    return (await _toMessages(rows)).first;
   }
 
   Future<void> deleteMessage(String msgId) async {
@@ -1126,9 +1405,329 @@ class DrimDatabase {
         where: 'conversation_id = ?',
         whereArgs: [id],
       );
-      await txn.delete('group_members', where: 'group_id = ?', whereArgs: [id]);
+      // The creator's row stays: without their key we could not confirm that we got the
+      // news of being removed, and they would keep sending it.
+      await txn.delete(
+        'group_members',
+        where: 'group_id = ? AND user_id IS NOT '
+            '(SELECT creator_id FROM groups WHERE group_id = ?)',
+        whereArgs: [id, id],
+      );
+      await txn.delete(
+        'message_acks',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete('signing_keys', where: 'scope = ?', whereArgs: [id]);
+      await txn.delete(
+        'group_key_notices',
+        where: 'group_id = ?',
+        whereArgs: [id],
+      );
       await txn.delete('groups', where: 'group_id = ?', whereArgs: [id]);
     });
+  }
+
+  // MARK: - Group delivery receipts
+
+  /// Records that [userId] holds our group message. False when it is not our message.
+  Future<bool> recordGroupAck({
+    required String groupId,
+    required String msgId,
+    required String userId,
+  }) async {
+    final mine = await _requireDb.query(
+      'messages',
+      columns: ['msg_id'],
+      where:
+          'msg_id = ? AND peer_user_id = ? AND is_group = 1 AND is_outgoing = 1',
+      whereArgs: [msgId.toLowerCase(), groupId.toLowerCase()],
+      limit: 1,
+    );
+    if (mine.isEmpty) return false;
+    await _requireDb.insert(
+      'message_acks',
+      {
+        'conversation_id': groupId.toLowerCase(),
+        'msg_id': msgId.toLowerCase(),
+        'user_id': userId.toLowerCase(),
+        'acked_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    return true;
+  }
+
+  /// Message id -> members who confirmed it.
+  Future<Map<String, Set<String>>> getGroupAcks(String groupId) async {
+    final rows = await _requireDb.query(
+      'message_acks',
+      columns: ['msg_id', 'user_id'],
+      where: 'conversation_id = ?',
+      whereArgs: [groupId.toLowerCase()],
+    );
+    final out = <String, Set<String>>{};
+    for (final r in rows) {
+      out
+          .putIfAbsent(r['msg_id'] as String, () => {})
+          .add(r['user_id'] as String);
+    }
+    return out;
+  }
+
+  // MARK: - Signing keys, rotating friend keys & group key changes
+
+  static const String friendScope = '*';
+
+  /// A friend's or creator's key ([overwrite]) replaces a merely first-seen one.
+  Future<void> saveSigningKey({
+    required String scope,
+    required String userId,
+    required Uint8List publicKey,
+    bool overwrite = false,
+  }) async {
+    await _requireDb.insert(
+      'signing_keys',
+      {
+        'scope': scope.toLowerCase(),
+        'user_id': userId.toLowerCase(),
+        'public_key': publicKey,
+      },
+      conflictAlgorithm:
+          overwrite ? ConflictAlgorithm.replace : ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<Uint8List?> getSigningKey({
+    required String groupId,
+    required String userId,
+  }) async {
+    final rows = await _requireDb.query(
+      'signing_keys',
+      where: 'user_id = ? AND scope IN (?, ?)',
+      whereArgs: [userId.toLowerCase(), friendScope, groupId.toLowerCase()],
+    );
+    for (final r in rows) {
+      if (r['scope'] == friendScope) return _asBytes(r['public_key']);
+    }
+    return rows.isEmpty ? null : _asBytes(rows.first['public_key']);
+  }
+
+  Future<void> savePeerPrekey(String userId, PeerPrekey prekey) async {
+    final known = await getPeerPrekey(userId);
+    // A replayed old handshake must not roll the key back.
+    if (known != null && known.createdAtMs >= prekey.createdAtMs) return;
+    await _requireDb.insert(
+      'peer_prekeys',
+      {
+        'user_id': userId.toLowerCase(),
+        'prekey_id': prekey.id,
+        'public_key': prekey.publicKey,
+        'created_at': prekey.createdAtMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<PeerPrekey?> getPeerPrekey(String userId) async {
+    final rows = await _requireDb.query(
+      'peer_prekeys',
+      where: 'user_id = ?',
+      whereArgs: [userId.toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return PeerPrekey(
+      id: rows.first['prekey_id'] as String,
+      publicKey: _asBytes(rows.first['public_key'])!,
+      createdAtMs: rows.first['created_at'] as int,
+    );
+  }
+
+  /// Key of someone we only know through a shared group.
+  Future<Uint8List?> getMemberPublicKey(String userId) async {
+    final id = userId.toLowerCase();
+    for (final table in ['group_members', 'group_key_notices']) {
+      final rows = await _requireDb.query(
+        table,
+        columns: ['public_key'],
+        where: 'user_id = ? AND public_key IS NOT NULL',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) return _asBytes(rows.first['public_key']);
+    }
+    return null;
+  }
+
+  /// Removes [removedUserId], switches to [newKey] and queues a notice for everyone
+  /// whose public key is known. [newNoticeId] makes one packet id per person.
+  Future<void> removeMemberAndRotateKey({
+    required String groupId,
+    required String removedUserId,
+    required String myUserId,
+    required Uint8List newKey,
+    required int epoch,
+    required String Function() newNoticeId,
+  }) async {
+    final gid = groupId.toLowerCase();
+    final removed = removedUserId.toLowerCase();
+    final sealedKey = await _sealGroupKey(gid, newKey);
+    await _requireDb.transaction((txn) async {
+      final members = await txn.query(
+        'group_members',
+        columns: ['user_id', 'public_key'],
+        where: 'group_id = ? AND public_key IS NOT NULL AND user_id != ?',
+        whereArgs: [gid, myUserId.toLowerCase()],
+      );
+      for (final m in members) {
+        await txn.insert(
+          'group_key_notices',
+          {
+            'group_id': gid,
+            'user_id': m['user_id'],
+            'msg_id': newNoticeId(),
+            'public_key': m['public_key'],
+            'is_removed': m['user_id'] == removed ? 1 : 0,
+            'created_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      await txn.delete(
+        'group_members',
+        where: 'group_id = ? AND user_id = ?',
+        whereArgs: [gid, removed],
+      );
+      await txn.update(
+        'groups',
+        {'secret_key': sealedKey, 'key_epoch': epoch},
+        where: 'group_id = ?',
+        whereArgs: [gid],
+      );
+    });
+  }
+
+  /// Applies a key change announced by the group's creator.
+  Future<void> applyNewGroupKey({
+    required String groupId,
+    required Uint8List newKey,
+    required int epoch,
+    required List<String> removedUserIds,
+  }) async {
+    final gid = groupId.toLowerCase();
+    final sealedKey = await _sealGroupKey(gid, newKey);
+    await _requireDb.update(
+      'groups',
+      {'secret_key': sealedKey, 'key_epoch': epoch},
+      where: 'group_id = ?',
+      whereArgs: [gid],
+    );
+    for (final id in removedUserIds) {
+      await _requireDb.delete(
+        'group_members',
+        where: 'group_id = ? AND user_id = ?',
+        whereArgs: [gid, id.toLowerCase()],
+      );
+    }
+  }
+
+  /// Deletes the group here and queues a notice for every member whose key is known.
+  Future<void> disbandGroup({
+    required String groupId,
+    required String myUserId,
+    required String Function() newNoticeId,
+  }) async {
+    final gid = groupId.toLowerCase();
+    final members = await _requireDb.query(
+      'group_members',
+      columns: ['user_id', 'public_key'],
+      where: 'group_id = ? AND public_key IS NOT NULL AND user_id != ?',
+      whereArgs: [gid, myUserId.toLowerCase()],
+    );
+    await deleteGroupAndHistory(gid);
+    for (final m in members) {
+      await _requireDb.insert('group_key_notices', {
+        'group_id': gid,
+        'user_id': m['user_id'],
+        'msg_id': newNoticeId(),
+        'public_key': m['public_key'],
+        'is_removed': 1,
+        'created_at': DateTime.now().millisecondsSinceEpoch,
+      });
+    }
+  }
+
+  Future<List<GroupKeyNotice>> getGroupKeyNotices() async {
+    // Someone not met for a month has most likely removed the app.
+    await _requireDb.delete(
+      'group_key_notices',
+      where: 'created_at < ?',
+      whereArgs: [
+        DateTime.now()
+            .subtract(const Duration(days: 30))
+            .millisecondsSinceEpoch,
+      ],
+    );
+    final rows = await _requireDb.query('group_key_notices');
+    return [
+      for (final r in rows)
+        GroupKeyNotice(
+          groupId: r['group_id'] as String,
+          userId: r['user_id'] as String,
+          msgId: r['msg_id'] as String,
+          publicKeyBytes: _asBytes(r['public_key'])!,
+          isRemoved: r['is_removed'] == 1,
+        ),
+    ];
+  }
+
+  Future<void> deleteGroupKeyNotice({
+    required String userId,
+    String? msgId,
+    String? groupId,
+  }) async {
+    await _requireDb.delete(
+      'group_key_notices',
+      where: 'user_id = ? AND ${msgId != null ? 'msg_id' : 'group_id'} = ?',
+      whereArgs: [userId.toLowerCase(), (msgId ?? groupId!).toLowerCase()],
+    );
+  }
+
+  // MARK: - Field test
+
+  Future<FieldTestStats> getFieldTestStats(DateTime since) async {
+    final rows = await _requireDb.rawQuery('''
+      SELECT m.is_group, m.created_at, m.delivered_at, m.status, m.hop_count,
+        (SELECT COUNT(*) FROM message_acks a WHERE a.msg_id = m.msg_id) AS acks
+      FROM messages m
+      WHERE m.is_outgoing = 1 AND m.created_at >= ?
+        AND m.msg_kind IN ('text', 'image', 'voice', 'pin', 'sos', 'nudge')
+        AND m.status != 'recalled'
+    ''', [since.millisecondsSinceEpoch]);
+    var delivered = 0;
+    var maxHops = 0;
+    final delays = <Duration>[];
+    for (final r in rows) {
+      final status = ChatMessageStatus.fromDb(r['status'] as String);
+      final done = status == ChatMessageStatus.delivered ||
+          status == ChatMessageStatus.read;
+      if (!done) continue;
+      delivered++;
+      final hops = (r['hop_count'] as int?) ?? 1;
+      if (r['is_group'] == 0 && hops > maxHops) maxHops = hops;
+      final at = r['delivered_at'] as int?;
+      if (at != null) {
+        delays.add(Duration(milliseconds: at - (r['created_at'] as int)));
+      }
+    }
+    delays.sort();
+    return FieldTestStats(
+      sent: rows.length,
+      delivered: delivered,
+      medianDelay: delays.isEmpty ? null : delays[delays.length ~/ 2],
+      maxHops: maxHops,
+    );
   }
 
   // MARK: - Lightweight Read Receipts
@@ -1148,6 +1747,10 @@ class DrimDatabase {
     );
     if (targetRows.isEmpty) return;
     final cutoffMs = targetRows.first['created_at'] as int;
+    await _markDeliveredNow(
+      "peer_user_id = ? AND is_group = 0 AND created_at <= ? AND status IN ('queued', 'sending', 'sent')",
+      [peerId, cutoffMs],
+    );
     await db.update(
       'messages',
       {'status': ChatMessageStatus.read.name},

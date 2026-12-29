@@ -31,9 +31,17 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
 
   DrimController get controller => widget.controller;
 
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    // The microphone must not stay on once the app has left the screen.
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        if (_isRecording) unawaited(_cancelVoiceRecord());
+      },
+    );
     for (final m in controller.publicMeshMessages) {
       _seenMsgIds.add(m.msgId.toLowerCase());
     }
@@ -42,6 +50,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _recordTimer?.cancel();
     if (_isRecording) {
       unawaited(controller.nativePlatform.cancelVoiceRecord());
@@ -142,6 +151,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
 
   Future<void> _sendQuickSpot({required bool isSos}) async {
     final l10n = DrimL10n.of(context);
+    // Not disposed: the closing dialog still builds with it, then it is garbage collected.
     final labelCtrl = TextEditingController();
     final spot = await showDialog<String>(
       context: context,
@@ -186,7 +196,6 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
         ],
       ),
     );
-    labelCtrl.dispose();
     if (spot == null || spot.isEmpty) return;
     try {
       await controller.sendPublicMeshMessage(

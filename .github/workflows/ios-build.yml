@@ -29,6 +29,10 @@ jobs:
           channel: stable
           cache: true
 
+      # iOS only turns on Liquid Glass for apps built with Xcode 26. This image defaults to 16.4.
+      - name: Select Xcode 26
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
       - name: Verify Flutter & Xcode versions
         run: |
           flutter --version
@@ -389,6 +393,10 @@ jobs:
                   '        </provider>\n    '
               )
               txt = txt.replace("</application>", provider_xml + "</application>", 1)
+
+          # Chats and keys must not be copied to a cloud backup.
+          if "android:allowBackup" not in txt:
+              txt = txt.replace("<application", '<application\n        android:allowBackup="false"', 1)
 
           txt = re.sub(r'android:label="[^"]*"', 'android:label="DrimLink"', txt, count=1)
           manifest.write_text(txt, encoding="utf-8")

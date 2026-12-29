@@ -4,6 +4,7 @@ import 'dart:ui' as ui show Image, ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../theme/drim_theme.dart';
+import 'idle_motion.dart';
 
 /// Unified one-piece 9-slice bubble decorator (100% original DrimLink designs).
 ///
@@ -270,6 +271,7 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
   @override
   void initState() {
     super.initState();
+    IdleMotion.isQuiet.addListener(_syncAnim);
     _syncAnim();
   }
 
@@ -286,7 +288,8 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
   void _syncAnim() {
     final hasCustom = widget.customImagePath != null &&
         widget.customImagePath!.isNotEmpty;
-    if (!hasCustom && widget.wallpaper.isAnimated && !widget.reduceMotion) {
+    if (!hasCustom && widget.wallpaper.isAnimated && !widget.reduceMotion &&
+        !IdleMotion.isQuiet.value) {
       _ctrl ??= AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 12000),
@@ -299,6 +302,7 @@ class _DrimChatWallpaperBackdropState extends State<DrimChatWallpaperBackdrop>
 
   @override
   void dispose() {
+    IdleMotion.isQuiet.removeListener(_syncAnim);
     _ctrl?.dispose();
     super.dispose();
   }

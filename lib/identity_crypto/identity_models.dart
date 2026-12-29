@@ -131,11 +131,19 @@ class GroupQrInvite {
   /// Optional 16-char hex userId of the group creator (disband owner).
   final String? creatorId;
 
+  /// Creator's Ed25519 key, so a new member can verify owner commands from the start.
+  final Uint8List? creatorSignKey;
+
+  /// Which generation of the group key this pass holds (0 = never changed).
+  final int keyEpoch;
+
   const GroupQrInvite({
     required this.groupId,
     required this.groupName,
     required this.secretKeyBytes,
     this.creatorId,
+    this.creatorSignKey,
+    this.keyEpoch = 0,
   });
 
   Uint8List get groupIdBytes => ByteCodec.fromHex(groupId);
@@ -149,6 +157,9 @@ class GroupQrInvite {
       'gk': ByteCodec.toBase64UrlNoPad(secretKeyBytes),
       if (creatorId != null && creatorId!.isNotEmpty)
         'cid': creatorId!.toLowerCase(),
+      if (creatorSignKey != null)
+        'csk': ByteCodec.toBase64UrlNoPad(creatorSignKey!),
+      if (keyEpoch > 0) 'ep': '$keyEpoch',
     };
     return Uri(
       scheme: 'drimlink',
@@ -186,12 +197,21 @@ class GroupQrInvite {
         } catch (_) {}
       }
 
+      Uint8List? creatorSignKey;
+      final cskRaw = (uri.queryParameters['csk'] ?? '').trim();
+      if (cskRaw.isNotEmpty) {
+        creatorSignKey = ByteCodec.fromBase64Url(cskRaw);
+        if (creatorSignKey.length != 32) return null;
+      }
+
       final safeName = name.length > 36 ? name.substring(0, 36) : name;
       return GroupQrInvite(
         groupId: gid,
         groupName: safeName,
         secretKeyBytes: gkBytes,
         creatorId: validCreatorId,
+        creatorSignKey: creatorSignKey,
+        keyEpoch: int.tryParse(uri.queryParameters['ep'] ?? '') ?? 0,
       );
     } catch (_) {
       return null;
@@ -249,6 +269,11 @@ class RichPayloadEnvelope {
   /// packets because older app versions ignore unknown fields on those kinds.
   final Map<String, dynamic>? chatTheme;
 
+  /// Machine-to-machine data (group receipts, public keys, new group keys).
+  /// Travels as an extra field on existing kinds, because older app versions ignore
+  /// unknown fields but would show an unknown kind as a text message.
+  final Map<String, dynamic>? control;
+
   const RichPayloadEnvelope({
     required this.kind,
     this.text = '',
@@ -265,11 +290,14 @@ class RichPayloadEnvelope {
     this.replyToPreview,
     this.replyToSenderName,
     this.chatTheme,
+    this.control,
   });
 
-  String encodeToPlaintext() {
+  String encodeToPlaintext({bool forceJson = false}) {
     // Keep pure 1-to-1 text compact if no extra metadata is attached
-    if (kind == RichMessageKind.text &&
+    if (!forceJson &&
+        kind == RichMessageKind.text &&
+        control == null &&
         senderName == null &&
         imageBytes == null &&
         audioBytes == null &&
@@ -310,6 +338,7 @@ class RichPayloadEnvelope {
       if (replyToSenderName != null && replyToSenderName!.isNotEmpty)
         'rsn': replyToSenderName,
       if (chatTheme != null) 'th': chatTheme,
+      if (control != null) 'c': control,
     };
     return jsonEncode(map);
   }
@@ -343,6 +372,9 @@ class RichPayloadEnvelope {
             replyToSenderName: map['rsn'] as String?,
             chatTheme: map['th'] is Map
                 ? Map<String, dynamic>.from(map['th'] as Map)
+                : null,
+            control: map['c'] is Map
+                ? Map<String, dynamic>.from(map['c'] as Map)
                 : null,
           );
         }

@@ -111,9 +111,17 @@ class _ChatScreenState extends State<ChatScreen>
     return _imageProviderCache.putIfAbsent(msg.msgId, () => MemoryImage(bytes));
   }
 
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    // The microphone must not stay on once the app has left the screen.
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        if (_isRecordingVoice) unawaited(_cancelVoiceRecord());
+      },
+    );
     if (widget.initialDraftText.isNotEmpty) {
       _inputCtrl.text = widget.initialDraftText;
     }
@@ -300,6 +308,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _recordTimer?.cancel();
     if (_isRecordingVoice) {
       unawaited(widget.controller.nativePlatform.cancelVoiceRecord());
@@ -827,6 +836,7 @@ class _ChatScreenState extends State<ChatScreen>
     GroupRoom grp,
   ) async {
     final l10n = DrimL10n.of(context);
+    // Not disposed: the closing dialog still builds with it, then it is garbage collected.
     final nameCtrl = TextEditingController(text: grp.name);
     final nextName = await showDialog<String>(
       context: context,
@@ -877,7 +887,6 @@ class _ChatScreenState extends State<ChatScreen>
         ],
       ),
     );
-    nameCtrl.dispose();
     if (nextName != null && nextName.length >= 2 && nextName != grp.name) {
       HapticFeedback.mediumImpact();
       await widget.controller.renameGroup(grp.groupId, nextName);
@@ -894,7 +903,9 @@ class _ChatScreenState extends State<ChatScreen>
       'Exit Gate',
     ];
     String selected = spots.first;
+    // Not disposed: the closing dialog still builds with it, then it is garbage collected.
     final customSpotCtrl = TextEditingController();
+    // Not disposed: the closing dialog still builds with it, then it is garbage collected.
     final noteCtrl = TextEditingController();
 
     final confirmed = await showDialog<bool>(
@@ -1012,8 +1023,6 @@ class _ChatScreenState extends State<ChatScreen>
     final customSpot = customSpotCtrl.text.trim();
     final finalSpot = customSpot.isNotEmpty ? customSpot : selected;
     final note = noteCtrl.text.trim();
-    customSpotCtrl.dispose();
-    noteCtrl.dispose();
     if (confirmed == true) {
       HapticFeedback.heavyImpact();
       await _dispatchPayload(
@@ -1147,6 +1156,17 @@ class _ChatScreenState extends State<ChatScreen>
         final messageById = <String, ChatMessage>{
           for (final m in messages) m.msgId.toLowerCase(): m,
         };
+        // Answering an SOS is an ordinary reply, so it is delivered as reliably as one.
+        final sosRepliesById = <String, List<ChatMessage>>{
+          for (final m in messages)
+            if (m.kind == RichMessageKind.sos) m.msgId.toLowerCase(): [],
+        };
+        if (sosRepliesById.isNotEmpty) {
+          for (final m in messages) {
+            if (m.status == ChatMessageStatus.recalled) continue;
+            sosRepliesById[m.replyToMsgId?.toLowerCase()]?.add(m);
+          }
+        }
         final livePeerAvatarBytes = widget.peer != null
             ? (widget.controller.findContact(widget.peer!.userId)?.avatarBytes ??
                 widget.peer?.avatarBytes)
@@ -1356,7 +1376,7 @@ class _ChatScreenState extends State<ChatScreen>
                           ? DrimThemeAtmosphere(
                               finish: finish,
                               reduceMotion: widget.controller.reduceMotion,
-                              intensity: 0.78,
+                              intensity: 0.35,
                             )
                           : DrimChatWallpaperBackdrop(
                               wallpaper: activeWallpaper,
@@ -1649,17 +1669,6 @@ class _ChatScreenState extends State<ChatScreen>
                                       msg.msgId,
                                       isGroup: widget.isGroup,
                                     );
-                                    final incomingAvatarFrame = !msg.isOutgoing
-                                        ? (widget.isGroup
-                                            ? DrimAvatarFrame.fromId(
-                                                senderKey != null
-                                                    ? widget.controller
-                                                        .findContact(senderKey)
-                                                        ?.avatarFrameId
-                                                    : null,
-                                              )
-                                            : livePeerFrame)
-                                        : DrimAvatarFrame.none;
 
                                       return DrimMessageEntrance(
                                         key: ValueKey<String>(msg.msgId),
@@ -1721,6 +1730,15 @@ class _ChatScreenState extends State<ChatScreen>
                                                       msg.msgId,
                                                     )
                                                   : 0,
+                                              groupReach: widget.isGroup
+                                                  ? widget.controller
+                                                      .groupReachFor(
+                                                      widget.group!.groupId,
+                                                      msg.msgId,
+                                                    )
+                                                  : null,
+                                              sosReplies: sosRepliesById[
+                                                  msg.msgId.toLowerCase()],
                                               onTapReplyQuote: (targetId) =>
                                                   _onTapReplyQuote(
                                                 targetId,
@@ -1838,8 +1856,6 @@ class _ChatScreenState extends State<ChatScreen>
                                                   incomingAvatarLabel,
                                               incomingAvatarBytes:
                                                   incomingAvatarBytes,
-                                              incomingAvatarFrame:
-                                                  incomingAvatarFrame,
                                               dropAvatar:
                                                   shouldAnimateEntrance &&
                                                       !widget.controller
@@ -1874,6 +1890,15 @@ class _ChatScreenState extends State<ChatScreen>
                                                       msg.msgId,
                                                     )
                                                   : 0,
+                                              groupReach: widget.isGroup
+                                                  ? widget.controller
+                                                      .groupReachFor(
+                                                      widget.group!.groupId,
+                                                      msg.msgId,
+                                                    )
+                                                  : null,
+                                              sosReplies: sosRepliesById[
+                                                  msg.msgId.toLowerCase()],
                                               onTapReplyQuote: (targetId) =>
                                                   _onTapReplyQuote(
                                                 targetId,
@@ -2835,6 +2860,17 @@ class _ChatScreenState extends State<ChatScreen>
                                 ],
                               ),
                             ),
+                            if (isCreator && !isSelf)
+                              TextButton(
+                                onPressed: () =>
+                                    _confirmRemoveMember(ctx, grp, m),
+                                child: Text(
+                                  l10n.removeMemberAction,
+                                  style: const TextStyle(
+                                    color: DrimColors.inkSecondary,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       );
@@ -2870,6 +2906,70 @@ class _ChatScreenState extends State<ChatScreen>
             ),
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _confirmRemoveMember(
+    BuildContext context,
+    GroupRoom grp,
+    GroupMember member,
+  ) async {
+    final l10n = DrimL10n.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        title: Text(
+          l10n.removeMemberTitle(member.nickname),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        content: Text(l10n.removeMemberBody, style: DrimType.meta),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              l10n.cancel,
+              style: const TextStyle(color: DrimColors.inkSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              l10n.removeMemberAction,
+              style: const TextStyle(
+                color: DrimColors.danger,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final needRescan =
+        await widget.controller.removeGroupMember(grp.groupId, member.userId);
+    if (needRescan.isEmpty || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DrimColors.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DrimTokens.radiusCard),
+        ),
+        content: Text(
+          l10n.membersMustRescan(needRescan.join(', ')),
+          style: DrimType.meta,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.ok),
+          ),
+        ],
       ),
     );
   }
@@ -3607,7 +3707,6 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final bool showIncomingAvatar;
   final String? incomingAvatarLabel;
   final Uint8List? incomingAvatarBytes;
-  final DrimAvatarFrame incomingAvatarFrame;
   final bool dropAvatar;
   final List<MessageReaction> reactions;
   final VoidCallback? onDoubleTapHeart;
@@ -3631,6 +3730,10 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final bool showGroupAuthor;
   final bool isLatestOutgoing;
   final int groupReadCount;
+  final ({int reached, int total})? groupReach;
+
+  /// Replies to this message when it is an SOS.
+  final List<ChatMessage>? sosReplies;
   final ValueChanged<String>? onTapReplyQuote;
   final VoidCallback? onTapImage;
   final bool isPlayingVoice;
@@ -3651,7 +3754,6 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.showIncomingAvatar = false,
     this.incomingAvatarLabel,
     this.incomingAvatarBytes,
-    this.incomingAvatarFrame = DrimAvatarFrame.none,
     this.dropAvatar = false,
     this.reactions = const [],
     this.onDoubleTapHeart,
@@ -3675,6 +3777,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     required this.showGroupAuthor,
     required this.isLatestOutgoing,
     this.groupReadCount = 0,
+    this.groupReach,
+    this.sosReplies,
     this.onTapReplyQuote,
     this.onTapImage,
     this.isPlayingVoice = false,
@@ -3713,10 +3817,8 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     final hasReply = message.replyToMsgId != null &&
         message.replyToMsgId!.isNotEmpty &&
         message.status != ChatMessageStatus.recalled;
-    // Frame artwork overflows the 28px avatar, so the gap grows until the bubble clears it.
-    final double avatarGap =
-        math.max(8.0, incomingAvatarFrame.overflowAt(28) + 2);
-    final double incomingLane = 28 + avatarGap;
+    const double avatarGap = 8;
+    const double incomingLane = 28 + avatarGap;
 
     Widget bubbleCore = _DoubleTapHeartWrapper(
       onDoubleTap: onDoubleTapHeart,
@@ -3734,6 +3836,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         isPlayingVoice: isPlayingVoice,
         onToggleVoice: onToggleVoice,
         onSosQuickReply: onSosQuickReply,
+        sosReplies: sosReplies ?? const [],
         onRetry: onRetry,
       ),
     );
@@ -3841,12 +3944,11 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                           avatarBytes: incomingAvatarBytes,
                           size: 28,
                           finish: finish,
-                          frame: incomingAvatarFrame,
                         ),
                       )
                     : null,
               ),
-              SizedBox(width: avatarGap),
+              const SizedBox(width: avatarGap),
               Flexible(child: bubbleCore),
             ],
           );
@@ -4183,7 +4285,10 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     if (isLatestOutgoing &&
         message.isGroup &&
         message.status == ChatMessageStatus.sent) {
-      return l10n.statusSentGroup;
+      final reach = groupReach;
+      return reach != null && reach.reached > 0
+          ? l10n.statusReachedMembers(reach.reached, reach.total)
+          : l10n.statusSentGroup;
     }
     return null;
   }
@@ -4201,6 +4306,7 @@ class _CleanBubbleBody extends StatelessWidget {
   final bool isPlayingVoice;
   final VoidCallback? onToggleVoice;
   final ValueChanged<String>? onSosQuickReply;
+  final List<ChatMessage> sosReplies;
   final VoidCallback? onRetry;
 
   const _CleanBubbleBody({
@@ -4215,6 +4321,7 @@ class _CleanBubbleBody extends StatelessWidget {
     this.isPlayingVoice = false,
     this.onToggleVoice,
     this.onSosQuickReply,
+    this.sosReplies = const [],
     this.onRetry,
   });
 
@@ -4408,6 +4515,10 @@ class _CleanBubbleBody extends StatelessWidget {
 
     // Clean crimson SOS card
     if (isSos) {
+      final sosResponders = {
+        for (final m in sosReplies)
+          if (!m.isOutgoing) m.senderName ?? l10n.sosSomeone,
+      };
       return Container(
         constraints: BoxConstraints(
           maxWidth: MediaQuery.sizeOf(context).width * 0.74,
@@ -4465,12 +4576,30 @@ class _CleanBubbleBody extends StatelessWidget {
                 ),
               ),
             ],
+            if (isMe) ...[
+              const SizedBox(height: 8),
+              Text(
+                sosResponders.isEmpty
+                    ? l10n.sosNobodyYet
+                    : l10n.sosAcknowledgedBy(sosResponders.join(', ')),
+                style: const TextStyle(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: DrimColors.inkSecondary,
+                ),
+              ),
+            ],
             if (!isMe && onSosQuickReply != null) ...[
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
                 children: [
+                  if (!sosReplies.any((m) => m.isOutgoing))
+                    _SosQuickPill(
+                      label: l10n.sosAcknowledge,
+                      onTap: () => onSosQuickReply!(l10n.sosAcknowledge),
+                    ),
                   _SosQuickPill(
                     label: l10n.sosQuickComing,
                     onTap: () => onSosQuickReply!(l10n.sosQuickComing),

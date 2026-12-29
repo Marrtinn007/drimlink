@@ -13,6 +13,10 @@ abstract class KeyStorage {
   Future<void> saveIdentity(LocalIdentity identity);
   Future<void> updateNickname(String nickname);
   Future<void> deleteIdentity();
+
+  /// Private halves of the rotating 1-to-1 keys, as one opaque string.
+  Future<String?> loadPrekeys();
+  Future<void> savePrekeys(String value);
   bool get usingHardwareKeychain;
 }
 
@@ -23,7 +27,9 @@ class SecureKeyStorage implements KeyStorage {
   static const _kNickname = 'drimlink_identity_nick_v1';
   static const _kPubKey = 'drimlink_identity_pub_v1';
   static const _kPrivSeed = 'drimlink_identity_seed_v1';
+  static const _kPrekeys = 'drimlink_prekeys_v1';
   static const _fallbackFileName = '.drimlink_keystore_v1.json';
+  static const _prekeysFallbackFileName = '.drimlink_prekeys_v1.json';
 
   final FlutterSecureStorage _secureStorage;
   bool _usingHardwareKeychain = true;
@@ -97,29 +103,56 @@ class SecureKeyStorage implements KeyStorage {
   }
 
   @override
+  Future<String?> loadPrekeys() async {
+    try {
+      final value = await _secureStorage.read(key: _kPrekeys);
+      if (value != null) return value;
+    } catch (_) {}
+    try {
+      final file = await _fallbackFile(_prekeysFallbackFileName);
+      return await file.exists() ? await file.readAsString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> savePrekeys(String value) async {
+    try {
+      await _secureStorage.write(key: _kPrekeys, value: value);
+    } catch (_) {
+      final file = await _fallbackFile(_prekeysFallbackFileName);
+      await file.writeAsString(value, flush: true);
+    }
+  }
+
+  @override
   Future<void> deleteIdentity() async {
     try {
+      await _secureStorage.delete(key: _kPrekeys);
       await _secureStorage.delete(key: _kUserId);
       await _secureStorage.delete(key: _kNickname);
       await _secureStorage.delete(key: _kPubKey);
       await _secureStorage.delete(key: _kPrivSeed);
     } catch (_) {}
-    try {
-      final file = await _fallbackFile();
-      if (await file.exists()) {
-        await file.delete();
-      }
-    } catch (_) {}
+    for (final name in [_fallbackFileName, _prekeysFallbackFileName]) {
+      try {
+        final file = await _fallbackFile(name);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
     _usingHardwareKeychain = true;
   }
 
-  Future<File> _fallbackFile() async {
+  Future<File> _fallbackFile([String name = _fallbackFileName]) async {
     final dbDir = await getDatabasesPath();
     final dir = Directory(dbDir);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    return File(p.join(dbDir, _fallbackFileName));
+    return File(p.join(dbDir, name));
   }
 
   Future<void> _saveToSandboxFallback(LocalIdentity identity) async {
@@ -161,6 +194,13 @@ class SecureKeyStorage implements KeyStorage {
 /// Pure in-memory key storage for fast deterministic unit tests.
 class InMemoryKeyStorage implements KeyStorage {
   LocalIdentity? _stored;
+  String? _prekeys;
+
+  @override
+  Future<String?> loadPrekeys() async => _prekeys;
+
+  @override
+  Future<void> savePrekeys(String value) async => _prekeys = value;
 
   @override
   bool get usingHardwareKeychain => true;
@@ -187,6 +227,7 @@ class InMemoryKeyStorage implements KeyStorage {
 
   @override
   Future<void> deleteIdentity() async {
+    _prekeys = null;
     _stored = null;
   }
 }
