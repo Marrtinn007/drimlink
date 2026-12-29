@@ -203,7 +203,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     decoration: InputDecoration(
                       hintText: l10n.onboardingNameHint,
                       filled: true,
-                      fillColor: const Color(0xFF141418),
+                      fillColor: DrimColors.surface,
                       counterText: '',
                       errorText: _error,
                       contentPadding: const EdgeInsets.symmetric(
@@ -240,7 +240,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           : Text(
                               l10n.onboardingCta,
                               style: const TextStyle(
-                                fontSize: 15.5,
+                                fontSize: 16,
                                 fontWeight: FontWeight.w600,
                                 color: DrimColors.inkOnLight,
                               ),

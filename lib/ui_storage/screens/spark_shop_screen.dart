@@ -142,7 +142,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                         Text(
                           '${controller.sparkBalance}',
                           style: const TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w700,
                             color: DrimColors.inkPrimary,
                             fontFeatures: DrimType.tabular,
@@ -324,7 +324,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                   Text(
                     l10n.isThai ? 'พรีวิวขนาดจริง' : 'Live preview',
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: DrimColors.inkMuted,
                     ),
                   ),
@@ -344,7 +344,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                         ? 'เปลี่ยนกรอบข้อความเป็นชิ้นเดียวเนียนๆ แบบนี้เลย ✨'
                         : 'One-piece sculpted bubble that stretches cleanly!',
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       height: 1.35,
                       fontWeight: FontWeight.w500,
                       color: txtColor,
@@ -439,7 +439,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                                   vertical: 8,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF1F1F26).withAlpha(235),
+                                  color: DrimColors.surfaceHover.withAlpha(235),
                                   borderRadius: BorderRadius.circular(18),
                                 ),
                                 child: Text(
@@ -447,7 +447,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                                       ? 'พื้นหลังใหม่สวยมาก!'
                                       : 'Love this chat backdrop!',
                                   style: const TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 13,
                                     color: DrimColors.inkPrimary,
                                   ),
                                 ),
@@ -594,7 +594,7 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                         Text(
                           '${((1.0 - controller.wallpaperDim) * 100).round()}%',
                           style: const TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             color: DrimColors.inkSecondary,
                             fontFeatures: DrimType.tabular,
                           ),
@@ -709,7 +709,7 @@ class _AnimatedBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 9.5,
+          fontSize: 11,
           fontWeight: FontWeight.w700,
           color: accent,
         ),
@@ -781,7 +781,7 @@ class _AvatarFrameCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
@@ -851,7 +851,7 @@ class _BubbleStyleCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: txtColor,
                   ),
@@ -864,7 +864,7 @@ class _BubbleStyleCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
@@ -944,7 +944,7 @@ class _WallpaperCard extends StatelessWidget {
                               width: 58,
                               height: 12,
                               decoration: BoxDecoration(
-                                color: const Color(0xFF23232C).withAlpha(225),
+                                color: DrimColors.surfaceHover.withAlpha(225),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                             ),
@@ -983,7 +983,7 @@ class _WallpaperCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
@@ -1054,7 +1054,7 @@ class _QrStyleCard extends StatelessWidget {
                     else
                       Container(
                         decoration: BoxDecoration(
-                          color: const Color(0xFF131318),
+                          color: DrimColors.surface,
                           border: Border.all(
                             color: style.borderColor,
                             width: 1.5,
@@ -1088,7 +1088,7 @@ class _QrStyleCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),
@@ -1156,7 +1156,7 @@ class _ShopStatusChip extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontSize: 11.5,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
           color: fg,
           fontFeatures: DrimType.tabular,

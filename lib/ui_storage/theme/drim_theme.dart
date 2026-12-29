@@ -448,6 +448,9 @@ enum DrimAvatarFrame {
     required this.colors,
   });
 
+  /// How far the frame artwork extends past each edge of an avatar of [size].
+  double overflowAt(double size) => size * (artScale - 1) / 2;
+
   static DrimAvatarFrame fromId(String? raw) {
     for (final f in DrimAvatarFrame.values) {
       if (f.id == raw) return f;
@@ -685,8 +688,8 @@ class DrimColors {
   static const Color hairlineSoft = Color(0x0AFFFFFF);
 
   static const Color inkPrimary = Color(0xFFF5F5F7);
-  static const Color inkSecondary = Color(0xFF9A9AA3);
-  static const Color inkMuted = Color(0xFF63636B);
+  static const Color inkSecondary = Color(0xFFB0B0BA);
+  static const Color inkMuted = Color(0xFF8A8A94);
   static const Color inkOnLight = Color(0xFF0A0A0D);
 
   static const Color signalLive = Color(0xFF34D399);
@@ -772,7 +775,7 @@ class DrimType {
   );
 
   static const TextStyle meta = TextStyle(
-    fontSize: 12.5,
+    fontSize: 13,
     height: 1.35,
     fontWeight: FontWeight.w400,
     color: DrimColors.inkMuted,
@@ -820,7 +823,7 @@ class DrimTheme {
         backgroundColor: finish.surfaceRaisedColor,
         contentTextStyle: const TextStyle(
           color: DrimColors.inkPrimary,
-          fontSize: 13.5,
+          fontSize: 14,
           fontWeight: FontWeight.w500,
         ),
         shape: RoundedRectangleBorder(
@@ -848,7 +851,7 @@ class DrimTheme {
         ),
         errorStyle: const TextStyle(
           color: DrimColors.danger,
-          fontSize: 12.5,
+          fontSize: 13,
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 18, vertical: 14),

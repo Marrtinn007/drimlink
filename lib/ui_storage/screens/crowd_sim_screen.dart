@@ -115,10 +115,15 @@ class _CrowdSimScreenState extends State<CrowdSimScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Main Stage (0m) → Rear Gate (120m)',
-                              style: DrimType.meta,
+                            const Expanded(
+                              child: Text(
+                                'Main Stage (0m) → Rear Gate (120m)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: DrimType.meta,
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '$activeNodes / $_crowdSize with DrimLink',
                               style: DrimType.monoFigure,
@@ -271,7 +276,7 @@ class _CrowdSimScreenState extends State<CrowdSimScreen> {
                     child: const Text(
                       'How hop-to-hop bridges work: Only phones with DrimLink open (bright dots) can relay packets — iOS & Android block unknown apps from hijacking Bluetooth on bystander phones (dim dots). Even at 30–40% festival adoption, 25m BLE hops bridge a 120m crowd while keeping every message 100% encrypted.',
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13,
                         height: 1.45,
                         color: DrimColors.inkSecondary,
                       ),

@@ -238,6 +238,9 @@ class DrimAvatar extends StatelessWidget {
   final DrimAvatarFrame frame;
   final bool isGroup;
 
+  /// Shrinks a framed avatar so its artwork stays close to [size] in dense rows.
+  final bool fitFrame;
+
   const DrimAvatar({
     super.key,
     required this.label,
@@ -249,10 +252,29 @@ class DrimAvatar extends StatelessWidget {
     required this.finish,
     this.frame = DrimAvatarFrame.none,
     this.isGroup = false,
+    this.fitFrame = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (fitFrame && !isGroup && frame.artScale > 1) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: Center(
+          child: DrimAvatar(
+            label: label,
+            avatarBytes: avatarBytes,
+            size: size / 1.35,
+            highlighted: highlighted,
+            showOnlineDot: showOnlineDot,
+            onlineDotCutout: onlineDotCutout,
+            finish: finish,
+            frame: frame,
+          ),
+        ),
+      );
+    }
     final trimmed = label.trim();
     final initial = trimmed.isNotEmpty
         ? trimmed.characters.first.toUpperCase()
@@ -606,7 +628,7 @@ class DrimIosGlassSurface extends StatelessWidget {
         width: width,
         height: height,
         decoration: BoxDecoration(
-          color: const Color(0xFF1A1A20),
+          color: DrimColors.surfaceRaised,
           borderRadius: radius,
           border: Border.all(color: const Color(0x24FFFFFF), width: 0.9),
           boxShadow: [
@@ -626,7 +648,7 @@ class DrimIosGlassSurface extends StatelessWidget {
       );
     }
 
-    final baseFill = tintColor ?? const Color(0xAD1C1C22);
+    final baseFill = tintColor ?? const Color(0xD91C1C22);
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -648,16 +670,16 @@ class DrimIosGlassSurface extends StatelessWidget {
             height: height,
             padding: padding,
             decoration: BoxDecoration(
-              color: baseFill,
               borderRadius: radius,
               border: Border.all(color: const Color(0x2BFFFFFF), width: 0.9),
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.white.withAlpha(24),
-                  Colors.white.withAlpha(6),
-                  Colors.black.withAlpha(14),
+                  // A gradient replaces the fill colour, so each stop is tinted over it.
+                  Color.alphaBlend(Colors.white.withAlpha(24), baseFill),
+                  Color.alphaBlend(Colors.white.withAlpha(6), baseFill),
+                  Color.alphaBlend(Colors.black.withAlpha(14), baseFill),
                 ],
                 stops: const [0.0, 0.35, 1.0],
               ),
@@ -1184,7 +1206,7 @@ class _DrimComposerActionBtnState extends State<DrimComposerActionBtn>
                     height: 34,
                     alignment: Alignment.center,
                     decoration: const BoxDecoration(
-                      color: Color(0xFF23232A),
+                      color: DrimColors.surfaceHover,
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
@@ -1228,6 +1250,8 @@ class DrimMessageEntrance extends StatefulWidget {
 
 class _DrimMessageEntranceState extends State<DrimMessageEntrance>
     with SingleTickerProviderStateMixin {
+  // Keeps the child's state (avatar drop) alive when the wrapper is removed.
+  final GlobalKey _childKey = GlobalKey();
   AnimationController? _ctrl;
   bool _finished = false;
 
@@ -1266,11 +1290,12 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
   @override
   Widget build(BuildContext context) {
     final c = _ctrl;
+    final keyedChild = KeyedSubtree(key: _childKey, child: widget.child);
     if (_finished ||
         c == null ||
         widget.reduceMotion ||
         MediaQuery.disableAnimationsOf(context)) {
-      return widget.child;
+      return keyedChild;
     }
 
     return AnimatedBuilder(
@@ -1287,7 +1312,9 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
         final dy = (1.0 - moveT) * (widget.isOutgoing ? 16.0 : 12.0);
         final scale = 0.86 + (0.14 * springT);
 
+        // Incoming rows stay unclipped so the dropping avatar and its frame are never cut.
         return ClipRect(
+          clipBehavior: widget.isOutgoing ? Clip.hardEdge : Clip.none,
           child: Align(
             alignment: widget.isOutgoing
                 ? Alignment.bottomRight
@@ -1309,7 +1336,28 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
           ),
         );
       },
-      child: widget.child,
+      child: keyedChild,
+    );
+  }
+}
+
+/// Drops the sender avatar (photo + frame) into place beside a newly received message.
+class DrimAvatarDrop extends StatelessWidget {
+  final bool animate;
+  final Widget child;
+
+  const DrimAvatarDrop({super.key, required this.animate, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate || MediaQuery.disableAnimationsOf(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: -36, end: 0),
+      duration: const Duration(milliseconds: 620),
+      curve: Curves.bounceOut,
+      builder: (context, dy, child) =>
+          Transform.translate(offset: Offset(0, dy), child: child),
+      child: child,
     );
   }
 }
@@ -1412,11 +1460,10 @@ class _RadarRipplePainter extends CustomPainter {
     final sweepRect = Rect.fromCircle(center: center, radius: maxR);
     final sweepPaint = Paint()
       ..shader = SweepGradient(
-        startAngle: 0.0,
-        endAngle: math.pi * 0.42,
+        // Full circle: a shorter arc clamps its last colour over the rest of the disc.
         colors: [
-          Colors.transparent,
-          accent.withAlpha(14),
+          accent.withAlpha(0),
+          accent.withAlpha(0),
           accent.withAlpha(34),
         ],
         stops: const [0.0, 0.72, 1.0],

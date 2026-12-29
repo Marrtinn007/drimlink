@@ -67,7 +67,8 @@ class NotificationDecisionEngine {
 
     final isGroup = incoming.groupId != null;
     final convId = (incoming.groupId ?? incoming.senderUserId).toLowerCase();
-    final isSos = env.kind == RichMessageKind.sos || env.kind == RichMessageKind.nudge;
+    final isSos = env.kind == RichMessageKind.sos;
+    final isNudge = env.kind == RichMessageKind.nudge;
 
     if (hidePreviews) {
       return LocalNotificationPayload(
@@ -75,7 +76,9 @@ class NotificationDecisionEngine {
         title: 'DrimLink',
         body: isSos
             ? (isThai ? 'แจ้งเตือนฉุกเฉิน SOS' : 'Emergency SOS alert')
-            : (isThai ? 'คุณได้รับข้อความใหม่' : 'New encrypted message'),
+            : isNudge
+                ? (isThai ? 'มีเพื่อนสะกิดเรียกคุณ' : 'A friend nudged you')
+                : (isThai ? 'คุณได้รับข้อความใหม่' : 'New encrypted message'),
         conversationId: convId,
         isGroup: isGroup,
         isSos: isSos,

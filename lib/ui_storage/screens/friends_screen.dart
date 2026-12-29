@@ -255,6 +255,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
                                           showOnlineDot: online,
                                           onlineDotCutout: DrimColors.canvas,
                                           finish: finish,
+                                          frame: DrimAvatarFrame.fromId(
+                                            peer.avatarFrameId,
+                                          ),
+                                          fitFrame: true,
                                         ),
                                         const SizedBox(width: 14),
                                         Expanded(
@@ -271,7 +275,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                       style: const TextStyle(
-                                                        fontSize: 15.5,
+                                                        fontSize: 16,
                                                         fontWeight:
                                                             FontWeight.w600,
                                                         color: DrimColors
@@ -312,7 +316,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                                                             l10n.mutualBadgeShort,
                                                             style:
                                                                 const TextStyle(
-                                                              fontSize: 10.5,
+                                                              fontSize: 11,
                                                               fontWeight:
                                                                   FontWeight
                                                                       .w600,
@@ -334,7 +338,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                                                         : l10n.mutualVerified)
                                                     : l10n.waitingTheirScan,
                                                 style: TextStyle(
-                                                  fontSize: 12.5,
+                                                  fontSize: 13,
                                                   color: online && peer.isMutual
                                                       ? DrimColors.signalLive
                                                       : DrimColors.inkMuted,

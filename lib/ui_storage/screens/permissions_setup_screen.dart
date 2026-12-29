@@ -255,7 +255,7 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                         Text(
                           l10n.permSetupSubtitle,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             height: 1.45,
                             color: DrimColors.inkSecondary,
                           ),
@@ -304,7 +304,7 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                             l10n.permEnableAllHint,
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 13,
                               color: DrimColors.inkMuted,
                             ),
                           ),
@@ -338,7 +338,7 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                               : Text(
                                   l10n.permContinueCta,
                                   style: TextStyle(
-                                    fontSize: 15.5,
+                                    fontSize: 16,
                                     fontWeight: FontWeight.w600,
                                     color: _allGranted
                                         ? DrimColors.inkOnLight
@@ -424,7 +424,7 @@ class _PermissionSwitchRow extends StatelessWidget {
                   Text(
                     isDenied ? deniedHint : subtitle,
                     style: TextStyle(
-                      fontSize: 12.2,
+                      fontSize: 12,
                       color: isDenied
                           ? DrimColors.danger
                           : DrimColors.inkSecondary,

@@ -117,7 +117,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
         title: Text(
           l10n.cropTitle,
           style: const TextStyle(
-            fontSize: 16.5,
+            fontSize: 17,
             fontWeight: FontWeight.w600,
             color: Colors.white,
           ),
@@ -127,7 +127,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
             onPressed: _saving ? null : _resetZoom,
             child: Text(
               l10n.reset,
-              style: const TextStyle(color: DrimColors.inkSecondary, fontSize: 14.5),
+              style: const TextStyle(color: DrimColors.inkSecondary, fontSize: 15),
             ),
           ),
         ],
@@ -138,7 +138,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
           Text(
             l10n.cropHint,
             style: const TextStyle(
-              fontSize: 13.5,
+              fontSize: 14,
               color: DrimColors.inkMuted,
             ),
           ),
@@ -216,7 +216,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                       : Text(
                           l10n.cropConfirm,
                           style: const TextStyle(
-                            fontSize: 15.5,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

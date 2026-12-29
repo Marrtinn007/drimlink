@@ -278,7 +278,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                           Text(
                             '$nearbyCount',
                             style: const TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: DrimColors.inkSecondary,
                               fontFeatures: DrimType.tabular,
@@ -292,7 +292,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                 Text(
                   l10n.publicMeshSubtitle,
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: DrimColors.inkMuted,
                   ),
                 ),
@@ -308,7 +308,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                   child: Text(
                     l10n.publicMeshClear,
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       color: DrimColors.inkSecondary,
                     ),
                   ),
@@ -411,7 +411,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                     height: 44,
                                     alignment: Alignment.center,
                                     decoration: const BoxDecoration(
-                                      color: Color(0xFF1A1A20),
+                                      color: DrimColors.surfaceRaised,
                                       shape: BoxShape.circle,
                                     ),
                                     child: const Icon(
@@ -428,7 +428,7 @@ class _PublicMeshScreenState extends State<PublicMeshScreen> {
                                       minHeight: 44,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF16161B),
+                                      color: DrimColors.surfaceRaised,
                                       borderRadius: BorderRadius.circular(22),
                                     ),
                                     child: Row(
@@ -596,7 +596,7 @@ class _PublicMeshBubble extends StatelessWidget {
                                   ? (message.spotLabel ?? message.body)
                                   : message.body,
                               style: TextStyle(
-                                fontSize: 14.5,
+                                fontSize: 15,
                                 color: isSos
                                     ? DrimColors.inkPrimary
                                     : (isMe
@@ -718,7 +718,7 @@ class _RecordingBar extends StatelessWidget {
             child: Text(
               '$label  0:${seconds.toString().padLeft(2, '0')} / 0:20',
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
                 fontFeatures: DrimType.tabular,

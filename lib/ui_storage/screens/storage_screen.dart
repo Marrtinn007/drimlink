@@ -228,7 +228,7 @@ class _StorageScreenState extends State<StorageScreen> {
                         child: Text(
                           l10n.storageWhereNote,
                           style: const TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 13,
                             color: DrimColors.inkMuted,
                             height: 1.4,
                           ),
@@ -402,7 +402,7 @@ class _UsageLegendRow extends StatelessWidget {
           child: Text(
             label,
             style: const TextStyle(
-              fontSize: 13.5,
+              fontSize: 14,
               color: DrimColors.inkSecondary,
             ),
           ),
@@ -410,7 +410,7 @@ class _UsageLegendRow extends StatelessWidget {
         Text(
           value,
           style: const TextStyle(
-            fontSize: 13.5,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
             color: DrimColors.inkPrimary,
             fontFeatures: DrimType.tabular,

@@ -91,8 +91,8 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
       platform: widget.controller.nativePlatform,
       finish: finish,
       title: l10n.isThai ? 'เลือกรูปพื้นหลังแชทนี้' : 'Pick photo for this chat',
-      maxDimension: 1440,
-      quality: 86,
+      maxDimension: 1080,
+      quality: 70,
     );
     if (bytes == null || bytes.isEmpty) return;
     HapticFeedback.mediumImpact();
@@ -166,9 +166,13 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            l10n.isThai
-                                ? 'ใช้เฉพาะห้อง "${widget.chatTitle}" เท่านั้น'
-                                : 'Applies only to "${widget.chatTitle}"',
+                            _tab == 2
+                                ? (l10n.isThai
+                                    ? 'กรอบข้อความของคุณ คนอื่นใช้ของตัวเอง'
+                                    : 'Your bubble. Others keep their own')
+                                : (l10n.isThai
+                                    ? 'ทุกคนในห้องนี้เห็นเหมือนกัน'
+                                    : 'Everyone in this chat sees this'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -203,7 +207,7 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                           Text(
                             '${widget.controller.sparkBalance}',
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 13,
                               fontWeight: FontWeight.w700,
                               color: DrimColors.inkPrimary,
                               fontFeatures: DrimType.tabular,
@@ -251,7 +255,7 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                               child: Text(
                                 tabs[i],
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                   color: _tab == i
                                       ? DrimColors.inkOnLight
@@ -433,7 +437,7 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                   Text(
                     '${((1.0 - appearance.wallpaperDim) * 100).round()}%',
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: DrimColors.inkSecondary,
                       fontFeatures: DrimType.tabular,
                     ),
@@ -513,7 +517,7 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                 ? 'มีผลเฉพาะข้อความใหม่ที่ส่งหลังจากนี้ ข้อความเก่าจะคงลายเดิมไว้ (ส่งแค่รหัสลาย ~14 ไบต์ ไม่ส่งภาพ)'
                 : 'Applies to new messages only — earlier bubbles stay as sent (~14B ID, zero image data)',
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: 12,
               color: DrimColors.inkMuted,
             ),
           ),
@@ -654,7 +658,7 @@ class _SheetThemeTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkPrimary,
                     ),
@@ -738,7 +742,7 @@ class _SheetWallpaperTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkPrimary,
                     ),
@@ -831,7 +835,7 @@ class _SheetBubbleTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkPrimary,
                     ),

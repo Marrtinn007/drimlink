@@ -52,7 +52,7 @@ class DrimGuideInfoBody extends StatelessWidget {
               Text(
                 l10n.infoIntro,
                 style: const TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   color: DrimColors.inkSecondary,
                   height: 1.45,
                 ),
@@ -278,7 +278,7 @@ class _InfoGroupCard extends StatelessWidget {
                         Text(
                           items[i].title,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: DrimColors.inkPrimary,
                           ),
@@ -287,7 +287,7 @@ class _InfoGroupCard extends StatelessWidget {
                         Text(
                           items[i].body,
                           style: const TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 13,
                             color: DrimColors.inkSecondary,
                             height: 1.4,
                           ),
@@ -347,7 +347,7 @@ class _LegendTile extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: DrimColors.inkPrimary,
                   ),

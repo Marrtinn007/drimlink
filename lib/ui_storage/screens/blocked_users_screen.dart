@@ -126,7 +126,7 @@ class BlockedUsersScreen extends StatelessWidget {
                                           child: Text(
                                             l10n.unblockAction,
                                             style: const TextStyle(
-                                              fontSize: 12.5,
+                                              fontSize: 13,
                                               fontWeight: FontWeight.w600,
                                               color: DrimColors.inkPrimary,
                                             ),

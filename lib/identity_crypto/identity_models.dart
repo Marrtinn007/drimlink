@@ -245,6 +245,10 @@ class RichPayloadEnvelope {
   final String? replyToPreview;
   final String? replyToSenderName;
 
+  /// Room theme shared by everyone in a chat. Carried on `profile` / `groupHello`
+  /// packets because older app versions ignore unknown fields on those kinds.
+  final Map<String, dynamic>? chatTheme;
+
   const RichPayloadEnvelope({
     required this.kind,
     this.text = '',
@@ -260,6 +264,7 @@ class RichPayloadEnvelope {
     this.replyToMsgId,
     this.replyToPreview,
     this.replyToSenderName,
+    this.chatTheme,
   });
 
   String encodeToPlaintext() {
@@ -278,7 +283,8 @@ class RichPayloadEnvelope {
         statusText == null &&
         replyToMsgId == null &&
         replyToPreview == null &&
-        replyToSenderName == null) {
+        replyToSenderName == null &&
+        chatTheme == null) {
       return text;
     }
     final map = <String, dynamic>{
@@ -303,6 +309,7 @@ class RichPayloadEnvelope {
         'rtx': replyToPreview,
       if (replyToSenderName != null && replyToSenderName!.isNotEmpty)
         'rsn': replyToSenderName,
+      if (chatTheme != null) 'th': chatTheme,
     };
     return jsonEncode(map);
   }
@@ -334,6 +341,9 @@ class RichPayloadEnvelope {
             replyToMsgId: map['rid'] as String?,
             replyToPreview: map['rtx'] as String?,
             replyToSenderName: map['rsn'] as String?,
+            chatTheme: map['th'] is Map
+                ? Map<String, dynamic>.from(map['th'] as Map)
+                : null,
           );
         }
       } catch (_) {

@@ -366,6 +366,51 @@ void main() {
       expect(restored.wallpaperDim, closeTo(0.25, 0.001));
     });
 
+    test('Shared chat theme converges for everyone while bubbles stay personal', () {
+      Map<String, dynamic> overWire(ChatAppearance a) =>
+          RichPayloadEnvelope.decodeFromPlaintext(
+            RichPayloadEnvelope(
+              kind: RichMessageKind.profile,
+              chatTheme: a.toShared(),
+            ).encodeToPlaintext(),
+          ).chatTheme!;
+
+      const mint = ChatAppearance(
+        finish: DrimFinish.newYearEve,
+        wallpaper: DrimChatWallpaper.newYearEve,
+        bubbleStyle: DrimBubbleStyle.sakuraSilk,
+        wallpaperBlur: true,
+        wallpaperDim: 0.25,
+        rev: 3,
+      );
+      const ken = ChatAppearance(bubbleStyle: DrimBubbleStyle.cyberVisor, rev: 2);
+
+      expect(ChatAppearance.compareShared(overWire(mint), ken.toShared()), 1);
+      expect(ChatAppearance.compareShared(overWire(ken), mint.toShared()), -1);
+
+      final kenAfter = ken.adoptShared(overWire(mint));
+      expect(kenAfter.finish, DrimFinish.newYearEve);
+      expect(kenAfter.wallpaper, DrimChatWallpaper.newYearEve);
+      expect(kenAfter.wallpaperBlur, isTrue);
+      expect(kenAfter.wallpaperDim, closeTo(0.25, 0.001));
+      expect(kenAfter.bubbleStyle, DrimBubbleStyle.cyberVisor);
+      expect(ChatAppearance.compareShared(overWire(mint), kenAfter.toShared()), 0);
+
+      // Both changed it while out of range: each side picks the same winner.
+      final tie = ken.copyWith(rev: 3);
+      final a = ChatAppearance.compareShared(overWire(mint), tie.toShared());
+      final b = ChatAppearance.compareShared(overWire(tie), mint.toShared());
+      expect(a, isNot(0));
+      expect(a.sign, -b.sign);
+
+      // Malformed input never wins or throws.
+      expect(
+        ChatAppearance.compareShared({'r': 'x', 'f': 7}, mint.toShared()),
+        -1,
+      );
+      expect(mint.adoptShared({'r': -1, 'f': 7, 'dm': 'x'}).wallpaperDim, 0.0);
+    });
+
     test('Per-message bubbleStyleId stays immutable when sender switches to a new bubble style later', () {
       // Simulate a friend sending 3 messages while changing bubble styles over time:
       // #1 Default -> #2 Cyber Visor -> #3 Sakura Silk

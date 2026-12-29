@@ -325,7 +325,7 @@ class _IgPhotoViewerState extends State<IgPhotoViewer> {
                   item.caption,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 15,
                     color: Colors.white,
                     height: 1.35,
                   ),

@@ -349,7 +349,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                   borderRadius: BorderRadius.circular(28),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFF131318),
+                      color: DrimColors.surface,
                       borderRadius: BorderRadius.circular(28),
                       border: Border.all(
                         color: qrStyle.borderColor,
@@ -394,17 +394,19 @@ class _QrPairScreenState extends State<QrPairScreen> {
                                   borderRadius: BorderRadius.circular(3),
                                 ),
                               ),
-                              const SizedBox(height: 22),
+                              SizedBox(height: 22 + avatarFrame.overflowAt(58)),
                               DrimAvatar(
                                 label: title,
                                 avatarBytes: avatarBytes,
                                 size: 58,
-                                onlineDotCutout: const Color(0xFF131318),
+                                onlineDotCutout: DrimColors.surface,
                                 finish: finish,
                                 frame: avatarFrame,
                                 isGroup: isGroup,
                               ),
-                              const SizedBox(height: 11),
+                              SizedBox(
+                                height: 11 + avatarFrame.overflowAt(58) / 2,
+                              ),
                               Text(
                                 title,
                                 overflow: TextOverflow.ellipsis,
@@ -421,7 +423,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                                     ? l10n.qrGroupLabel
                                     : l10n.qrPersonalLabel,
                                 style: const TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                   color: DrimColors.inkSecondary,
                                 ),
                               ),
@@ -576,7 +578,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       Text(
                         _copiedRecently ? l10n.qrCopiedToast : l10n.qrCopyLink,
                         style: const TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 14,
                           fontWeight: FontWeight.w500,
                           color: DrimColors.inkSecondary,
                         ),
@@ -635,7 +637,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                       l10n.qrScanHint,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: DrimColors.inkPrimary,
                       ),
@@ -688,7 +690,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                   label: Text(
                     l10n.qrScanFromPhoto,
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w500,
                       color: DrimColors.inkPrimary,
                     ),
@@ -700,7 +702,7 @@ class _QrPairScreenState extends State<QrPairScreen> {
                   child: Text(
                     l10n.qrPasteLink,
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       color: DrimColors.inkSecondary,
                     ),
                   ),
@@ -743,7 +745,7 @@ class _SegmentButton extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 13.5,
+            fontSize: 14,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? DrimColors.inkPrimary : DrimColors.inkSecondary,
           ),

@@ -644,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       height: 34,
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF141419),
+                                        color: DrimColors.surface,
                                         borderRadius: BorderRadius.circular(11),
                                         border: Border.all(
                                           color: Colors.white.withAlpha(20),
@@ -675,7 +675,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       vertical: 4.5,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF131418),
+                                      color: DrimColors.surface,
                                       borderRadius: BorderRadius.circular(
                                         DrimTokens.radiusPill,
                                       ),
@@ -744,7 +744,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         height: 44,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF141419),
+                          color: DrimColors.surface,
                           borderRadius:
                               BorderRadius.circular(DrimTokens.radiusPill),
                           border: Border.all(
@@ -765,13 +765,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                 controller: _searchCtrl,
                                 onChanged: (v) => setState(() => _query = v),
                                 style: const TextStyle(
-                                  fontSize: 14.5,
+                                  fontSize: 15,
                                   color: DrimColors.inkPrimary,
                                 ),
                                 decoration: InputDecoration(
                                   hintText: l10n.searchHint,
                                   hintStyle: const TextStyle(
-                                    fontSize: 14.5,
+                                    fontSize: 15,
                                     color: DrimColors.inkMuted,
                                   ),
                                   filled: false,
@@ -949,7 +949,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Text(
                     l10n.addFriendQr,
                     style: const TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkOnLight,
                     ),
@@ -1114,7 +1114,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             Text(
                               l10n.nearbyScanButton,
                               style: const TextStyle(
-                                fontSize: 14.5,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w600,
                                 color: DrimColors.inkOnLight,
                               ),
@@ -1139,7 +1139,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Text(
                           l10n.nearbyMyQrButton,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: DrimColors.inkPrimary,
                           ),
@@ -1203,7 +1203,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Text(
                                 l10n.publicMeshCardSub(nearbyAll.length),
                                 style: const TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                   color: DrimColors.inkSecondary,
                                 ),
                               ),
@@ -1237,7 +1237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(
                           l10n.nearbyEmptyTitle,
                           style: const TextStyle(
-                            fontSize: 15.5,
+                            fontSize: 16,
                             fontWeight: FontWeight.w600,
                             color: DrimColors.inkPrimary,
                           ),
@@ -1247,7 +1247,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           l10n.nearbyEmptyBody,
                           textAlign: TextAlign.center,
                           style: const TextStyle(
-                            fontSize: 13.5,
+                            fontSize: 14,
                             color: DrimColors.inkSecondary,
                           ),
                         ),
@@ -1260,7 +1260,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Text(
                       l10n.nearbyRadarHint,
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13,
                         color: DrimColors.inkMuted,
                       ),
                     ),
@@ -1339,7 +1339,13 @@ class _HomeScreenState extends State<HomeScreen> {
               finish: finish,
               frame: DrimAvatarFrame.fromId(matchedContact?.avatarFrameId),
             ),
-            const SizedBox(height: 4),
+            SizedBox(
+              height: math.max(
+                4,
+                DrimAvatarFrame.fromId(matchedContact?.avatarFrameId)
+                    .overflowAt(42),
+              ),
+            ),
             Container(
               constraints: const BoxConstraints(maxWidth: 74),
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -1356,7 +1362,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
                   color: DrimColors.inkPrimary,
                   height: 1.15,
@@ -1415,6 +1421,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onlineDotCutout: DrimColors.surface,
               finish: finish,
               frame: DrimAvatarFrame.fromId(matchedContact?.avatarFrameId),
+              fitFrame: true,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -1436,7 +1443,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       color: DrimColors.inkSecondary,
                     ),
                   ),
@@ -1478,7 +1485,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Text(
                         l10n.nudgeAction,
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: finish.accent,
                         ),
@@ -1491,7 +1498,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(
                 l10n.nearbyUnpaired,
                 style: const TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                   color: DrimColors.inkSecondary,
                 ),
@@ -1897,7 +1904,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text(
                     errorMsg!,
                     style: const TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       color: DrimColors.danger,
                     ),
                   ),
@@ -1972,7 +1979,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 22),
+                SizedBox(
+                  height: 22 +
+                      (_profileSegment == 0
+                          ? controller.activeAvatarFrame.overflowAt(88)
+                          : 0),
+                ),
 
                 if (_profileSegment == 1)
                   DrimGuideInfoBody(finish: finish)
@@ -2023,7 +2035,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      SizedBox(
+                        height: math.max(
+                          14,
+                          controller.activeAvatarFrame.overflowAt(88),
+                        ),
+                      ),
                       Text(
                         meName,
                         style: const TextStyle(
@@ -2071,7 +2088,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ? controller.localStatusText
                                     : l10n.signalStatusPlaceholder,
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w500,
                                   color: controller.localStatusText.isNotEmpty
                                       ? DrimColors.inkPrimary
@@ -2103,7 +2120,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Text(
                                 l10n.myQr,
                                 style: const TextStyle(
-                                  fontSize: 13.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: DrimColors.inkOnLight,
                                 ),
@@ -2128,7 +2145,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Text(
                                 l10n.editName,
                                 style: const TextStyle(
-                                  fontSize: 13.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: DrimColors.inkPrimary,
                                 ),
@@ -2152,7 +2169,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        finish.accent.withAlpha(24),
+                        Color.alphaBlend(
+                          finish.accent.withAlpha(24),
+                          DrimColors.surface,
+                        ),
                         DrimColors.surface,
                         DrimColors.surface,
                       ],
@@ -2210,7 +2230,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 Text(
                                   l10n.sparkSubtitle,
                                   style: const TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 13,
                                     color: DrimColors.inkMuted,
                                   ),
                                 ),
@@ -2266,7 +2286,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Text(
                                 l10n.sparkShopTitle,
                                 style: const TextStyle(
-                                  fontSize: 13.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: DrimColors.inkPrimary,
                                 ),
@@ -2489,7 +2509,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     Text(
                                       l10n.panicWipeTitle,
                                       style: const TextStyle(
-                                        fontSize: 14.5,
+                                        fontSize: 15,
                                         fontWeight: FontWeight.w600,
                                         color: DrimColors.danger,
                                       ),
@@ -2550,7 +2570,7 @@ class _ProfileSegmentBtn extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 13.5,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
             color: active ? DrimColors.inkPrimary : DrimColors.inkSecondary,
           ),
@@ -2605,7 +2625,7 @@ class _SettingNavRow extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.w500,
                       color: DrimColors.inkPrimary,
                     ),
@@ -2672,7 +2692,7 @@ class _HeaderCircleButton extends StatelessWidget {
           height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: const Color(0xFF16161C),
+            color: DrimColors.surfaceRaised,
             shape: BoxShape.circle,
             border: Border.all(
               color: Colors.white.withAlpha(20),
@@ -2709,7 +2729,7 @@ class _FilterPill extends StatelessWidget {
         curve: DrimTokens.curveOut,
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7.5),
         decoration: BoxDecoration(
-          color: active ? DrimColors.inkPrimary : const Color(0xFF131318),
+          color: active ? DrimColors.inkPrimary : DrimColors.surface,
           borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
           border: Border.all(
             color: active
@@ -2818,6 +2838,7 @@ class _CleanInboxTile extends StatelessWidget {
                       showOnlineDot: entry.isOnline,
                       finish: finish,
                       frame: DrimAvatarFrame.fromId(entry.peer!.avatarFrameId),
+                      fitFrame: true,
                     ),
               const SizedBox(width: 14),
               Expanded(
@@ -2833,7 +2854,7 @@ class _CleanInboxTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 15.5,
+                              fontSize: 16,
                               fontWeight:
                                   unread ? FontWeight.w700 : FontWeight.w600,
                               color: DrimColors.inkPrimary,
@@ -2872,7 +2893,7 @@ class _CleanInboxTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 13.5,
+                              fontSize: 14,
                               fontWeight:
                                   unread ? FontWeight.w500 : FontWeight.w400,
                               color: unread
@@ -3011,7 +3032,7 @@ class _MiniStatChip extends StatelessWidget {
           Text(
             label,
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: 12,
               color: DrimColors.inkMuted,
             ),
           ),
@@ -3019,7 +3040,7 @@ class _MiniStatChip extends StatelessWidget {
           Text(
             value,
             style: const TextStyle(
-              fontSize: 12.5,
+              fontSize: 13,
               fontWeight: FontWeight.w700,
               color: DrimColors.inkPrimary,
               fontFeatures: DrimType.tabular,
@@ -3070,7 +3091,7 @@ class _SettingToggleRow extends StatelessWidget {
                 Text(
                   title,
                   style: const TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 15,
                     fontWeight: FontWeight.w500,
                     color: DrimColors.inkPrimary,
                   ),

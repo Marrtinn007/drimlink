@@ -22,6 +22,7 @@ import 'notification_policy.dart';
 
 /// Per-conversation visual appearance (Theme, Wallpaper, Blur/Dim, Album Photo & Bubble Style).
 /// Stored independently for every DM and Group chat so each chat has its own unique look.
+/// Theme and wallpaper are shared with everyone in the chat; the bubble style stays personal.
 class ChatAppearance {
   final DrimFinish finish;
   final DrimChatWallpaper wallpaper;
@@ -30,6 +31,12 @@ class ChatAppearance {
   final double wallpaperDim;
   final String? customWallpaperPath;
 
+  /// Change counter of the shared look (0 = never set). The highest one wins.
+  final int rev;
+
+  /// Whether this device made the latest change, so one member answers for a group.
+  final bool setByMe;
+
   const ChatAppearance({
     this.finish = DrimFinish.voltField,
     this.wallpaper = DrimChatWallpaper.pureOled,
@@ -37,6 +44,8 @@ class ChatAppearance {
     this.wallpaperBlur = false,
     this.wallpaperDim = 0.0,
     this.customWallpaperPath,
+    this.rev = 0,
+    this.setByMe = false,
   });
 
   ChatAppearance copyWith({
@@ -47,6 +56,8 @@ class ChatAppearance {
     double? wallpaperDim,
     String? customWallpaperPath,
     bool clearCustomWallpaper = false,
+    int? rev,
+    bool? setByMe,
   }) {
     return ChatAppearance(
       finish: finish ?? this.finish,
@@ -57,6 +68,56 @@ class ChatAppearance {
       customWallpaperPath: clearCustomWallpaper
           ? null
           : (customWallpaperPath ?? this.customWallpaperPath),
+      rev: rev ?? this.rev,
+      setByMe: setByMe ?? this.setByMe,
+    );
+  }
+
+  /// The part of the look everyone in the chat shares. `cw` is the byte length of
+  /// the album photo, which travels separately in the envelope's image field.
+  Map<String, dynamic> toShared() {
+    final photo =
+        customWallpaperPath == null ? null : File(customWallpaperPath!);
+    return {
+      'r': rev,
+      'f': finish.id,
+      'w': wallpaper.id,
+      'bl': wallpaperBlur,
+      'dm': wallpaperDim,
+      if (photo != null && photo.existsSync()) 'cw': photo.lengthSync(),
+    };
+  }
+
+  static int _revOf(Map<String, dynamic> shared) {
+    final r = shared['r'];
+    return r is int && r >= 0 && r < 0x40000000 ? r : 0;
+  }
+
+  /// Orders two shared looks the same way on every device, so members who change
+  /// the theme while out of range of each other still end up with the same one.
+  static int compareShared(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final byRev = _revOf(a).compareTo(_revOf(b));
+    if (byRev != 0 || _revOf(a) == 0) return byRev;
+    String look(Map<String, dynamic> m) {
+      final dim = m['dm'];
+      return '${m['f']}|${m['w']}|${m['bl'] == true}|'
+          '${(dim is num ? dim : 0).toStringAsFixed(2)}|${m['cw'] ?? 0}';
+    }
+
+    return look(a).compareTo(look(b));
+  }
+
+  /// Takes over the look another member set, keeping my own bubble style.
+  ChatAppearance adoptShared(Map<String, dynamic> shared, {String? photoPath}) {
+    final f = shared['f'], w = shared['w'], dim = shared['dm'];
+    return ChatAppearance(
+      finish: DrimFinish.fromId(f is String ? f : null),
+      wallpaper: DrimChatWallpaper.fromId(w is String ? w : null),
+      bubbleStyle: bubbleStyle,
+      wallpaperBlur: shared['bl'] == true,
+      wallpaperDim: (dim is num ? dim.toDouble() : 0.0).clamp(0.0, 0.7),
+      customWallpaperPath: photoPath,
+      rev: _revOf(shared),
     );
   }
 
@@ -68,19 +129,29 @@ class ChatAppearance {
         'dm': wallpaperDim,
         if (customWallpaperPath != null && customWallpaperPath!.isNotEmpty)
           'cw': customWallpaperPath,
+        'r': rev,
+        'me': setByMe,
       };
 
   static ChatAppearance fromJson(Map<String, dynamic> map) {
     final cw = map['cw'] as String?;
     final validCw =
         (cw != null && cw.isNotEmpty && File(cw).existsSync()) ? cw : null;
+    final finish = DrimFinish.fromId(map['f'] as String?);
+    final wallpaper = DrimChatWallpaper.fromId(map['w'] as String?);
+    // Looks saved before themes were shared have no counter: share them if customised.
+    final customised = finish != DrimFinish.voltField ||
+        wallpaper != DrimChatWallpaper.pureOled ||
+        validCw != null;
     return ChatAppearance(
-      finish: DrimFinish.fromId(map['f'] as String?),
-      wallpaper: DrimChatWallpaper.fromId(map['w'] as String?),
+      finish: finish,
+      wallpaper: wallpaper,
       bubbleStyle: DrimBubbleStyle.fromId(map['b'] as String?),
       wallpaperBlur: map['bl'] == true,
       wallpaperDim: ((map['dm'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.7),
       customWallpaperPath: validCw,
+      rev: (map['r'] as num?)?.toInt() ?? (customised ? 1 : 0),
+      setByMe: map['me'] as bool? ?? customised,
     );
   }
 }
@@ -147,6 +218,10 @@ class DrimController extends ChangeNotifier {
   double _wallpaperDim = 0.0;
   String? _customWallpaperPath;
   final Map<String, ChatAppearance> _chatAppearances = {};
+  final Map<String, Timer> _themeShareTimers = {};
+  final Map<String, DateTime> _lastThemeSendAt = {};
+  final Map<String, ({String id, bool isGroup, DateTime? failedAt})>
+      _unsentLooks = {};
   Set<String> _unlockedShopKeys = {
     DrimFinish.voltField.shopKey,
     DrimQrStyle.obsidian.shopKey,
@@ -982,6 +1057,140 @@ class DrimController extends ChangeNotifier {
     await _db.setPref(_kPrefChatStyles, encoded);
   }
 
+  /// Saves a theme/wallpaper change made here and shares it with the chat.
+  Future<void> _updateSharedLook(
+    String conversationId, {
+    required bool isGroup,
+    required ChatAppearance next,
+  }) async {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    _chatAppearances[key] = next.copyWith(rev: next.rev + 1, setByMe: true);
+    _unsentLooks[key] =
+        (id: conversationId, isGroup: isGroup, failedAt: null);
+    notifyListeners();
+    // Debounced: the dim slider reports every drag step.
+    _themeShareTimers[key]?.cancel();
+    _themeShareTimers[key] = Timer(
+      const Duration(milliseconds: 800),
+      () => unawaited(_sendSharedLook(conversationId, isGroup: isGroup)),
+    );
+    await _persistChatAppearances();
+  }
+
+  /// Retries looks that could not be sent when they were changed.
+  Future<void> _flushUnsentLooks() async {
+    for (final e in _unsentLooks.entries.toList()) {
+      final failed = e.value.failedAt;
+      if (_themeShareTimers[e.key]?.isActive == true ||
+          (failed != null &&
+              DateTime.now().difference(failed) <
+                  const Duration(seconds: 20))) {
+        continue;
+      }
+      await _sendSharedLook(e.value.id, isGroup: e.value.isGroup);
+    }
+  }
+
+  /// Members who miss this packet catch up from the next presence packet.
+  Future<void> _sendSharedLook(String id, {required bool isGroup}) async {
+    final me = _identity;
+    if (me == null || !_bleReceiveEnabled || !_ble.hasAnyNearbyPeers) return;
+    if (!isGroup && _blockedIds.contains(id.toLowerCase())) return;
+    final key = _convKey(id, isGroup: isGroup);
+    _unsentLooks.remove(key);
+    _lastThemeSendAt[key] = DateTime.now();
+    try {
+      final look = appearanceForChat(id, isGroup: isGroup);
+      final shared = look.toShared();
+      final envelope = RichPayloadEnvelope(
+        kind: isGroup ? RichMessageKind.groupHello : RichMessageKind.profile,
+        senderName: me.nickname,
+        chatTheme: shared,
+        imageBytes: shared['cw'] == null
+            ? null
+            : await File(look.customWallpaperPath!).readAsBytes(),
+      );
+      if (isGroup) {
+        final grp = await _db.getGroupById(id);
+        if (grp == null) return;
+        await _router.sendGroupEnvelope(
+          groupId: grp.groupId,
+          groupSecretKeyBytes: grp.secretKeyBytes,
+          envelope: envelope,
+        );
+      } else {
+        final peer = await _db.getPeerById(id);
+        if (peer == null) return;
+        await _router.sendDirectEnvelope(
+          recipientUserId: peer.userId,
+          recipientPublicKeyBytes: peer.publicKeyBytes,
+          envelope: envelope,
+        );
+      }
+    } catch (e) {
+      _unsentLooks[key] =
+          (id: id, isGroup: isGroup, failedAt: DateTime.now());
+      debugPrint('Chat theme not shared yet: $e');
+    }
+  }
+
+  /// Applies a newer look from another member, or answers with ours if theirs is older.
+  Future<void> _mergeSharedLook(
+    RichPayloadEnvelope env,
+    String convId, {
+    required bool isGroup,
+  }) async {
+    final theirs = env.chatTheme;
+    if (theirs == null) return;
+    final key = _convKey(convId, isGroup: isGroup);
+    final mine = appearanceForChat(convId, isGroup: isGroup);
+    final order = ChatAppearance.compareShared(theirs, mine.toShared());
+    if (order == 0) return;
+
+    if (order < 0) {
+      final last = _lastThemeSendAt[key];
+      if ((isGroup && !mine.setByMe) ||
+          (last != null &&
+              DateTime.now().difference(last) < const Duration(seconds: 20))) {
+        return;
+      }
+      unawaited(_sendSharedLook(convId, isGroup: isGroup));
+      return;
+    }
+
+    String? photoPath;
+    if (theirs['cw'] != null) {
+      // Photo missing: stay on the old look, and our next ping makes them resend it.
+      final photo = env.imageBytes;
+      if (photo == null || photo.length != theirs['cw']) return;
+      photoPath = await _writeChatWallpaper(key, photo);
+    }
+    // Read again: the look may have changed here while the photo was being saved.
+    final current = appearanceForChat(convId, isGroup: isGroup);
+    if (ChatAppearance.compareShared(theirs, current.toShared()) <= 0) return;
+    _chatAppearances[key] = current.adoptShared(theirs, photoPath: photoPath);
+    notifyListeners();
+    await _persistChatAppearances();
+    await _deleteOldWallpaper(current.customWallpaperPath, keep: photoPath);
+  }
+
+  /// A new file name per photo, because Flutter caches decoded images by path.
+  Future<String> _writeChatWallpaper(String key, Uint8List bytes) async {
+    final dir = await getDatabasesPath();
+    final safeKey = key.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_');
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final dst = File(p.join(dir, 'drim_wall_${safeKey}_$stamp.jpg'));
+    await dst.writeAsBytes(bytes, flush: true);
+    return dst.path;
+  }
+
+  Future<void> _deleteOldWallpaper(String? path, {String? keep}) async {
+    if (path == null || path == keep) return;
+    try {
+      await File(path).delete();
+    } catch (_) {}
+  }
+
   Future<bool> unlockOrEquipChatFinish({
     required String conversationId,
     required bool isGroup,
@@ -996,11 +1205,12 @@ class DrimController extends ChangeNotifier {
       await _db.setPref(_kPrefSparks, '$_sparkBalance');
       await _persistUnlockedShop();
     }
-    final key = _convKey(conversationId, isGroup: isGroup);
     final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(finish: finish);
-    notifyListeners();
-    await _persistChatAppearances();
+    await _updateSharedLook(
+      conversationId,
+      isGroup: isGroup,
+      next: cur.copyWith(finish: finish),
+    );
     return true;
   }
 
@@ -1018,14 +1228,13 @@ class DrimController extends ChangeNotifier {
       await _db.setPref(_kPrefSparks, '$_sparkBalance');
       await _persistUnlockedShop();
     }
-    final key = _convKey(conversationId, isGroup: isGroup);
     final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(
-      wallpaper: wall,
-      clearCustomWallpaper: true,
+    await _updateSharedLook(
+      conversationId,
+      isGroup: isGroup,
+      next: cur.copyWith(wallpaper: wall, clearCustomWallpaper: true),
     );
-    notifyListeners();
-    await _persistChatAppearances();
+    await _deleteOldWallpaper(cur.customWallpaperPath);
     return true;
   }
 
@@ -1056,11 +1265,12 @@ class DrimController extends ChangeNotifier {
     required bool isGroup,
     required bool enabled,
   }) async {
-    final key = _convKey(conversationId, isGroup: isGroup);
     final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(wallpaperBlur: enabled);
-    notifyListeners();
-    await _persistChatAppearances();
+    await _updateSharedLook(
+      conversationId,
+      isGroup: isGroup,
+      next: cur.copyWith(wallpaperBlur: enabled),
+    );
   }
 
   Future<void> setChatWallpaperDim({
@@ -1068,11 +1278,12 @@ class DrimController extends ChangeNotifier {
     required bool isGroup,
     required double dim,
   }) async {
-    final key = _convKey(conversationId, isGroup: isGroup);
     final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(wallpaperDim: dim.clamp(0.0, 0.7));
-    notifyListeners();
-    await _persistChatAppearances();
+    await _updateSharedLook(
+      conversationId,
+      isGroup: isGroup,
+      next: cur.copyWith(wallpaperDim: dim.clamp(0.0, 0.7)),
+    );
   }
 
   Future<void> setChatCustomWallpaperBytes({
@@ -1081,16 +1292,17 @@ class DrimController extends ChangeNotifier {
     required Uint8List bytes,
   }) async {
     if (bytes.isEmpty) return;
-    final dir = await getDatabasesPath();
-    final safeKey = _convKey(conversationId, isGroup: isGroup)
-        .replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_');
-    final dst = File(p.join(dir, 'drim_wall_$safeKey.jpg'));
-    await dst.writeAsBytes(bytes, flush: true);
-    final key = _convKey(conversationId, isGroup: isGroup);
+    final path = await _writeChatWallpaper(
+      _convKey(conversationId, isGroup: isGroup),
+      bytes,
+    );
     final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(customWallpaperPath: dst.path);
-    notifyListeners();
-    await _persistChatAppearances();
+    await _updateSharedLook(
+      conversationId,
+      isGroup: isGroup,
+      next: cur.copyWith(customWallpaperPath: path),
+    );
+    await _deleteOldWallpaper(cur.customWallpaperPath);
   }
 
   Future<void> setBiometricLockEnabled(bool value) async {
@@ -1752,6 +1964,7 @@ class DrimController extends ChangeNotifier {
         unawaited(() async {
           await _ble.syncConnectedPeers();
           await _flushQueuedOutbox();
+          await _flushUnsentLooks();
           await _router.onNearbyPeersChanged(_nearbyPeers);
         }());
       },
@@ -1918,6 +2131,8 @@ class DrimController extends ChangeNotifier {
           avatarBytes: _localAvatarBytes,
           avatarFrameId: _activeAvatarFrame.id,
           statusText: _localStatusText,
+          chatTheme:
+              appearanceForChat(peer.userId, isGroup: false).toShared(),
         ),
         ttlOverride: 2,
       );
@@ -1984,6 +2199,8 @@ class DrimController extends ChangeNotifier {
           senderName: me.nickname,
           avatarBytes: _localAvatarBytes,
           avatarFrameId: _activeAvatarFrame.id,
+          chatTheme:
+              appearanceForChat(group.groupId, isGroup: true).toShared(),
         ),
       );
     } catch (_) {}
@@ -2562,6 +2779,9 @@ class DrimController extends ChangeNotifier {
     // Pure background profile / presence ping packet -> refresh contact list AND
     // immediately flush any messages queued for this returning friend (even while they sit on Home Chats!)
     if (env.kind == RichMessageKind.profile) {
+      if (incoming.groupId == null) {
+        await _mergeSharedLook(env, senderId, isGroup: false);
+      }
       await _refreshLists();
       _unackedResendCount.clear();
       _lastResendAt.clear();
@@ -2683,6 +2903,7 @@ class DrimController extends ChangeNotifier {
 
     // Handle silent group member hello
     if (env.kind == RichMessageKind.groupHello && isGroup) {
+      await _mergeSharedLook(env, convId, isGroup: true);
       notifyListeners();
       return;
     }
@@ -2856,6 +3077,9 @@ class DrimController extends ChangeNotifier {
   @override
   void dispose() {
     _outboxTimer?.cancel();
+    for (final t in _themeShareTimers.values) {
+      t.cancel();
+    }
     _nearbySub?.cancel();
     _stateSub?.cancel();
     _incomingMsgSub?.cancel();

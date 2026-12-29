@@ -951,7 +951,7 @@ class _ChatScreenState extends State<ChatScreen>
                         child: Text(
                           s,
                           style: const TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 15,
                             fontWeight: FontWeight.w500,
                             color: DrimColors.inkPrimary,
                           ),
@@ -1248,13 +1248,18 @@ class _ChatScreenState extends State<ChatScreen>
                           showOnlineDot: isOnline,
                           finish: finish,
                         )
-                      : DrimAvatar(
-                          label: liveTitle,
-                          avatarBytes: livePeer?.avatarBytes,
-                          size: 36,
-                          showOnlineDot: isOnline,
-                          finish: finish,
-                          frame: livePeerFrame,
+                      : Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: livePeerFrame.overflowAt(32),
+                          ),
+                          child: DrimAvatar(
+                            label: liveTitle,
+                            avatarBytes: livePeer?.avatarBytes,
+                            size: livePeerFrame.artScale > 1 ? 32 : 36,
+                            showOnlineDot: isOnline,
+                            finish: finish,
+                            frame: livePeerFrame,
+                          ),
                         ),
                   const SizedBox(width: 11),
                   Expanded(
@@ -1835,6 +1840,10 @@ class _ChatScreenState extends State<ChatScreen>
                                                   incomingAvatarBytes,
                                               incomingAvatarFrame:
                                                   incomingAvatarFrame,
+                                              dropAvatar:
+                                                  shouldAnimateEntrance &&
+                                                      !widget.controller
+                                                          .reduceMotion,
                                               canSwipeReplyIncoming:
                                                   msg.status !=
                                                       ChatMessageStatus
@@ -2040,7 +2049,7 @@ class _ChatScreenState extends State<ChatScreen>
                                           decoration: BoxDecoration(
                                             color: _attachmentMenuOpen
                                                 ? DrimColors.surfaceHover
-                                                : const Color(0xFF1A1A21),
+                                                : DrimColors.surfaceRaised,
                                             shape: BoxShape.circle,
                                             border: Border.all(
                                               color: Colors.white.withAlpha(18),
@@ -2068,7 +2077,7 @@ class _ChatScreenState extends State<ChatScreen>
                                             minHeight: 44,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFF16161C),
+                                            color: DrimColors.surfaceRaised,
                                             borderRadius:
                                                 BorderRadius.circular(22),
                                             border: Border.all(
@@ -2228,7 +2237,7 @@ class _ChatScreenState extends State<ChatScreen>
                                             ? '9+'
                                             : '$_unreadWhileScrolledUp',
                                         style: const TextStyle(
-                                          fontSize: 10,
+                                          fontSize: 11,
                                           fontWeight: FontWeight.w700,
                                           color: DrimColors.inkOnLight,
                                           fontFeatures: DrimType.tabular,
@@ -2720,7 +2729,7 @@ class _ChatScreenState extends State<ChatScreen>
                             child: Text(
                               l10n.groupQrShortcut,
                               style: const TextStyle(
-                                fontSize: 14.5,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w500,
                                 color: DrimColors.inkPrimary,
                               ),
@@ -2784,7 +2793,7 @@ class _ChatScreenState extends State<ChatScreen>
                                               : m.nickname,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 14.5,
+                                            fontSize: 15,
                                             fontWeight: FontWeight.w500,
                                             color: DrimColors.inkPrimary,
                                           ),
@@ -2805,7 +2814,7 @@ class _ChatScreenState extends State<ChatScreen>
                                           child: Text(
                                             l10n.groupOwnerBadge,
                                             style: TextStyle(
-                                              fontSize: 10.5,
+                                              fontSize: 11,
                                               fontWeight: FontWeight.w600,
                                               color: finish.accent,
                                             ),
@@ -2982,7 +2991,7 @@ class _ChatScreenState extends State<ChatScreen>
                           Text(
                             l10n.mutualBadgeShort,
                             style: const TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: DrimColors.signalLive,
                             ),
@@ -2997,7 +3006,7 @@ class _ChatScreenState extends State<ChatScreen>
                 Text(
                   '${online ? l10n.online : l10n.offline} · ${livePeer.isMutual ? l10n.mutualVerified : l10n.waitingTheirScan}',
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     color: online ? DrimColors.signalLive : DrimColors.inkMuted,
                   ),
                 ),
@@ -3229,7 +3238,7 @@ class _TimeSeparatorHeader extends StatelessWidget {
             child: Text(
               info.label,
               style: const TextStyle(
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: DrimColors.inkSecondary,
                 fontFeatures: DrimType.tabular,
@@ -3246,7 +3255,7 @@ class _TimeSeparatorHeader extends StatelessWidget {
         child: Text(
           info.label,
           style: const TextStyle(
-            fontSize: 11.5,
+            fontSize: 12,
             fontWeight: FontWeight.w500,
             color: DrimColors.inkMuted,
             fontFeatures: DrimType.tabular,
@@ -3553,7 +3562,7 @@ class _ComposerReplyBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: DrimColors.inkPrimary,
                   ),
@@ -3564,7 +3573,7 @@ class _ComposerReplyBar extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 13,
                     color: DrimColors.inkMuted,
                   ),
                 ),
@@ -3599,6 +3608,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
   final String? incomingAvatarLabel;
   final Uint8List? incomingAvatarBytes;
   final DrimAvatarFrame incomingAvatarFrame;
+  final bool dropAvatar;
   final List<MessageReaction> reactions;
   final VoidCallback? onDoubleTapHeart;
   final ValueChanged<String>? onTapReactionEmoji;
@@ -3642,6 +3652,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     this.incomingAvatarLabel,
     this.incomingAvatarBytes,
     this.incomingAvatarFrame = DrimAvatarFrame.none,
+    this.dropAvatar = false,
     this.reactions = const [],
     this.onDoubleTapHeart,
     this.onTapReactionEmoji,
@@ -3702,7 +3713,10 @@ class _SwipeRevealMessageRow extends StatelessWidget {
     final hasReply = message.replyToMsgId != null &&
         message.replyToMsgId!.isNotEmpty &&
         message.status != ChatMessageStatus.recalled;
-    const double incomingLane = 36.0; // 28px avatar + 8px gap
+    // Frame artwork overflows the 28px avatar, so the gap grows until the bubble clears it.
+    final double avatarGap =
+        math.max(8.0, incomingAvatarFrame.overflowAt(28) + 2);
+    final double incomingLane = 28 + avatarGap;
 
     Widget bubbleCore = _DoubleTapHeartWrapper(
       onDoubleTap: onDoubleTapHeart,
@@ -3732,7 +3746,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
       final reactionPill = Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
-          color: const Color(0xFF1F1F26),
+          color: DrimColors.surfaceHover,
           borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
           border: Border.all(color: DrimColors.canvas, width: 1.8),
         ),
@@ -3751,14 +3765,14 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                     children: [
                       Text(
                         entry.key,
-                        style: const TextStyle(fontSize: 12.5, height: 1.05),
+                        style: const TextStyle(fontSize: 13, height: 1.05),
                       ),
                       if (entry.value > 1) ...[
                         const SizedBox(width: 2),
                         Text(
                           '${entry.value}',
                           style: const TextStyle(
-                            fontSize: 10.5,
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
                             color: DrimColors.inkSecondary,
                             fontFeatures: DrimType.tabular,
@@ -3820,16 +3834,19 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                 width: 28,
                 height: 28,
                 child: showIncomingAvatar
-                    ? DrimAvatar(
-                        label: incomingAvatarLabel ?? peerFallbackName,
-                        avatarBytes: incomingAvatarBytes,
-                        size: 28,
-                        finish: finish,
-                        frame: incomingAvatarFrame,
+                    ? DrimAvatarDrop(
+                        animate: dropAvatar,
+                        child: DrimAvatar(
+                          label: incomingAvatarLabel ?? peerFallbackName,
+                          avatarBytes: incomingAvatarBytes,
+                          size: 28,
+                          finish: finish,
+                          frame: incomingAvatarFrame,
+                        ),
                       )
                     : null,
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: avatarGap),
               Flexible(child: bubbleCore),
             ],
           );
@@ -3856,7 +3873,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
         children: [
           if (showGroupAuthor && message.senderName != null && !hasReply)
             Padding(
-              padding: const EdgeInsets.only(left: incomingLane + 10, bottom: 3),
+              padding: EdgeInsets.only(left: incomingLane + 10, bottom: 3),
               child: Text(
                 message.senderName!,
                 style: const TextStyle(
@@ -3888,7 +3905,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                       child: Text(
                         _replyHeaderLabel(),
                         style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           color: DrimColors.inkMuted,
                         ),
                       ),
@@ -3979,7 +3996,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                                       vertical: 7,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF16161C),
+                                      color: DrimColors.surfaceRaised,
                                       borderRadius: BorderRadius.circular(16),
                                     ),
                                     child: Text(
@@ -4031,7 +4048,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                           '$hh:$mm',
                           textAlign: TextAlign.right,
                           style: const TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w500,
                             color: DrimColors.inkMuted,
                             fontFeatures: DrimType.tabular,
@@ -4073,7 +4090,7 @@ class _SwipeRevealMessageRow extends StatelessWidget {
                     child: Text(
                       statusNote,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         height: 1.2,
                         fontWeight: (message.status ==
                                     ChatMessageStatus.delivered ||
@@ -4236,7 +4253,7 @@ class _CleanBubbleBody extends StatelessWidget {
         child: Text(
           l10n.previewRecalled,
           style: const TextStyle(
-            fontSize: 13.5,
+            fontSize: 14,
             fontStyle: FontStyle.italic,
             color: DrimColors.inkMuted,
           ),
@@ -4271,7 +4288,7 @@ class _CleanBubbleBody extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: finish.accent,
               ),
@@ -4366,7 +4383,7 @@ class _CleanBubbleBody extends StatelessWidget {
                   Text(
                     message.spotLabel ?? l10n.spotMeetupFallback,
                     style: const TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                       color: DrimColors.inkPrimary,
                     ),
@@ -4376,7 +4393,7 @@ class _CleanBubbleBody extends StatelessWidget {
                     Text(
                       message.body,
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 14,
                         color: DrimColors.inkSecondary,
                       ),
                     ),
@@ -4429,7 +4446,7 @@ class _CleanBubbleBody extends StatelessWidget {
                   child: Text(
                     'SOS · ${message.spotLabel ?? l10n.spotEmergencyFallback}',
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w700,
                       color: DrimColors.sosLabel,
                     ),
@@ -4442,7 +4459,7 @@ class _CleanBubbleBody extends StatelessWidget {
               Text(
                 message.body,
                 style: const TextStyle(
-                  fontSize: 14.5,
+                  fontSize: 15,
                   height: 1.38,
                   color: DrimColors.inkPrimary,
                 ),
@@ -4527,7 +4544,7 @@ class _CleanBubbleBody extends StatelessWidget {
             constraints: BoxConstraints(maxWidth: maxW),
             padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xFF1B1B22),
+              color: DrimColors.surfaceRaised,
               borderRadius: radius,
               border: Border.all(color: Colors.white.withAlpha(14), width: 0.65),
             ),
@@ -4609,7 +4626,7 @@ class _SosQuickPill extends StatelessWidget {
         child: Text(
           label,
           style: const TextStyle(
-            fontSize: 12.5,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
             color: DrimColors.inkPrimary,
           ),
@@ -4901,7 +4918,7 @@ class _ChatRecordingInline extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 13.5,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
                 fontFeatures: DrimType.tabular,

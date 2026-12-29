@@ -364,7 +364,7 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
                                 child: Text(
                                   l10n.pickerEmpty,
                                   style: const TextStyle(
-                                    fontSize: 14.5,
+                                    fontSize: 15,
                                     color: DrimColors.inkMuted,
                                   ),
                                 ),
@@ -545,7 +545,7 @@ class _CustomPhotoPickerSheetState extends State<CustomPhotoPickerSheet> {
               l10n.pickerNoAccess,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 15.5,
+                fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: DrimColors.inkPrimary,
               ),

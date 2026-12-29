@@ -293,6 +293,57 @@ void main() {
       expect(grpJoin.title, 'Main Stage Squad');
       expect(grpJoin.body, contains('Ken'));
     });
+
+    test('nudge is never an SOS and hides the sender when hidePreviews is true', () {
+      LocalNotificationPayload notify(
+        RichMessageKind kind, {
+        required bool isThai,
+        bool hidePreviews = false,
+        String? groupId,
+      }) =>
+          NotificationDecisionEngine.evaluate(
+            bleReceiveEnabled: true,
+            isAppInForeground: false,
+            activeConversationKey: null,
+            incoming: msg(kind: kind, groupId: groupId),
+            resolvedSenderName: 'Mint',
+            groupName: groupId == null ? null : 'Main Stage Squad',
+            isThai: isThai,
+            hidePreviews: hidePreviews,
+          )!;
+
+      for (final isThai in [true, false]) {
+        for (final groupId in [null, '1234567890abcdef']) {
+          final nudge = notify(RichMessageKind.nudge, isThai: isThai, groupId: groupId);
+          expect(nudge.isSos, isFalse);
+          expect(nudge.title, groupId == null ? 'Mint' : 'Main Stage Squad');
+          expect(nudge.body, isThai ? '⚡ Mint สะกิดเรียกคุณ!' : '⚡ Mint nudged you!');
+
+          final hidden = notify(
+            RichMessageKind.nudge,
+            isThai: isThai,
+            groupId: groupId,
+            hidePreviews: true,
+          );
+          expect(hidden.isSos, isFalse);
+          expect(hidden.title, 'DrimLink');
+          expect(hidden.body, isThai ? 'มีเพื่อนสะกิดเรียกคุณ' : 'A friend nudged you');
+
+          final sos = notify(RichMessageKind.sos, isThai: isThai, groupId: groupId);
+          expect(sos.isSos, isTrue);
+          expect(sos.title, groupId == null ? 'SOS · Mint' : 'SOS · Main Stage Squad');
+
+          final hiddenSos = notify(
+            RichMessageKind.sos,
+            isThai: isThai,
+            groupId: groupId,
+            hidePreviews: true,
+          );
+          expect(hiddenSos.isSos, isTrue);
+          expect(hiddenSos.body, isThai ? 'แจ้งเตือนฉุกเฉิน SOS' : 'Emergency SOS alert');
+        }
+      }
+    });
   });
 
   group('Group QR creatorId & RichPayloadEnvelope v3 kinds', () {
@@ -771,6 +822,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(outDone, isTrue);
       expect(inDone, isTrue);
+    });
+
+    testWidgets('incoming avatar drops into place once, without being clipped', (tester) async {
+      const avatar = ValueKey('avatar');
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: DrimMessageEntrance(
+                animate: true,
+                isOutgoing: false,
+                child: DrimAvatarDrop(
+                  animate: true,
+                  child: SizedBox(key: avatar, width: 28, height: 28),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 60));
+      final clip = tester.widget<ClipRect>(
+        find.ancestor(of: find.byKey(avatar), matching: find.byType(ClipRect)).first,
+      );
+      expect(clip.clipBehavior, Clip.none);
+      final early = tester.getCenter(find.byKey(avatar)).dy;
+
+      // The entrance wrapper is gone by now; the drop must finish instead of restarting.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      final settled = tester.getCenter(find.byKey(avatar)).dy;
+      expect(settled, greaterThan(early));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.byKey(avatar)).dy, closeTo(settled, 0.5));
     });
   });
 }
