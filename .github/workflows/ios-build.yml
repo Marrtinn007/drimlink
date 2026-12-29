@@ -14,8 +14,9 @@ concurrency:
 jobs:
   build-ios-unsigned:
     name: Build DrimLink Unsigned .ipa (Sideloadly)
-    runs-on: macos-26
-    timeout-minutes: 40
+    # Intel: GitHub is short of arm64 Macs and cancels jobs that wait too long for one.
+    runs-on: macos-26-intel
+    timeout-minutes: 70
     permissions:
       contents: write
 
@@ -29,7 +30,7 @@ jobs:
           channel: stable
           cache: true
 
-      # iOS only turns on Liquid Glass for apps built with Xcode 26. This image defaults to 16.4.
+      # iOS only turns on Liquid Glass for apps built with Xcode 26. Pinned so that a new image does not change it.
       - name: Select Xcode 26
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
 
