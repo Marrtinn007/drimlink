@@ -87,6 +87,8 @@ void main() {
     final controller = await pumpProfile(tester);
     await tester.tap(find.text('Privacy & security'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Panic wipe'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Panic wipe'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Wipe everything'));
