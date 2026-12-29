@@ -138,7 +138,8 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
         setState(() => _tourStep = cmd);
       }
       WidgetsBinding.instance.addPostFrameCallback((_) async {
-        await Future<void>.delayed(const Duration(milliseconds: 450));
+        // Build machines are slow: leave time for the chat to load and draw.
+        await Future<void>.delayed(const Duration(milliseconds: 3000));
         await ackFile.writeAsString('ready:$cmd', flush: true);
       });
     });

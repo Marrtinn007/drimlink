@@ -76,10 +76,12 @@ private final class DrimNativeTabBar: NSObject, FlutterPlatformView, UITabBarDel
     if let labels = args["labels"] as? [String], labels.count == items.count {
       for (item, label) in zip(items, labels) { item.accessibilityLabel = label }
     }
-    // An empty badge is a plain dot.
-    items[0].badgeValue = args["hasUnread"] as? Bool == true ? "" : nil
-    items[1].badgeValue = args["hasNearby"] as? Bool == true ? "" : nil
-    items[1].badgeColor = UIColor(red: 0x34 / 255, green: 0xD3 / 255, blue: 0x99 / 255, alpha: 1)
+    Self.setDot(items[0], visible: args["hasUnread"] as? Bool == true, color: .systemRed)
+    Self.setDot(
+      items[1],
+      visible: args["hasNearby"] as? Bool == true,
+      color: UIColor(red: 0x34 / 255, green: 0xD3 / 255, blue: 0x99 / 255, alpha: 1)
+    )
 
     let bytes = (args["avatar"] as? FlutterStandardTypedData)?.data
     if bytes != avatarBytes {
@@ -93,6 +95,19 @@ private final class DrimNativeTabBar: NSObject, FlutterPlatformView, UITabBarDel
       container.bar.selectedItem !== items[index] {
       container.bar.selectedItem = items[index]
     }
+  }
+
+  /// An empty system badge is as big as one with a number, so the dot is a small character
+  /// on a clear badge.
+  private static func setDot(_ item: UITabBarItem, visible: Bool, color: UIColor) {
+    item.badgeColor = .clear
+    for state in [UIControl.State.normal, .selected] {
+      item.setBadgeTextAttributes(
+        [.foregroundColor: color, .font: UIFont.systemFont(ofSize: 11)],
+        for: state
+      )
+    }
+    item.badgeValue = visible ? "\u{25CF}" : nil
   }
 
   private static func circle(_ photo: UIImage) -> UIImage {

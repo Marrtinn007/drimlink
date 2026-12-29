@@ -2425,6 +2425,8 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Widget _buildEmptyChat(double gutter) {
+    // Still loading: "no messages" would be wrong.
+    if (!_historySeeded) return const SizedBox.shrink();
     final l10n = DrimL10n.of(context);
     return Center(
       child: Padding(
