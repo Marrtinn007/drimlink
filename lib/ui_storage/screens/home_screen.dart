@@ -418,8 +418,72 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   onTap: () async {
-                    Navigator.of(ctx).pop();
-                    await controller.blockPeer(item.peer!.userId);
+                    final peer = item.peer!;
+                    final confirm = await showDialog<bool>(
+                      context: ctx,
+                      builder: (dCtx) => AlertDialog(
+                        backgroundColor: DrimColors.surfaceRaised,
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(DrimTokens.radiusCard),
+                        ),
+                        title: Row(
+                          children: [
+                            const Icon(
+                              Icons.block_rounded,
+                              size: 20,
+                              color: DrimColors.danger,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.blockConfirmTitle(peer.nickname),
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        content: Text(
+                          l10n.blockConfirmBody,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            height: 1.45,
+                            color: DrimColors.inkSecondary,
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop(false),
+                            child: Text(
+                              l10n.cancel,
+                              style: const TextStyle(
+                                color: DrimColors.inkSecondary,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(dCtx).pop(true),
+                            child: Text(
+                              l10n.isThai ? 'ยืนยันบล็อก' : 'Block',
+                              style: const TextStyle(
+                                color: DrimColors.danger,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm != true) return;
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                    }
+                    HapticFeedback.mediumImpact();
+                    await controller.blockPeer(peer.userId);
                   },
                 ),
               ListTile(

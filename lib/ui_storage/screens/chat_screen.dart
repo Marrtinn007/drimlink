@@ -2814,13 +2814,13 @@ class _ChatScreenState extends State<ChatScreen>
                   ),
                   const SizedBox(height: 16),
 
-                  // Search, Shared Photos & Per-Chat Theme quick pills
+                  // Search, Shared Photos & Per-Chat Theme quick tiles
                   Row(
                     children: [
                       Expanded(
                         child: _SheetActionCard(
                           icon: Icons.search_rounded,
-                          label: l10n.searchInChat,
+                          label: l10n.isThai ? 'ค้นหา' : 'Search',
                           onTap: () {
                             Navigator.of(ctx).pop();
                             _openSearchBar();
@@ -2831,8 +2831,8 @@ class _ChatScreenState extends State<ChatScreen>
                       Expanded(
                         child: _SheetActionCard(
                           icon: Icons.photo_library_outlined,
-                          label:
-                              '${l10n.sharedPhotosTitle} (${imageMessages.length})',
+                          label: l10n.isThai ? 'รูปภาพ' : 'Photos',
+                          badgeCount: imageMessages.length,
                           onTap: () {
                             Navigator.of(ctx).pop();
                             _openSharedMediaGallery(context, imageMessages);
@@ -2843,7 +2843,7 @@ class _ChatScreenState extends State<ChatScreen>
                       Expanded(
                         child: _SheetActionCard(
                           icon: Icons.palette_outlined,
-                          label: l10n.isThai ? 'ธีมห้องนี้' : 'Theme',
+                          label: l10n.isThai ? 'ธีมห้อง' : 'Theme',
                           onTap: () {
                             Navigator.of(ctx).pop();
                             showChatThemeSheet(
@@ -3181,56 +3181,98 @@ class _ChatScreenState extends State<ChatScreen>
         : null;
     final online = livePeer != null &&
         widget.controller.nearbyStatusFor(livePeer.userId) != null;
+    final peerName = livePeer?.nickname ?? widget.displayName;
+    final peerFrame = DrimAvatarFrame.fromId(livePeer?.avatarFrameId);
 
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: DrimColors.surfaceRaised,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 24),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 18),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(42),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              // Centered profile hero (iOS / Instagram DM style)
+              Center(
+                child: Padding(
+                  padding: EdgeInsets.all(peerFrame.overflowAt(64)),
+                  child: DrimAvatar(
+                    label: peerName,
+                    avatarBytes: livePeer?.avatarBytes,
+                    size: 64,
+                    showOnlineDot: online,
+                    onlineDotCutout: DrimColors.surfaceRaised,
+                    finish: finish,
+                    frame: peerFrame,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
+                  Flexible(
                     child: Text(
-                      livePeer?.nickname ?? widget.displayName,
+                      peerName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
                         color: DrimColors.inkPrimary,
                       ),
                     ),
                   ),
-                  if (livePeer != null && livePeer.isMutual)
+                  if (livePeer != null && livePeer.isMutual) ...[
+                    const SizedBox(width: 7),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: DrimColors.signalLive.withAlpha(32),
-                        borderRadius: BorderRadius.circular(8),
+                        color: DrimColors.signalLive.withAlpha(28),
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
+                        border: Border.all(
+                          color: DrimColors.signalLive.withAlpha(65),
+                          width: 0.7,
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(
                             Icons.verified_rounded,
-                            size: 13,
+                            size: 12.5,
                             color: DrimColors.signalLive,
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 3.5),
                           Text(
                             l10n.mutualBadgeShort,
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
                               color: DrimColors.signalLive,
                             ),
@@ -3238,30 +3280,28 @@ class _ChatScreenState extends State<ChatScreen>
                         ],
                       ),
                     ),
+                  ],
                 ],
               ),
               if (livePeer != null) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
                   '${online ? l10n.online : l10n.offline} · ${livePeer.isMutual ? l10n.mutualVerified : l10n.waitingTheirScan}',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
                     color: online ? DrimColors.signalLive : DrimColors.inkMuted,
                   ),
                 ),
               ],
-              const SizedBox(height: 8),
-              Text(
-                l10n.detailsE2eeNote,
-                style: DrimType.meta,
-              ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
+              // Balanced 4-tile vertical quick actions (zero text truncation)
               Row(
                 children: [
                   Expanded(
                     child: _SheetActionCard(
                       icon: Icons.search_rounded,
-                      label: l10n.searchInChat,
+                      label: l10n.isThai ? 'ค้นหา' : 'Search',
                       onTap: () {
                         Navigator.of(ctx).pop();
                         _openSearchBar();
@@ -3272,8 +3312,8 @@ class _ChatScreenState extends State<ChatScreen>
                   Expanded(
                     child: _SheetActionCard(
                       icon: Icons.photo_library_outlined,
-                      label:
-                          '${l10n.sharedPhotosTitle} (${imageMessages.length})',
+                      label: l10n.isThai ? 'รูปภาพ' : 'Photos',
+                      badgeCount: imageMessages.length,
                       onTap: () {
                         Navigator.of(ctx).pop();
                         _openSharedMediaGallery(context, imageMessages);
@@ -3284,7 +3324,7 @@ class _ChatScreenState extends State<ChatScreen>
                   Expanded(
                     child: _SheetActionCard(
                       icon: Icons.palette_outlined,
-                      label: l10n.isThai ? 'ธีมห้องนี้' : 'Theme',
+                      label: l10n.isThai ? 'ธีมห้อง' : 'Theme',
                       onTap: () {
                         Navigator.of(ctx).pop();
                         showChatThemeSheet(
@@ -3292,61 +3332,69 @@ class _ChatScreenState extends State<ChatScreen>
                           controller: widget.controller,
                           conversationId: widget.conversationId,
                           isGroup: false,
-                          chatTitle: livePeer?.nickname ?? widget.displayName,
+                          chatTitle: peerName,
                         );
                       },
                     ),
                   ),
                   if (livePeer != null) ...[
                     const SizedBox(width: 8),
-                    _SheetActionCard(
-                      icon: Icons.bolt_rounded,
-                      label: l10n.nudgeAction,
-                      onTap: () async {
-                        Navigator.of(ctx).pop();
-                        HapticFeedback.heavyImpact();
-                        await widget.controller.sendNudge(livePeer);
-                      },
+                    Expanded(
+                      child: _SheetActionCard(
+                        icon: Icons.bolt_rounded,
+                        iconColor: finish.accent,
+                        label: l10n.nudgeAction,
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          HapticFeedback.heavyImpact();
+                          await widget.controller.sendNudge(livePeer);
+                        },
+                      ),
                     ),
                   ],
                 ],
               ),
               if (livePeer != null) ...[
-                const SizedBox(height: 18),
-                const Divider(height: 1, color: DrimColors.hairline),
-                const SizedBox(height: 6),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.block_rounded,
-                    color: DrimColors.danger,
-                  ),
-                  title: Text(
-                    l10n.blockUser,
-                    style: const TextStyle(
-                      color: DrimColors.danger,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                const SizedBox(height: 16),
+                GestureDetector(
                   onTap: () async {
-                    Navigator.of(ctx).pop();
+                    HapticFeedback.selectionClick();
                     final confirm = await showDialog<bool>(
-                      context: context,
+                      context: ctx,
                       builder: (dCtx) => AlertDialog(
                         backgroundColor: DrimColors.surfaceRaised,
                         shape: RoundedRectangleBorder(
                           borderRadius:
                               BorderRadius.circular(DrimTokens.radiusCard),
                         ),
-                        title: Text(
-                          l10n.blockConfirmTitle(livePeer.nickname),
+                        title: Row(
+                          children: [
+                            const Icon(
+                              Icons.block_rounded,
+                              size: 20,
+                              color: DrimColors.danger,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                l10n.blockConfirmTitle(livePeer.nickname),
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        content: Text(
+                          l10n.blockConfirmBody,
                           style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                            height: 1.45,
+                            color: DrimColors.inkSecondary,
                           ),
                         ),
-                        content:
-                            Text(l10n.blockConfirmBody, style: DrimType.meta),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.of(dCtx).pop(false),
@@ -3360,24 +3408,59 @@ class _ChatScreenState extends State<ChatScreen>
                           TextButton(
                             onPressed: () => Navigator.of(dCtx).pop(true),
                             child: Text(
-                              l10n.blockUser,
+                              l10n.isThai ? 'ยืนยันบล็อก' : 'Block',
                               style: const TextStyle(
                                 color: DrimColors.danger,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
                         ],
                       ),
                     );
-                    if (confirm == true && context.mounted) {
-                      HapticFeedback.mediumImpact();
-                      await widget.controller.blockPeer(livePeer.userId);
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
+                    if (confirm != true) return;
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                    }
+                    HapticFeedback.mediumImpact();
+                    await widget.controller.blockPeer(livePeer.userId);
+                    if (context.mounted) {
+                      Navigator.of(context).pop();
                     }
                   },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DrimColors.danger.withAlpha(20),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: DrimColors.danger.withAlpha(52),
+                        width: 0.75,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.block_rounded,
+                          size: 18,
+                          color: DrimColors.danger,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          l10n.blockUser,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: DrimColors.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ],
@@ -4830,43 +4913,88 @@ class _CleanBubbleBody extends StatelessWidget {
 
 class _SheetActionCard extends StatelessWidget {
   final IconData icon;
+  final Color? iconColor;
   final String label;
+  final int? badgeCount;
   final VoidCallback onTap;
 
   const _SheetActionCard({
     required this.icon,
+    this.iconColor,
     required this.label,
+    this.badgeCount,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final showBadge = badgeCount != null && badgeCount! > 0;
     return GestureDetector(
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 13),
         decoration: BoxDecoration(
           color: DrimColors.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.white.withAlpha(14),
+            width: 0.7,
+          ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 17, color: DrimColors.inkPrimary),
-            const SizedBox(width: 7),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: DrimColors.inkPrimary,
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  icon,
+                  size: 21,
+                  color: iconColor ?? DrimColors.inkPrimary,
                 ),
+                if (showBadge)
+                  Positioned(
+                    top: -6,
+                    right: -11,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DrimColors.surfaceHover,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.white.withAlpha(24),
+                          width: 0.6,
+                        ),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: DrimColors.inkPrimary,
+                          fontFeatures: DrimType.tabular,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: DrimColors.inkPrimary,
               ),
             ),
           ],
