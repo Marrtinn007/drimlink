@@ -1210,7 +1210,7 @@ class DrimDatabase {
       whereArgs: [conversationId.toLowerCase(), isGroup ? 1 : 0],
       orderBy: 'created_at ASC',
     );
-    return DrimMessageOrdering.sortConversationMessages(_toMessages(rows));
+    return DrimMessageOrdering.sortConversationMessages(await _toMessages(rows));
   }
 
   /// Aligns an outgoing message's timestamp to the queue tail when it finishes
