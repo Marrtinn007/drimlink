@@ -5047,6 +5047,7 @@ class _CleanBubbleBody extends StatelessWidget {
     // Borderless organic chat bubble (with optional Spark Shop bubble style & ornaments on outgoing!)
     final maxW = MediaQuery.sizeOf(context).width * 0.74;
     Widget buildInnerContent(Color textColor) => Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (hasImage) ...[

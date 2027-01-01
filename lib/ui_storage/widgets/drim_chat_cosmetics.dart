@@ -119,8 +119,8 @@ class _DrimBubbleDecoratorState extends State<DrimBubbleDecorator> {
 
     return ConstrainedBox(
       constraints: BoxConstraints(
-        minWidth: 92,
-        minHeight: 52,
+        minWidth: 74,
+        minHeight: 46,
         maxWidth: safeMaxW,
       ),
       child: CustomPaint(
@@ -129,7 +129,11 @@ class _DrimBubbleDecoratorState extends State<DrimBubbleDecorator> {
             : _NineSliceFallbackPainter(tint: style.previewTint),
         child: Padding(
           padding: style.contentPadding,
-          child: widget.builder(style.textColor),
+          child: Center(
+            widthFactor: 1.0,
+            heightFactor: 1.0,
+            child: widget.builder(style.textColor),
+          ),
         ),
       ),
     );
@@ -412,6 +416,7 @@ class _WallpaperMotionPainter extends CustomPainter {
       case DrimChatWallpaper.topoMesh:
         _paintTopo(canvas, size);
       case DrimChatWallpaper.winterSnow:
+      case DrimChatWallpaper.snowyOnsen:
         _paintSnowfall(canvas, size);
       case DrimChatWallpaper.newYearEve:
         _paintFireworks(canvas, size);
@@ -422,16 +427,25 @@ class _WallpaperMotionPainter extends CustomPainter {
       case DrimChatWallpaper.crimsonEclipse:
         _paintEmbers(canvas, size);
       case DrimChatWallpaper.cyberGrid:
+      case DrimChatWallpaper.neonRainAlley:
         _paintNeonRain(canvas, size);
       case DrimChatWallpaper.jellyfishTide:
       case DrimChatWallpaper.starlightCamp:
       case DrimChatWallpaper.origamiSky:
+      case DrimChatWallpaper.cloudCitadel:
+      case DrimChatWallpaper.deepNebula:
+      case DrimChatWallpaper.moonlitSea:
+      case DrimChatWallpaper.velvetPrism:
         _paintAuroraShimmer(canvas, size);
       case DrimChatWallpaper.lanternAlley:
       case DrimChatWallpaper.rainyGreenhouse:
       case DrimChatWallpaper.twilightPier:
       case DrimChatWallpaper.matchaMorning:
       case DrimChatWallpaper.velvetDunes:
+      case DrimChatWallpaper.kyotoBamboo:
+      case DrimChatWallpaper.lofiRooftop:
+      case DrimChatWallpaper.midnightLibrary:
+      case DrimChatWallpaper.midnightKoi:
         break;
     }
   }
