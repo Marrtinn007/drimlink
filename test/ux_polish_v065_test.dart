@@ -392,7 +392,7 @@ void main() {
     ) async {
       final multiPieceFrames =
           DrimAvatarFrame.values.where((f) => f.pieces.isNotEmpty).toList();
-      expect(multiPieceFrames.length, greaterThanOrEqualTo(5));
+      expect(multiPieceFrames.length, greaterThanOrEqualTo(7));
 
       await tester.pumpWidget(
         MaterialApp(
@@ -414,7 +414,7 @@ void main() {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  // Test both tiny 1-word AND tall multi-line stretch on new mascot bubbles
+                  // Test both tiny 1-word AND tall multi-line stretch on all 9 studio 9-slice bubbles
                   for (final style in [
                     DrimBubbleStyle.shibaToast,
                     DrimBubbleStyle.axolotlBlush,
@@ -422,6 +422,9 @@ void main() {
                     DrimBubbleStyle.bobaGhost,
                     DrimBubbleStyle.spaceWhale,
                     DrimBubbleStyle.matchaBear,
+                    DrimBubbleStyle.retroCassette,
+                    DrimBubbleStyle.origamiCrane,
+                    DrimBubbleStyle.crystalPrism,
                   ]) ...[
                     DrimBubbleDecorator(
                       style: style,
