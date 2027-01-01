@@ -826,6 +826,38 @@ class DrimL10n {
   String get nudgeOutgoingLabel => t('You nudged', 'คุณสะกิดเรียก');
   String nudgeIncomingLabel(String name) =>
       isThai ? '$name สะกิดเรียกคุณ' : '$name nudged you';
+
+  String weekdayName(int weekday) {
+    if (isThai) {
+      return switch (weekday) {
+        DateTime.monday => 'วันจันทร์',
+        DateTime.tuesday => 'วันอังคาร',
+        DateTime.wednesday => 'วันพุธ',
+        DateTime.thursday => 'วันพฤหัสบดี',
+        DateTime.friday => 'วันศุกร์',
+        DateTime.saturday => 'วันเสาร์',
+        DateTime.sunday => 'วันอาทิตย์',
+        _ => '',
+      };
+    }
+    return switch (weekday) {
+      DateTime.monday => 'Mon',
+      DateTime.tuesday => 'Tue',
+      DateTime.wednesday => 'Wed',
+      DateTime.thursday => 'Thu',
+      DateTime.friday => 'Fri',
+      DateTime.saturday => 'Sat',
+      DateTime.sunday => 'Sun',
+      _ => '',
+    };
+  }
+
+  String get notificationSoundTitle =>
+      t('Notification sound', 'เสียงแจ้งเตือน');
+  String get notificationSoundSub => t(
+        'Tap to preview & choose alert tone for this chat',
+        'แตะเพื่อฟังตัวอย่างและเลือกเสียงเฉพาะห้องนี้',
+      );
 }
 
 class _DrimL10nDelegate extends LocalizationsDelegate<DrimL10n> {

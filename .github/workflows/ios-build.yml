@@ -171,6 +171,10 @@ jobs:
           rm -rf build/ipa
           mkdir -p build/ipa/Payload
           cp -Rp build/ios/iphoneos/Runner.app build/ipa/Payload/
+          # Bundle custom notification chimes at the top level of Runner.app for UNNotificationSound(named:)
+          if [ -d assets/sounds ]; then
+            cp -f assets/sounds/*.wav build/ipa/Payload/Runner.app/ || true
+          fi
           cd build/ipa
           zip -r -y DrimLink-unsigned.ipa Payload
           ls -lh DrimLink-unsigned.ipa
@@ -328,6 +332,14 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import pathlib, re, subprocess, shutil
+
+          # Copy custom notification chimes into Android res/raw/
+          sounds_src = pathlib.Path("assets/sounds")
+          if sounds_src.exists():
+              raw_dir = res_dir / "raw"
+              raw_dir.mkdir(parents=True, exist_ok=True)
+              for wav in sounds_src.glob("*.wav"):
+                  shutil.copy(wav, raw_dir / wav.name)
 
           # 1. Generate Android mipmap launcher icons from assets/icon/app_icon.png
           icon_src = pathlib.Path("assets/icon/app_icon.png")

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:drimlink/ui_storage/controller/drim_controller.dart';
 import 'package:drimlink/ui_storage/l10n/drim_l10n.dart';
+import 'package:drimlink/ui_storage/screens/chat_screen.dart';
 import 'package:drimlink/ui_storage/screens/spark_shop_screen.dart';
 import 'package:drimlink/ui_storage/storage/models.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
@@ -458,6 +459,70 @@ void main() {
         frame: DrimAvatarFrame.jellyHalo,
       );
       expect(resNull, isNull);
+    });
+
+    test('Chat time separator formats today, same-week weekday, same-year date, and other-year date', () {
+      const th = DrimL10n(Locale('th'));
+      final now = DateTime(2027, 2, 20, 14, 0); // Saturday 20 Feb 2027
+
+      // Today: new day shows วันนี้ HH:mm, same-day 15m gap shows HH:mm
+      expect(
+        ChatScreen.formatTimeSeparatorLabel(
+          DateTime(2027, 2, 20, 10, 5),
+          now: now,
+          isNewDay: true,
+          l10n: th,
+        ),
+        'วันนี้ 10:05',
+      );
+      expect(
+        ChatScreen.formatTimeSeparatorLabel(
+          DateTime(2027, 2, 20, 10, 30),
+          now: now,
+          isNewDay: false,
+          l10n: th,
+        ),
+        '10:30',
+      );
+
+      // Within the same week (3 days ago = Wed 17 Feb 2027): ALWAYS shows weekday + time (even on 15m gap!)
+      expect(
+        ChatScreen.formatTimeSeparatorLabel(
+          DateTime(2027, 2, 17, 16, 23),
+          now: now,
+          isNewDay: false,
+          l10n: th,
+        ),
+        'วันพุธ 16:23',
+      );
+
+      // Older than 6 days, SAME year (10 Feb 2027): abbreviated month, NO year
+      expect(
+        ChatScreen.formatTimeSeparatorLabel(
+          DateTime(2027, 2, 10, 12, 21),
+          now: now,
+          isNewDay: false,
+          l10n: th,
+        ),
+        '10 ก.พ. 12:21',
+      );
+
+      // Different year (24 Dec 2026): abbreviated month + year + time
+      expect(
+        ChatScreen.formatTimeSeparatorLabel(
+          DateTime(2026, 12, 24, 12, 21),
+          now: now,
+          isNewDay: false,
+          l10n: th,
+        ),
+        '24 ธ.ค. 2026 12:21',
+      );
+    });
+
+    test('DrimNotificationSound round-trips IDs and defaults cleanly', () {
+      expect(DrimNotificationSound.fromId('drim_chime'), DrimNotificationSound.chime);
+      expect(DrimNotificationSound.fromId('silent'), DrimNotificationSound.silent);
+      expect(DrimNotificationSound.fromId('unknown'), DrimNotificationSound.defaultTone);
     });
   });
 }

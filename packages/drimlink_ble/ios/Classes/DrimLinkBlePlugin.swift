@@ -105,6 +105,7 @@ public class DrimLinkBlePlugin: NSObject,
   private var audioRecordUrl: URL?
   private var audioRecordStartedAt: Date?
   private var audioPlayer: AVAudioPlayer?
+  private var soundPreviewPlayer: AVAudioPlayer?
   private var playingVoiceMsgId: String?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -501,12 +502,20 @@ public class DrimLinkBlePlugin: NSObject,
       let isSos = (args["isSos"] as? Bool) ?? false
       let senderName = (args["senderName"] as? String) ?? title
       let senderId = (args["senderId"] as? String) ?? convId
+      let soundName = (args["soundName"] as? String) ?? "default"
       let avatarData = (args["avatarPng"] as? FlutterStandardTypedData)?.data
 
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
-      content.sound = .default
+      if !isSos && soundName == "silent" {
+        content.sound = nil
+      } else if soundName != "default" && soundName != "silent",
+                Bundle.main.path(forResource: soundName, ofType: "wav") != nil {
+        content.sound = UNNotificationSound(named: UNNotificationSoundName("\(soundName).wav"))
+      } else {
+        content.sound = .default
+      }
       if !convId.isEmpty {
         content.threadIdentifier = convId
       }
@@ -591,6 +600,43 @@ public class DrimLinkBlePlugin: NSObject,
         DispatchQueue.main.async {
           result(error == nil)
         }
+      }
+
+    case "previewNotificationSound":
+      let args = call.arguments as? [String: Any]
+      let soundName = (args?["soundName"] as? String) ?? "default"
+      if soundName == "silent" {
+        soundPreviewPlayer?.stop()
+        result(true)
+        return
+      }
+      if soundName == "default" {
+        AudioServicesPlaySystemSound(1007)
+        result(true)
+        return
+      }
+      let url = Bundle.main.url(forResource: soundName, withExtension: "wav")
+        ?? Bundle.main.url(
+          forResource: "Frameworks/App.framework/flutter_assets/assets/sounds/\(soundName)",
+          withExtension: "wav"
+        )
+      if let soundUrl = url {
+        do {
+          let session = AVAudioSession.sharedInstance()
+          try? session.setCategory(.ambient, options: [.mixWithOthers])
+          try? session.setActive(true)
+          let player = try AVAudioPlayer(contentsOf: soundUrl)
+          soundPreviewPlayer = player
+          player.prepareToPlay()
+          player.play()
+          result(true)
+        } catch {
+          AudioServicesPlaySystemSound(1007)
+          result(false)
+        }
+      } else {
+        AudioServicesPlaySystemSound(1007)
+        result(false)
       }
 
     case "getBatteryLevel":

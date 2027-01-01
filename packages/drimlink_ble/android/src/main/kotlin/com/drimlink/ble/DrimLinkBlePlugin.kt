@@ -37,9 +37,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.media.AudioAttributes
 import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -460,6 +462,7 @@ class DrimLinkBlePlugin :
             // Notifications & Lifecycle
             "requestNotificationPermission" -> handleRequestNotificationPermission(result)
             "showLocalNotification" -> handleShowLocalNotification(call, result)
+            "previewNotificationSound" -> handlePreviewNotificationSound(call, result)
             "getBatteryLevel" -> {
                 val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
                 val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
@@ -1368,6 +1371,7 @@ class DrimLinkBlePlugin :
         val avatarPng = call.argument<ByteArray>("avatarPng")
         val senderName = call.argument<String>("senderName") ?: title
         val senderId = call.argument<String>("senderId") ?: convId
+        val soundName = call.argument<String>("soundName") ?: "default"
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         if (nm == null) {
@@ -1375,6 +1379,11 @@ class DrimLinkBlePlugin :
             return
         }
         ensureNotificationChannels()
+        val channelId = if (isSos) {
+            CHANNEL_SOS
+        } else {
+            ensureSoundChannel(nm, soundName)
+        }
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             if (convId.isNotEmpty()) {
                 putExtra("drimlink_conv_id", convId)
@@ -1390,13 +1399,16 @@ class DrimLinkBlePlugin :
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
-        val builder = NotificationCompat.Builder(context, if (isSos) CHANNEL_SOS else CHANNEL_MESSAGES)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(context.applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (!isSos && soundName == "silent") NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pending)
+        if (!isSos && soundName == "silent") {
+            builder.setSilent(true)
+        }
 
         if (avatarPng != null && avatarPng.isNotEmpty()) {
             val bmp = try {
@@ -1423,6 +1435,69 @@ class DrimLinkBlePlugin :
 
         nm.notify(id.hashCode(), builder.build())
         result.success(true)
+    }
+
+    private fun ensureSoundChannel(nm: NotificationManager, soundName: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || soundName == "default") {
+            return CHANNEL_MESSAGES
+        }
+        if (soundName == "silent") {
+            val chId = "drimlink_msg_silent"
+            if (nm.getNotificationChannel(chId) == null) {
+                val ch = NotificationChannel(chId, "Silent Chats", NotificationManager.IMPORTANCE_LOW).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+            }
+            return chId
+        }
+        val safeName = soundName.replace(Regex("[^a-z0-9_]"), "")
+        if (safeName.isEmpty()) return CHANNEL_MESSAGES
+        val resId = context.resources.getIdentifier(safeName, "raw", context.packageName)
+        if (resId == 0) return CHANNEL_MESSAGES
+        val chId = "drimlink_msg_$safeName"
+        if (nm.getNotificationChannel(chId) == null) {
+            val uri = Uri.parse("android.resource://${context.packageName}/$resId")
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val ch = NotificationChannel(chId, "Messages ($safeName)", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(uri, attrs)
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(ch)
+        }
+        return chId
+    }
+
+    private fun handlePreviewNotificationSound(call: MethodCall, result: MethodChannel.Result) {
+        val soundName = call.argument<String>("soundName") ?: "default"
+        if (soundName == "silent") {
+            result.success(true)
+            return
+        }
+        try {
+            if (soundName == "default") {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                RingtoneManager.getRingtone(context, uri)?.play()
+                result.success(true)
+                return
+            }
+            val safeName = soundName.replace(Regex("[^a-z0-9_]"), "")
+            val resId = context.resources.getIdentifier(safeName, "raw", context.packageName)
+            if (resId != 0) {
+                val mp = MediaPlayer.create(context, resId)
+                mp?.setOnCompletionListener { it.release() }
+                mp?.start()
+                result.success(true)
+            } else {
+                result.success(false)
+            }
+        } catch (_: Throwable) {
+            result.success(false)
+        }
     }
 
     // MARK: - Custom Photo Picker, Compression, Save & Share

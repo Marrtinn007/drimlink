@@ -204,6 +204,7 @@ class DrimController extends ChangeNotifier {
   static const _kPrefWallpaperDim = 'chat_wallpaper_dim_v1';
   static const _kPrefCustomWallpaper = 'chat_custom_wallpaper_path_v1';
   static const _kPrefChatStyles = 'per_chat_styles_v1';
+  static const _kPrefChatSounds = 'per_chat_notif_sounds_v1';
   static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
   static const _kPrefBiometricLock = 'biometric_app_lock_v1';
   static const _kPrefBiometricTimeoutSec = 'biometric_lock_timeout_sec_v1';
@@ -235,6 +236,7 @@ class DrimController extends ChangeNotifier {
   double _wallpaperDim = 0.0;
   String? _customWallpaperPath;
   final Map<String, ChatAppearance> _chatAppearances = {};
+  final Map<String, DrimNotificationSound> _chatNotifSounds = {};
   final Map<String, Timer> _themeShareTimers = {};
   final Map<String, DateTime> _lastThemeSendAt = {};
   final Map<String, ({String id, bool isGroup, DateTime? failedAt})>
@@ -411,6 +413,40 @@ class DrimController extends ChangeNotifier {
     }
     return saved.copyWith(bubbleStyle: _activeBubbleStyle);
   }
+  DrimNotificationSound notificationSoundFor(
+    String conversationId, {
+    required bool isGroup,
+  }) {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    return _chatNotifSounds[key] ?? DrimNotificationSound.defaultTone;
+  }
+
+  Future<void> setNotificationSound({
+    required String conversationId,
+    required bool isGroup,
+    required DrimNotificationSound sound,
+  }) async {
+    final key = _convKey(conversationId, isGroup: isGroup);
+    if (sound == DrimNotificationSound.defaultTone) {
+      _chatNotifSounds.remove(key);
+    } else {
+      _chatNotifSounds[key] = sound;
+    }
+    notifyListeners();
+    await _persistChatNotifSounds();
+  }
+
+  Future<void> previewNotificationSound(DrimNotificationSound sound) async {
+    await _ble.nativePlatform.previewNotificationSound(sound.id);
+  }
+
+  Future<void> _persistChatNotifSounds() async {
+    final map = <String, String>{
+      for (final e in _chatNotifSounds.entries) e.key: e.value.id,
+    };
+    await _db.setPref(_kPrefChatSounds, jsonEncode(map));
+  }
+
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
   int get biometricTimeoutSeconds => _biometricTimeoutSeconds;
@@ -878,6 +914,22 @@ class DrimController extends ChangeNotifier {
                 _chatAppearances[entry.key as String] = ChatAppearance.fromJson(
                   Map<String, dynamic>.from(entry.value as Map),
                 );
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      final chatSoundsRaw = await _db.getPref(_kPrefChatSounds);
+      if (chatSoundsRaw != null && chatSoundsRaw.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(chatSoundsRaw);
+          if (parsed is Map) {
+            _chatNotifSounds.clear();
+            for (final entry in parsed.entries) {
+              if (entry.key is String && entry.value is String) {
+                _chatNotifSounds[entry.key as String] =
+                    DrimNotificationSound.fromId(entry.value as String);
               }
             }
           }
@@ -2051,6 +2103,7 @@ class DrimController extends ChangeNotifier {
     _wallpaperDim = 0.0;
     _customWallpaperPath = null;
     _chatAppearances.clear();
+    _chatNotifSounds.clear();
     _unsentLooks.clear();
     _lastThemeSendAt.clear();
     _unlockedShopKeys = _defaultFreeShopKeys();
@@ -2963,6 +3016,9 @@ class DrimController extends ChangeNotifier {
     _themeShareTimers.remove(key)?.cancel();
     _unsentLooks.remove(key);
     _lastThemeSendAt.remove(key);
+    if (_chatNotifSounds.remove(key) != null) {
+      await _persistChatNotifSounds();
+    }
     final oldLook = _chatAppearances.remove(key);
     if (oldLook != null) {
       await _deleteOldWallpaper(oldLook.customWallpaperPath);
@@ -2988,6 +3044,9 @@ class DrimController extends ChangeNotifier {
     _themeShareTimers.remove(key)?.cancel();
     _unsentLooks.remove(key);
     _lastThemeSendAt.remove(key);
+    if (_chatNotifSounds.remove(key) != null) {
+      await _persistChatNotifSounds();
+    }
     final oldLook = _chatAppearances.remove(key);
     if (oldLook != null) {
       await _deleteOldWallpaper(oldLook.customWallpaperPath);
@@ -3821,6 +3880,10 @@ class DrimController extends ChangeNotifier {
         );
       }
     }
+    final notifSound = notificationSoundFor(
+      payload.conversationId,
+      isGroup: payload.isGroup,
+    );
     await _ble.nativePlatform.showLocalNotification(
       id: payload.id,
       title: payload.title,
@@ -3831,6 +3894,7 @@ class DrimController extends ChangeNotifier {
       avatarPng: avatarPng,
       senderName: resolvedSenderName,
       senderId: incoming.senderUserId,
+      soundName: notifSound.id,
     );
   }
 

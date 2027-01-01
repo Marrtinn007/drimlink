@@ -322,6 +322,7 @@ class DrimLinkBle {
     Uint8List? avatarPng,
     String? senderName,
     String? senderId,
+    String? soundName,
   }) async {
     try {
       await _methods.invokeMethod<bool>('showLocalNotification', {
@@ -335,6 +336,16 @@ class DrimLinkBle {
         if (senderName != null && senderName.isNotEmpty)
           'senderName': senderName,
         if (senderId != null && senderId.isNotEmpty) 'senderId': senderId,
+        if (soundName != null && soundName.isNotEmpty) 'soundName': soundName,
+      });
+    } catch (_) {}
+  }
+
+  /// Plays a short native preview of a notification sound (`default`, `silent`, `drim_chime`, ...).
+  Future<void> previewNotificationSound(String soundName) async {
+    try {
+      await _methods.invokeMethod<bool>('previewNotificationSound', {
+        'soundName': soundName,
       });
     } catch (_) {}
   }

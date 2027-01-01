@@ -57,6 +57,37 @@ class ChatScreen extends StatefulWidget {
   String get keyFingerprint =>
       isGroup ? group!.keyFingerprint : peer!.keyFingerprint;
 
+  /// Formats a chat time separator label using human-friendly relative rules:
+  /// - Today: `Today HH:mm` (day start) or `HH:mm` (15m+ gap)
+  /// - Within the past 6 days: `Weekday HH:mm` (e.g. `วันเสาร์ 16:23` / `Sat 16:23`)
+  /// - Older, same year: `d MMM HH:mm` (e.g. `14 ก.พ. 12:21`, omitting current year)
+  /// - Different year: `d MMM yyyy HH:mm` (e.g. `24 ธ.ค. 2026 12:21`)
+  static String formatTimeSeparatorLabel(
+    DateTime dt, {
+    required DateTime now,
+    required bool isNewDay,
+    required DrimL10n l10n,
+  }) {
+    final nowDay = DateTime(now.year, now.month, now.day);
+    final dtDay = DateTime(dt.year, dt.month, dt.day);
+    final daysAgo = nowDay.difference(dtDay).inDays;
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final clock = '$h:$m';
+
+    if (daysAgo == 0) {
+      return isNewDay ? '${l10n.today} $clock' : clock;
+    }
+    if (daysAgo >= 1 && daysAgo <= 6) {
+      return '${l10n.weekdayName(dt.weekday)} $clock';
+    }
+    final mon = l10n.monthShort(dt.month);
+    if (dt.year == now.year) {
+      return '${dt.day} $mon $clock';
+    }
+    return '${dt.day} $mon ${dt.year} $clock';
+  }
+
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -2859,6 +2890,13 @@ class _ChatScreenState extends State<ChatScreen>
                     ],
                   ),
                   const SizedBox(height: 10),
+                  _buildNotificationSoundCard(
+                    context: ctx,
+                    finish: finish,
+                    l10n: l10n,
+                    isGroup: true,
+                  ),
+                  const SizedBox(height: 10),
 
                   // Group QR shortcut
                   DrimTouchable(
@@ -3192,7 +3230,9 @@ class _ChatScreenState extends State<ChatScreen>
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
       ),
-      builder: (ctx) => SafeArea(
+      builder: (_) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (ctx, _) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
           child: Column(
@@ -3354,8 +3394,15 @@ class _ChatScreenState extends State<ChatScreen>
                   ],
                 ],
               ),
+              const SizedBox(height: 14),
+              _buildNotificationSoundCard(
+                context: ctx,
+                finish: finish,
+                l10n: l10n,
+                isGroup: false,
+              ),
               if (livePeer != null) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 GestureDetector(
                   onTap: () async {
                     HapticFeedback.selectionClick();
@@ -3467,6 +3514,193 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _buildNotificationSoundCard({
+    required BuildContext context,
+    required DrimFinish finish,
+    required DrimL10n l10n,
+    required bool isGroup,
+  }) {
+    final current = widget.controller.notificationSoundFor(
+      widget.conversationId,
+      isGroup: isGroup,
+    );
+    final isSilent = current == DrimNotificationSound.silent;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        _showNotificationSoundPicker(
+          context: context,
+          finish: finish,
+          isGroup: isGroup,
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: DrimColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.white.withAlpha(14),
+            width: 0.7,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isSilent
+                  ? Icons.notifications_off_outlined
+                  : Icons.notifications_active_outlined,
+              size: 19,
+              color: isSilent ? DrimColors.inkMuted : finish.accent,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Text(
+                l10n.notificationSoundTitle,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: DrimColors.inkPrimary,
+                ),
+              ),
+            ),
+            Text(
+              current.label(isThai: l10n.isThai),
+              style: const TextStyle(
+                fontSize: 13,
+                color: DrimColors.inkSecondary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: DrimColors.inkMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showNotificationSoundPicker({
+    required BuildContext context,
+    required DrimFinish finish,
+    required bool isGroup,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DrimColors.surfaceRaised,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (_) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (ctx, _) {
+          final l10n = DrimL10n.of(ctx);
+          final selected = widget.controller.notificationSoundFor(
+            widget.conversationId,
+            isGroup: isGroup,
+          );
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withAlpha(42),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      l10n.notificationSoundTitle,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: DrimColors.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      l10n.notificationSoundSub,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: DrimColors.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final sound in DrimNotificationSound.values)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                sound == DrimNotificationSound.silent
+                                    ? Icons.notifications_off_outlined
+                                    : Icons.music_note_rounded,
+                                size: 20,
+                                color: selected == sound
+                                    ? finish.accent
+                                    : DrimColors.inkSecondary,
+                              ),
+                              title: Text(
+                                sound.label(isThai: l10n.isThai),
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: selected == sound
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: DrimColors.inkPrimary,
+                                ),
+                              ),
+                              trailing: selected == sound
+                                  ? Icon(
+                                      Icons.check_rounded,
+                                      color: finish.accent,
+                                      size: 20,
+                                    )
+                                  : null,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                widget.controller.setNotificationSound(
+                                  conversationId: widget.conversationId,
+                                  isGroup: isGroup,
+                                  sound: sound,
+                                );
+                                widget.controller
+                                    .previewNotificationSound(sound);
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -3479,27 +3713,37 @@ class _ChatScreenState extends State<ChatScreen>
   }) {
     final now = DateTime.now();
     if (previous == null) {
-      final sameDayAsNow = _isSameDay(current, now);
       return _SeparatorInfo(
-        label: sameDayAsNow
-            ? '${l10n.today} ${_fmtClock(current)}'
-            : _fmtDateAndTime(current, now, l10n),
-        isNewDay: !sameDayAsNow,
+        label: ChatScreen.formatTimeSeparatorLabel(
+          current,
+          now: now,
+          isNewDay: true,
+          l10n: l10n,
+        ),
+        isNewDay: !_isSameDay(current, now),
       );
     }
 
     if (!_isSameDay(previous, current)) {
       return _SeparatorInfo(
-        label: _isSameDay(current, now)
-            ? '${l10n.today} ${_fmtClock(current)}'
-            : _fmtDateAndTime(current, now, l10n),
+        label: ChatScreen.formatTimeSeparatorLabel(
+          current,
+          now: now,
+          isNewDay: true,
+          l10n: l10n,
+        ),
         isNewDay: true,
       );
     }
 
     if (current.difference(previous).inMinutes >= 15) {
       return _SeparatorInfo(
-        label: _fmtClock(current),
+        label: ChatScreen.formatTimeSeparatorLabel(
+          current,
+          now: now,
+          isNewDay: false,
+          l10n: l10n,
+        ),
         isNewDay: false,
       );
     }
@@ -3509,24 +3753,6 @@ class _ChatScreenState extends State<ChatScreen>
 
   static bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
-
-  static String _fmtClock(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
-
-  static String _fmtDateAndTime(DateTime dt, DateTime now, DrimL10n l10n) {
-    final yesterday = now.subtract(const Duration(days: 1));
-    if (_isSameDay(dt, yesterday)) {
-      return '${l10n.yesterday} ${_fmtClock(dt)}';
-    }
-    final mon = l10n.monthShort(dt.month);
-    if (dt.year == now.year) {
-      return '${dt.day} $mon, ${_fmtClock(dt)}';
-    }
-    return '${dt.day} $mon ${dt.year}, ${_fmtClock(dt)}';
-  }
 }
 
 class _SeparatorInfo {
@@ -3543,44 +3769,22 @@ class _TimeSeparatorHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (info.isNewDay) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xCC14141A),
-              borderRadius: BorderRadius.circular(DrimTokens.radiusPill),
-              border: Border.all(
-                color: Colors.white.withAlpha(14),
-                width: 0.6,
-              ),
-            ),
-            child: Text(
-              info.label,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: DrimColors.inkSecondary,
-                fontFeatures: DrimType.tabular,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 10),
+      padding: EdgeInsets.only(
+        top: info.isNewDay ? 16 : 12,
+        bottom: info.isNewDay ? 14 : 10,
+      ),
       child: Center(
         child: Text(
           info.label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w500,
-            color: DrimColors.inkMuted,
+            color: info.isNewDay ? DrimColors.inkSecondary : DrimColors.inkMuted,
             fontFeatures: DrimType.tabular,
+            shadows: const [
+              Shadow(color: Color(0x88000000), blurRadius: 6),
+            ],
           ),
         ),
       ),

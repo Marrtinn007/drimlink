@@ -417,3 +417,30 @@ class DrimMessageOrdering {
     return [...settled, ...pending];
   }
 }
+
+/// Customizable per-contact & per-group notification chime options.
+enum DrimNotificationSound {
+  defaultTone('default', 'Default', 'ค่าเริ่มต้น'),
+  chime('drim_chime', 'Drim Chime', 'กระดิ่ง Drim'),
+  droplet('drim_droplet', 'Water Drop', 'หยดน้ำ'),
+  crystal('drim_crystal', 'Crystal Ping', 'คริสตัล'),
+  bloom('drim_bloom', 'Soft Bloom', 'กลีบดอกไม้'),
+  spark('drim_spark', 'Volt Spark', 'สปาร์ค'),
+  pop('drim_pop', 'Bubble Pop', 'บับเบิล'),
+  silent('silent', 'Silent', 'ปิดเสียง');
+
+  final String id;
+  final String labelEn;
+  final String labelTh;
+
+  const DrimNotificationSound(this.id, this.labelEn, this.labelTh);
+
+  String label({required bool isThai}) => isThai ? labelTh : labelEn;
+
+  static DrimNotificationSound fromId(String? raw) {
+    for (final s in DrimNotificationSound.values) {
+      if (s.id == raw) return s;
+    }
+    return DrimNotificationSound.defaultTone;
+  }
+}
