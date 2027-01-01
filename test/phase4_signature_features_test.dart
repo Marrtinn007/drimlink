@@ -545,6 +545,10 @@ void main() {
     testWidgets('Onboarding offers Restore from backup and Permissions never traps user', (
       tester,
     ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final ctrl = DrimController(
         cryptoService: CryptoService(keyStorage: InMemoryKeyStorage()),
       );
@@ -554,6 +558,8 @@ void main() {
         MaterialApp(home: OnboardingScreen(controller: ctrl)),
       );
       expect(find.text('Restore from backup'), findsOneWidget);
+      await tester.ensureVisible(find.text('Restore from backup'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Restore from backup'));
       await tester.pumpAndSettle();
       expect(find.text('Restore backup'), findsOneWidget);
