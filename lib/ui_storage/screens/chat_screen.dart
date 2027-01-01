@@ -14,6 +14,7 @@ import '../theme/drim_theme.dart';
 import '../widgets/chat_theme_sheet.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_chat_cosmetics.dart';
+import '../widgets/drim_chat_route.dart';
 import '../widgets/drim_primitives.dart';
 import '../widgets/drim_theme_atmosphere.dart';
 import '../widgets/ig_photo_viewer.dart';
@@ -86,7 +87,9 @@ class _ChatScreenState extends State<ChatScreen>
   double _retractStartOffset = 0.0;
   double _edgePopOffset = 0.0;
   double _popStartGlobalX = 0.0;
+  double _edgeDragStartX = 0.0;
   bool _isEdgePopping = false;
+  bool _usingRoutePop = false;
   _BodyDragMode _bodyDragMode = _BodyDragMode.undecided;
   int _lastMsgCount = 0;
   bool _historySeeded = false;
@@ -335,6 +338,7 @@ class _ChatScreenState extends State<ChatScreen>
     _bodyDragMode = _BodyDragMode.undecided;
     _popStartGlobalX = details.globalPosition.dx;
     _dragAccum = _revealOffset;
+    _usingRoutePop = false;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
@@ -344,7 +348,14 @@ class _ChatScreenState extends State<ChatScreen>
           Navigator.canPop(context)) {
         _bodyDragMode = _BodyDragMode.popBack;
         _isEdgePopping = true;
-        _popStartGlobalX = details.globalPosition.dx - _edgePopOffset;
+        final chatRoute = DrimChatPageRoute.of(context);
+        if (chatRoute != null && chatRoute.startInteractivePop()) {
+          _usingRoutePop = true;
+          _popStartGlobalX = details.globalPosition.dx;
+        } else {
+          _usingRoutePop = false;
+          _popStartGlobalX = details.globalPosition.dx - _edgePopOffset;
+        }
       } else if (details.delta.dx < -0.5 || totalDx < -4.0) {
         _bodyDragMode = _BodyDragMode.timestamp;
       } else {
@@ -353,8 +364,15 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     if (_bodyDragMode == _BodyDragMode.popBack) {
-      // Use screen-space global X so translating Scaffold never fights local pointer delta!
-      final maxSlide = MediaQuery.sizeOf(context).width * 0.85;
+      final width = MediaQuery.sizeOf(context).width;
+      if (_usingRoutePop) {
+        final offset = (details.globalPosition.dx - _popStartGlobalX)
+            .clamp(0.0, width);
+        DrimChatPageRoute.of(context)?.updateInteractivePopOffset(offset, width);
+        return;
+      }
+      // Fallback when ChatScreen is not hosted inside DrimChatPageRoute.
+      final maxSlide = width * 0.85;
       final next = (details.globalPosition.dx - _popStartGlobalX)
           .clamp(0.0, maxSlide);
       if ((next - _edgePopOffset).abs() >= 0.5) {
@@ -376,9 +394,21 @@ class _ChatScreenState extends State<ChatScreen>
   void _onHorizontalDragEnd([DragEndDetails? details]) {
     if (_bodyDragMode == _BodyDragMode.popBack) {
       final vel = details?.primaryVelocity ?? 0.0;
-      final shouldPop = _edgePopOffset >= 64.0 || vel >= 260.0;
       _bodyDragMode = _BodyDragMode.undecided;
       _isEdgePopping = false;
+      if (_usingRoutePop) {
+        _usingRoutePop = false;
+        final popped = DrimChatPageRoute.of(context)?.endInteractivePop(
+              velocityPxPerSec: vel,
+              viewportWidth: MediaQuery.sizeOf(context).width,
+            ) ??
+            false;
+        if (popped) {
+          HapticFeedback.selectionClick();
+        }
+        return;
+      }
+      final shouldPop = _edgePopOffset >= 64.0 || vel >= 260.0;
       if (shouldPop && Navigator.canPop(context)) {
         HapticFeedback.selectionClick();
         Navigator.of(context).pop();
@@ -394,6 +424,21 @@ class _ChatScreenState extends State<ChatScreen>
     }
     _retractStartOffset = _revealOffset;
     _retractCtrl.forward(from: 0);
+  }
+
+  void _onHorizontalDragCancel() {
+    if (_bodyDragMode == _BodyDragMode.popBack) {
+      _bodyDragMode = _BodyDragMode.undecided;
+      _isEdgePopping = false;
+      if (_usingRoutePop) {
+        _usingRoutePop = false;
+        DrimChatPageRoute.of(context)?.cancelInteractivePop();
+      } else if (_edgePopOffset != 0.0) {
+        setState(() => _edgePopOffset = 0.0);
+      }
+      return;
+    }
+    _onHorizontalDragEnd();
   }
 
   void _onTimestampOnlyDragStart(DragStartDetails details) {
@@ -1550,7 +1595,7 @@ class _ChatScreenState extends State<ChatScreen>
                                     ..onStart = _onHorizontalDragStart
                                     ..onUpdate = _onHorizontalDragUpdate
                                     ..onEnd = _onHorizontalDragEnd
-                                    ..onCancel = () => _onHorizontalDragEnd();
+                                    ..onCancel = _onHorizontalDragCancel;
                                 },
                               ),
                             },
@@ -1862,6 +1907,7 @@ class _ChatScreenState extends State<ChatScreen>
                                                   incomingAvatarBytes,
                                               dropAvatar:
                                                   shouldAnimateEntrance &&
+                                                      groupedWithPrev &&
                                                       !widget.controller
                                                           .reduceMotion,
                                               canSwipeReplyIncoming:
@@ -2392,10 +2438,22 @@ class _ChatScreenState extends State<ChatScreen>
                 width: 32,
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: (_) {
+                  onHorizontalDragStart: (d) {
                     _isEdgePopping = true;
+                    _edgeDragStartX = d.globalPosition.dx;
+                    final chatRoute = DrimChatPageRoute.of(context);
+                    _usingRoutePop =
+                        chatRoute != null && chatRoute.startInteractivePop();
                   },
                   onHorizontalDragUpdate: (d) {
+                    final width = MediaQuery.sizeOf(context).width;
+                    if (_usingRoutePop) {
+                      final offset = (d.globalPosition.dx - _edgeDragStartX)
+                          .clamp(0.0, width);
+                      DrimChatPageRoute.of(context)
+                          ?.updateInteractivePopOffset(offset, width);
+                      return;
+                    }
                     final next = (_edgePopOffset + d.delta.dx).clamp(0.0, 260.0);
                     if (next != _edgePopOffset) {
                       setState(() => _edgePopOffset = next);
@@ -2403,8 +2461,21 @@ class _ChatScreenState extends State<ChatScreen>
                   },
                   onHorizontalDragEnd: (d) {
                     final vel = d.primaryVelocity ?? 0.0;
-                    final shouldPop = _edgePopOffset >= 68.0 || vel >= 360.0;
                     _isEdgePopping = false;
+                    if (_usingRoutePop) {
+                      _usingRoutePop = false;
+                      final popped = DrimChatPageRoute.of(context)
+                              ?.endInteractivePop(
+                                velocityPxPerSec: vel,
+                                viewportWidth: MediaQuery.sizeOf(context).width,
+                              ) ??
+                          false;
+                      if (popped) {
+                        HapticFeedback.selectionClick();
+                      }
+                      return;
+                    }
+                    final shouldPop = _edgePopOffset >= 68.0 || vel >= 360.0;
                     if (shouldPop) {
                       HapticFeedback.selectionClick();
                       Navigator.of(context).maybePop();
@@ -2413,7 +2484,11 @@ class _ChatScreenState extends State<ChatScreen>
                     }
                   },
                   onHorizontalDragCancel: () {
-                    if (_isEdgePopping || _edgePopOffset != 0.0) {
+                    if (_usingRoutePop) {
+                      _usingRoutePop = false;
+                      _isEdgePopping = false;
+                      DrimChatPageRoute.of(context)?.cancelInteractivePop();
+                    } else if (_isEdgePopping || _edgePopOffset != 0.0) {
                       setState(() {
                         _isEdgePopping = false;
                         _edgePopOffset = 0.0;
@@ -4288,13 +4363,15 @@ class _SwipeRevealMessageRow extends StatelessWidget {
           ? l10n.statusDeliveredHops(message.hopCount)
           : l10n.statusDelivered;
     }
-    if (isLatestOutgoing &&
-        message.isGroup &&
-        message.status == ChatMessageStatus.sent) {
+    if (message.isGroup && message.status == ChatMessageStatus.sent) {
       final reach = groupReach;
-      return reach != null && reach.reached > 0
-          ? l10n.statusReachedMembers(reach.reached, reach.total)
-          : l10n.statusSentGroup;
+      final fullyReached =
+          reach != null && reach.total > 0 && reach.reached >= reach.total;
+      if (!fullyReached || isLatestOutgoing) {
+        return reach != null && reach.reached > 0
+            ? l10n.statusReachedMembers(reach.reached, reach.total)
+            : l10n.statusSentGroup;
+      }
     }
     return null;
   }

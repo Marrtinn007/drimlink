@@ -227,6 +227,37 @@ const List<({Color bg, Color fg})> _kAvatarTones = [
   return _kAvatarTones[hash % _kAvatarTones.length];
 }
 
+/// Content-keyed MemoryImage cache so SQLite reloads allocating fresh Uint8List
+/// instances for the same avatar photo never miss Flutter's ImageCache or flash
+/// while moving/animating avatars in chat.
+class _DrimAvatarImageCache {
+  static const int _maxEntries = 48;
+  static final Map<int, ({int length, int head, int tail, MemoryImage image})>
+      _cache = {};
+
+  static MemoryImage providerFor(Uint8List bytes) {
+    final len = bytes.length;
+    var hash = len * 16777619;
+    final step = len > 64 ? len ~/ 32 : 1;
+    for (var i = 0; i < len; i += step) {
+      hash = ((hash ^ bytes[i]) * 16777619) & 0x7fffffff;
+    }
+    final head = len > 0 ? bytes[0] : 0;
+    final tail = len > 0 ? bytes[len - 1] : 0;
+
+    final hit = _cache[hash];
+    if (hit != null && hit.length == len && hit.head == head && hit.tail == tail) {
+      return hit.image;
+    }
+    if (_cache.length >= _maxEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    final img = MemoryImage(bytes);
+    _cache[hash] = (length: len, head: head, tail: tail, image: img);
+    return img;
+  }
+}
+
 /// Circular avatar with optional Spark Shop gradient frame and unclipped bottom-right green presence dot.
 class DrimAvatar extends StatelessWidget {
   final String label;
@@ -291,11 +322,12 @@ class DrimAvatar extends StatelessWidget {
         width: innerSize,
         height: innerSize,
         child: hasPhoto
-            ? Image.memory(
-                avatarBytes!,
+            ? Image(
+                image: _DrimAvatarImageCache.providerFor(avatarBytes!),
                 width: innerSize,
                 height: innerSize,
                 fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
                 gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => _buildFallback(initial),
               )
@@ -1334,15 +1366,19 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
       animation: c,
       builder: (context, child) {
         final raw = c.value;
-        final opacity = Curves.easeOut.transform((raw / 0.55).clamp(0.0, 1.0));
+        final opacity = Curves.easeOut.transform((raw / 0.50).clamp(0.0, 1.0));
         final moveT = DrimTokens.curveOut.transform(raw);
-        final springT = DrimTokens.curveSpring.transform(raw);
+        final springT = widget.isOutgoing
+            ? DrimTokens.curveSpring.transform(raw)
+            : DrimTokens.curveOut.transform(raw);
         final heightFactor =
-            DrimTokens.curveOut.transform((raw / 0.78).clamp(0.0, 1.0));
+            DrimTokens.curveOut.transform((raw / 0.80).clamp(0.0, 1.0));
 
-        final dx = widget.isOutgoing ? (1.0 - moveT) * 6.0 : (1.0 - moveT) * -12.0;
-        final dy = (1.0 - moveT) * (widget.isOutgoing ? 16.0 : 12.0);
-        final scale = 0.86 + (0.14 * springT);
+        final dx = widget.isOutgoing ? (1.0 - moveT) * 6.0 : (1.0 - moveT) * -6.0;
+        final dy = (1.0 - moveT) * (widget.isOutgoing ? 14.0 : 8.0);
+        final scale = widget.isOutgoing
+            ? 0.88 + (0.12 * springT)
+            : 0.94 + (0.06 * springT);
 
         // Incoming rows stay unclipped so the dropping avatar and its frame are never cut.
         return ClipRect(
@@ -1373,23 +1409,64 @@ class _DrimMessageEntranceState extends State<DrimMessageEntrance>
   }
 }
 
-/// Drops the sender avatar (photo + frame) into place beside a newly received message.
-class DrimAvatarDrop extends StatelessWidget {
+/// Smoothly glides the sender avatar down from the previous grouped bubble to
+/// sit beside a newly received consecutive message.
+///
+/// Uses a self-contained AnimationController with a critically-damped ease-out
+/// curve (no bounce jitter) so parent rebuilds or entrance completion never
+/// abort or snap the avatar mid-flight.
+class DrimAvatarDrop extends StatefulWidget {
   final bool animate;
   final Widget child;
 
   const DrimAvatarDrop({super.key, required this.animate, required this.child});
 
   @override
+  State<DrimAvatarDrop> createState() => _DrimAvatarDropState();
+}
+
+class _DrimAvatarDropState extends State<DrimAvatarDrop>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  Animation<double>? _dyAnim;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      final ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 280),
+      );
+      _ctrl = ctrl;
+      _dyAnim = Tween<double>(begin: -28.0, end: 0.0).animate(
+        CurvedAnimation(parent: ctrl, curve: Curves.easeOutCubic),
+      );
+      ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!animate || MediaQuery.disableAnimationsOf(context)) return child;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: -36, end: 0),
-      duration: const Duration(milliseconds: 620),
-      curve: Curves.bounceOut,
-      builder: (context, dy, child) =>
-          Transform.translate(offset: Offset(0, dy), child: child),
-      child: child,
+    final dyAnim = _dyAnim;
+    if (dyAnim == null || MediaQuery.disableAnimationsOf(context)) {
+      return widget.child;
+    }
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: dyAnim,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, dyAnim.value),
+          child: child,
+        ),
+        child: widget.child,
+      ),
     );
   }
 }

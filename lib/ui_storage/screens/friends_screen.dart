@@ -5,6 +5,7 @@ import '../controller/drim_controller.dart';
 import '../l10n/drim_l10n.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/drim_chat_route.dart';
 import '../widgets/drim_primitives.dart';
 import 'chat_screen.dart';
 import 'qr_pair_screen.dart';
@@ -233,7 +234,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                                   onTap: () {
                                     HapticFeedback.selectionClick();
                                     Navigator.of(context).push<void>(
-                                      MaterialPageRoute(
+                                      DrimChatPageRoute(
                                         builder: (_) => ChatScreen(
                                           controller: controller,
                                           peer: peer,

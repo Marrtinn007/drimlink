@@ -41,7 +41,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
   bool _appObscured = false;
   bool _biometricLocked = false;
   bool _biometricPromptActive = false;
-  bool _didBackgroundSinceUnlock = false;
+  DateTime? _backgroundedAt;
   bool _showLaunchIntro = !_kScreenshotTourMode;
 
   @override
@@ -66,22 +66,36 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden) {
       IdleMotion.stop();
       if (!_kScreenshotTourMode) unawaited(_controller.onAppHidden());
-      if (_controller.biometricLockEnabled &&
+      // Record the moment the app actually moved into the background so brief
+      // app switches, Control Center, or system sheets do not re-prompt Face ID.
+      if (state == AppLifecycleState.paused &&
+          _controller.biometricLockEnabled &&
           _controller.isOnboarded &&
           !_kScreenshotTourMode) {
-        _didBackgroundSinceUnlock = true;
-        if (!_biometricLocked && mounted) {
-          setState(() => _biometricLocked = true);
-        }
+        _backgroundedAt ??= DateTime.now();
       }
     }
     if (state == AppLifecycleState.resumed) {
       IdleMotion.touched();
       unawaited(_controller.onAppResumed());
-      if (_biometricLocked &&
-          _didBackgroundSinceUnlock &&
-          !_biometricPromptActive) {
-        _didBackgroundSinceUnlock = false;
+      final bgAt = _backgroundedAt;
+      _backgroundedAt = null;
+      if (!_kScreenshotTourMode &&
+          !_biometricLocked &&
+          DrimController.shouldRelockBiometricsOnResume(
+            enabled: _controller.biometricLockEnabled,
+            isOnboarded: _controller.isOnboarded,
+            backgroundedAt: bgAt,
+            timeoutSeconds: _controller.biometricTimeoutSeconds,
+            now: DateTime.now(),
+          )) {
+        if (mounted) {
+          setState(() => _biometricLocked = true);
+        } else {
+          _biometricLocked = true;
+        }
+        unawaited(_triggerBiometricUnlock());
+      } else if (_biometricLocked && !_biometricPromptActive) {
         unawaited(_triggerBiometricUnlock());
       }
     }

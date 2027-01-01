@@ -649,9 +649,21 @@ class DrimL10n {
   // Face ID / Touch ID App Lock
   String get settingBiometricLock => t('Face ID / Touch ID lock', 'ล็อกแอปด้วย Face ID / Touch ID');
   String get settingBiometricLockSub => t(
-        'Require Face ID, Touch ID, or passcode when opening DrimLink.',
-        'ยืนยันตัวตนด้วย Face ID, Touch ID หรือรหัสเครื่องทุกครั้งที่เปิดแอป',
+        'Require Face ID, Touch ID, or passcode on launch or after being away.',
+        'ยืนยันตัวตนตอนเปิดแอป หรือเมื่อออกจากแอปไปนาน',
       );
+  String get settingBiometricTimeoutTitle =>
+      t('Ask again after leaving', 'ให้สแกนซ้ำหลังออกจากแอป');
+  String biometricTimeoutLabel(int seconds) {
+    return switch (seconds) {
+      0 => t('App launch only', 'ตอนเปิดแอปใหม่เท่านั้น'),
+      60 => t('After 1 min', 'หลัง 1 นาที'),
+      300 => t('After 5 min', 'หลัง 5 นาที'),
+      900 => t('After 15 min', 'หลัง 15 นาที'),
+      3600 => t('After 1 hour', 'หลัง 1 ชั่วโมง'),
+      _ => t('After 5 min', 'หลัง 5 นาที'),
+    };
+  }
   String get biometricUnlockReason =>
       t('Unlock DrimLink encrypted chats', 'ปลดล็อกแชทเข้ารหัส DrimLink');
   String get biometricLockedTitle => t('DrimLink is locked', 'DrimLink ถูกล็อกอยู่');
@@ -706,6 +718,13 @@ class DrimL10n {
   String get sparkOwned => t('Owned', 'มีแล้ว');
   String sparkUnlockFor(int cost) =>
       isThai ? 'แลก $cost Spark' : 'Unlock · $cost Spark';
+  String get sparkConfirmTitle =>
+      t('Confirm Spark unlock', 'ยืนยันการแลก Spark');
+  String sparkConfirmBody(String item, int cost, int remaining) => isThai
+      ? 'ต้องการใช้ $cost Spark เพื่อแลก "$item" ใช่ไหม?\n\nหลังแลกจะเหลือ $remaining Spark'
+      : 'Spend $cost Spark to unlock "$item"?\n\n$remaining Spark will remain.';
+  String sparkConfirmCta(int cost) =>
+      isThai ? 'ยืนยันแลก ($cost ⚡)' : 'Unlock ($cost ⚡)';
   String get sparkInsufficientToast => t(
         'Not enough Spark yet. Relay offline messages to earn more!',
         'Spark ยังไม่พอ ช่วยเปิดรับและส่งต่อข้อความออฟไลน์เพื่อสะสมเพิ่ม',

@@ -7,6 +7,7 @@ import '../theme/drim_theme.dart';
 import 'custom_photo_picker_sheet.dart';
 import 'drim_chat_cosmetics.dart';
 import 'drim_theme_atmosphere.dart';
+import 'spark_confirm_dialog.dart';
 
 /// Opens the per-chat customization bottom sheet (triggered by long-pressing
 /// empty space inside any DM or Group chat).
@@ -69,10 +70,28 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
 
   Future<void> _applyItem({
     required bool alreadyUnlocked,
+    required int cost,
     required Future<bool> Function() action,
     required String label,
+    required DrimFinish finish,
     required DrimL10n l10n,
   }) async {
+    if (!alreadyUnlocked && cost > 0) {
+      if (widget.controller.sparkBalance < cost) {
+        HapticFeedback.vibrate();
+        _toast(l10n.sparkInsufficientToast);
+        return;
+      }
+      final confirmed = await showSparkUnlockConfirmDialog(
+        context,
+        itemLabel: label,
+        cost: cost,
+        currentBalance: widget.controller.sparkBalance,
+        finish: finish,
+        l10n: l10n,
+      );
+      if (!confirmed || !mounted) return;
+    }
     final ok = await action();
     if (!ok) {
       HapticFeedback.vibrate();
@@ -307,12 +326,14 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
             onTap: () => _applyItem(
               alreadyUnlocked: theme.sparkCost == 0 ||
                   widget.controller.isShopItemUnlocked(theme.shopKey),
+              cost: theme.sparkCost,
               action: () => widget.controller.unlockOrEquipChatFinish(
                 conversationId: widget.conversationId,
                 isGroup: widget.isGroup,
                 finish: theme,
               ),
               label: theme.label,
+              finish: appearance.finish,
               l10n: l10n,
             ),
           ),
@@ -491,12 +512,14 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                 onTap: () => _applyItem(
                   alreadyUnlocked: wall.sparkCost == 0 ||
                       widget.controller.isShopItemUnlocked(wall.shopKey),
+                  cost: wall.sparkCost,
                   action: () => widget.controller.unlockOrEquipChatWallpaper(
                     conversationId: widget.conversationId,
                     isGroup: widget.isGroup,
                     wall: wall,
                   ),
                   label: wall.label,
+                  finish: appearance.finish,
                   l10n: l10n,
                 ),
               ),
@@ -542,12 +565,14 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                 onTap: () => _applyItem(
                   alreadyUnlocked: style.sparkCost == 0 ||
                       widget.controller.isShopItemUnlocked(style.shopKey),
+                  cost: style.sparkCost,
                   action: () => widget.controller.unlockOrEquipChatBubble(
                     conversationId: widget.conversationId,
                     isGroup: widget.isGroup,
                     style: style,
                   ),
                   label: style.label,
+                  finish: appearance.finish,
                   l10n: l10n,
                 ),
               ),

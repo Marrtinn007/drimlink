@@ -8,6 +8,7 @@ import '../theme/drim_theme.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
 import '../widgets/drim_chat_cosmetics.dart';
 import '../widgets/drim_primitives.dart';
+import '../widgets/spark_confirm_dialog.dart';
 
 /// Matte OLED Drim Spark Shop where users spend earned offline relay Spark to
 /// unlock and equip:
@@ -50,10 +51,28 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
 
   Future<void> _tapItem({
     required bool alreadyUnlocked,
+    required int cost,
     required Future<bool> Function() action,
     required String label,
+    required DrimFinish finish,
     required DrimL10n l10n,
   }) async {
+    if (!alreadyUnlocked && cost > 0) {
+      if (controller.sparkBalance < cost) {
+        HapticFeedback.vibrate();
+        _showToast(l10n.sparkInsufficientToast);
+        return;
+      }
+      final confirmed = await showSparkUnlockConfirmDialog(
+        context,
+        itemLabel: label,
+        cost: cost,
+        currentBalance: controller.sparkBalance,
+        finish: finish,
+        l10n: l10n,
+      );
+      if (!confirmed || !mounted) return;
+    }
     final ok = await action();
     if (!ok) {
       HapticFeedback.vibrate();
@@ -281,8 +300,10 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
             onTap: () => _tapItem(
               alreadyUnlocked: frame.sparkCost == 0 ||
                   controller.isShopItemUnlocked(frame.shopKey),
+              cost: frame.sparkCost,
               action: () => controller.unlockOrEquipAvatarFrame(frame),
               label: frame.label,
+              finish: activeFinish,
               l10n: l10n,
             ),
           ),
@@ -375,8 +396,10 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                 onTap: () => _tapItem(
                   alreadyUnlocked: style.sparkCost == 0 ||
                       controller.isShopItemUnlocked(style.shopKey),
+                  cost: style.sparkCost,
                   action: () => controller.unlockOrEquipBubbleStyle(style),
                   label: style.label,
+                  finish: activeFinish,
                   l10n: l10n,
                 ),
               ),
@@ -650,8 +673,10 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
                 onTap: () => _tapItem(
                   alreadyUnlocked: wall.sparkCost == 0 ||
                       controller.isShopItemUnlocked(wall.shopKey),
+                  cost: wall.sparkCost,
                   action: () => controller.unlockOrEquipWallpaper(wall),
                   label: wall.label,
+                  finish: activeFinish,
                   l10n: l10n,
                 ),
               ),
@@ -682,8 +707,10 @@ class _SparkShopScreenState extends State<SparkShopScreen> {
             onTap: () => _tapItem(
               alreadyUnlocked: style.sparkCost == 0 ||
                   controller.isShopItemUnlocked(style.shopKey),
+              cost: style.sparkCost,
               action: () => controller.unlockOrEquipQrStyle(style),
               label: style.label,
+              finish: activeFinish,
               l10n: l10n,
             ),
           ),

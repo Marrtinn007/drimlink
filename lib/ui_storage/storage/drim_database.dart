@@ -1210,7 +1210,61 @@ class DrimDatabase {
       whereArgs: [conversationId.toLowerCase(), isGroup ? 1 : 0],
       orderBy: 'created_at ASC',
     );
-    return _toMessages(rows);
+    return DrimMessageOrdering.sortConversationMessages(_toMessages(rows));
+  }
+
+  /// Aligns an outgoing message's timestamp to the queue tail when it finishes
+  /// transmitting or gets confirmed delivered AFTER newer settled messages
+  /// already arrived, so it stays in true delivery order instead of jumping
+  /// back above earlier replies.
+  Future<void> alignMessageToQueueTailIfOvertaken(
+    String msgId,
+    String conversationId, {
+    required bool isGroup,
+    bool enforceAgeWindow = false,
+  }) async {
+    final cleanId = msgId.toLowerCase();
+    final cleanConv = conversationId.toLowerCase();
+    final rows = await _requireDb.query(
+      'messages',
+      columns: ['created_at', 'is_outgoing', 'status'],
+      where: 'msg_id = ?',
+      whereArgs: [cleanId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final row = rows.first;
+    if ((row['is_outgoing'] as int? ?? 0) != 1) return;
+    final status = ChatMessageStatus.fromDb(row['status'] as String);
+    if (status == ChatMessageStatus.recalled) return;
+
+    final msgCreatedAt = row['created_at'] as int? ?? 0;
+    final settledFilter = isGroup
+        ? "is_outgoing = 0 OR status IN ('sent', 'delivered', 'read')"
+        : "is_outgoing = 0 OR status IN ('delivered', 'read')";
+    final maxRows = await _requireDb.rawQuery(
+      'SELECT MAX(created_at) AS max_ts FROM messages '
+      'WHERE peer_user_id = ? AND is_group = ? AND msg_id != ? '
+      'AND ($settledFilter)',
+      [cleanConv, isGroup ? 1 : 0, cleanId],
+    );
+    final maxSettledTs = maxRows.isEmpty ? null : maxRows.first['max_ts'] as int?;
+    if (maxSettledTs == null || maxSettledTs < msgCreatedAt) return;
+
+    if (enforceAgeWindow &&
+        (maxSettledTs - msgCreatedAt) >
+            DrimMessageOrdering.activeDeliveryWindow.inMilliseconds) {
+      return;
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final alignedMs = nowMs > maxSettledTs ? nowMs : (maxSettledTs + 1);
+    await _requireDb.update(
+      'messages',
+      {'created_at': alignedMs},
+      where: 'msg_id = ?',
+      whereArgs: [cleanId],
+    );
   }
 
   /// Returns all queued outgoing messages waiting for BLE mesh range (Store-and-Forward).

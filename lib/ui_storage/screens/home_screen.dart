@@ -11,6 +11,7 @@ import '../storage/models.dart';
 import '../theme/drim_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
 import '../widgets/custom_photo_picker_sheet.dart';
+import '../widgets/drim_chat_route.dart';
 import '../widgets/drim_primitives.dart';
 import '../widgets/native_tab_bar.dart';
 import 'chat_screen.dart';
@@ -90,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final matchedGroup = target;
       if (matchedGroup != null) {
         Navigator.of(context).push<void>(
-          MaterialPageRoute(
+          DrimChatPageRoute(
             builder: (_) =>
                 ChatScreen(controller: controller, group: matchedGroup),
           ),
@@ -100,7 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final peer = controller.findContact(tap.conversationId);
       if (peer != null) {
         Navigator.of(context).push<void>(
-          MaterialPageRoute(
+          DrimChatPageRoute(
             builder: (_) => ChatScreen(controller: controller, peer: peer),
           ),
         );
@@ -129,14 +130,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (outcome.peer != null) {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
+        DrimChatPageRoute(
           builder: (_) =>
               ChatScreen(controller: controller, peer: outcome.peer!),
         ),
       );
     } else if (outcome.group != null) {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
+        DrimChatPageRoute(
           builder: (_) =>
               ChatScreen(controller: controller, group: outcome.group!),
         ),
@@ -206,7 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final room = await controller.createGroupRoom(createdName);
     if (!context.mounted) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      DrimChatPageRoute(
         builder: (_) => ChatScreen(controller: controller, group: room),
       ),
     );
@@ -885,7 +886,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             l10n: l10n,
                             onTap: () {
                               Navigator.of(context).push<void>(
-                                MaterialPageRoute(
+                                DrimChatPageRoute(
                                   builder: (_) => item.group != null
                                       ? ChatScreen(
                                           controller: controller,
@@ -1338,7 +1339,7 @@ class _HomeScreenState extends State<HomeScreen> {
           HapticFeedback.selectionClick();
           if (matchedContact != null) {
             Navigator.of(context).push<void>(
-              MaterialPageRoute(
+              DrimChatPageRoute(
                 builder: (_) =>
                     ChatScreen(controller: controller, peer: matchedContact),
               ),
@@ -1420,7 +1421,7 @@ class _HomeScreenState extends State<HomeScreen> {
         HapticFeedback.selectionClick();
         if (matchedContact != null) {
           Navigator.of(context).push<void>(
-            MaterialPageRoute(
+            DrimChatPageRoute(
               builder: (_) =>
                   ChatScreen(controller: controller, peer: matchedContact),
             ),
@@ -1648,6 +1649,71 @@ class _HomeScreenState extends State<HomeScreen> {
       HapticFeedback.mediumImpact();
       await controller.setBiometricLockEnabled(true);
     }
+  }
+
+  void _pickBiometricTimeout(BuildContext context, DrimFinish finish) {
+    final l10n = DrimL10n.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DrimColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(45),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                l10n.settingBiometricTimeoutTitle,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: DrimColors.inkPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              for (final sec in DrimController.biometricTimeoutOptions)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    l10n.biometricTimeoutLabel(sec),
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: controller.biometricTimeoutSeconds == sec
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: DrimColors.inkPrimary,
+                    ),
+                  ),
+                  trailing: controller.biometricTimeoutSeconds == sec
+                      ? Icon(Icons.check_rounded, color: finish.accent, size: 20)
+                      : null,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    controller.setBiometricTimeoutSeconds(sec);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _openBackupSheet(BuildContext context, DrimFinish finish) {
@@ -2056,6 +2122,16 @@ class _HomeScreenState extends State<HomeScreen> {
             value: controller.biometricLockEnabled,
             onChanged: (v) => _toggleBiometricLock(context, v),
           ),
+          if (controller.biometricLockEnabled) ...[
+            const DrimDivider(indent: 52),
+            _SettingNavRow(
+              icon: Icons.timer_outlined,
+              title: l10n.settingBiometricTimeoutTitle,
+              trailingText:
+                  l10n.biometricTimeoutLabel(controller.biometricTimeoutSeconds),
+              onTap: () => _pickBiometricTimeout(context, finish),
+            ),
+          ],
           const DrimDivider(indent: 52),
           _SettingNavRow(
             icon: Icons.key_rounded,

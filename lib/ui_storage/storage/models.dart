@@ -348,3 +348,72 @@ class DrimStorageStats {
     return '${mb.toStringAsFixed(mb >= 10 ? 0 : 1)} MB';
   }
 }
+
+/// Queue-aware ordering for offline BLE mesh conversations.
+///
+/// Outgoing messages that have not reached the recipient yet (`queued`,
+/// `sending`, `failed`, or recently unacknowledged 1-to-1 `sent` messages)
+/// stay cleanly queued at the bottom after already-arrived messages so an
+/// undelivered message never sits buried above newer incoming replies.
+class DrimMessageOrdering {
+  static const Duration activeDeliveryWindow = Duration(minutes: 10);
+
+  static bool isPendingInQueue(
+    ChatMessage msg, {
+    DateTime? latestSettledAt,
+  }) {
+    if (!msg.isOutgoing || msg.kind == RichMessageKind.system) return false;
+    switch (msg.status) {
+      case ChatMessageStatus.queued:
+      case ChatMessageStatus.sending:
+      case ChatMessageStatus.failed:
+        return true;
+      case ChatMessageStatus.sent:
+        if (msg.isGroup || latestSettledAt == null) return false;
+        return latestSettledAt.difference(msg.createdAt) <=
+            activeDeliveryWindow;
+      case ChatMessageStatus.delivered:
+      case ChatMessageStatus.read:
+      case ChatMessageStatus.recalled:
+        return false;
+    }
+  }
+
+  static List<ChatMessage> sortConversationMessages(List<ChatMessage> raw) {
+    if (raw.length <= 1) return List<ChatMessage>.of(raw);
+
+    DateTime? latestSettledAt;
+    for (final m in raw) {
+      final isSettled = !m.isOutgoing ||
+          m.kind == RichMessageKind.system ||
+          m.status == ChatMessageStatus.delivered ||
+          m.status == ChatMessageStatus.read ||
+          m.status == ChatMessageStatus.recalled ||
+          (m.isGroup && m.status == ChatMessageStatus.sent);
+      if (isSettled &&
+          (latestSettledAt == null || m.createdAt.isAfter(latestSettledAt))) {
+        latestSettledAt = m.createdAt;
+      }
+    }
+
+    final settled = <ChatMessage>[];
+    final pending = <ChatMessage>[];
+    for (final m in raw) {
+      if (isPendingInQueue(m, latestSettledAt: latestSettledAt)) {
+        pending.add(m);
+      } else {
+        settled.add(m);
+      }
+    }
+
+    int compareByTime(ChatMessage a, ChatMessage b) {
+      final cmp = a.createdAt.compareTo(b.createdAt);
+      if (cmp != 0) return cmp;
+      return a.msgId.compareTo(b.msgId);
+    }
+
+    settled.sort(compareByTime);
+    pending.sort(compareByTime);
+    return [...settled, ...pending];
+  }
+}

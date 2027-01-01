@@ -205,6 +205,7 @@ class DrimController extends ChangeNotifier {
   static const _kPrefChatStyles = 'per_chat_styles_v1';
   static const _kPrefUnlockedShop = 'unlocked_shop_items_v1';
   static const _kPrefBiometricLock = 'biometric_app_lock_v1';
+  static const _kPrefBiometricTimeoutSec = 'biometric_lock_timeout_sec_v1';
   static const _kPrefPermissionsDone = 'permissions_setup_done_v1';
   static const _kPrefStatusText = 'local_status_text_v1';
 
@@ -245,6 +246,8 @@ class DrimController extends ChangeNotifier {
     DrimChatWallpaper.pureOled.shopKey,
   };
   bool _biometricLockEnabled = false;
+  // Grace period in seconds before re-prompting Face ID on resume (0 = launch only).
+  int _biometricTimeoutSeconds = 300;
   bool _permissionsSetupDone = false;
   String _localStatusText = '';
   final Map<String, String> _peerStatusById = {};
@@ -408,6 +411,22 @@ class DrimController extends ChangeNotifier {
   }
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
+  int get biometricTimeoutSeconds => _biometricTimeoutSeconds;
+  static const List<int> biometricTimeoutOptions = [0, 60, 300, 900, 3600];
+
+  /// Pure decision helper for whether returning from background should re-lock.
+  /// Cold launch still locks separately in `DrimLinkApp._initApp`.
+  static bool shouldRelockBiometricsOnResume({
+    required bool enabled,
+    required bool isOnboarded,
+    required DateTime? backgroundedAt,
+    required int timeoutSeconds,
+    required DateTime now,
+  }) {
+    if (!enabled || !isOnboarded || backgroundedAt == null) return false;
+    if (timeoutSeconds <= 0) return false;
+    return now.difference(backgroundedAt).inSeconds >= timeoutSeconds;
+  }
   String get localStatusText => _localStatusText;
   String? statusForPeer(String userId) {
     final s = _peerStatusById[userId.toLowerCase()];
@@ -865,6 +884,14 @@ class DrimController extends ChangeNotifier {
 
       final bioRaw = await _db.getPref(_kPrefBiometricLock);
       _biometricLockEnabled = bioRaw == '1';
+      final bioTimeoutRaw = await _db.getPref(_kPrefBiometricTimeoutSec);
+      final parsedBioTimeout = int.tryParse(bioTimeoutRaw ?? '');
+      if (parsedBioTimeout != null &&
+          biometricTimeoutOptions.contains(parsedBioTimeout)) {
+        _biometricTimeoutSeconds = parsedBioTimeout;
+      } else {
+        _biometricTimeoutSeconds = 300;
+      }
 
       _localStatusText = (await _db.getPref(_kPrefStatusText))?.trim() ?? '';
 
@@ -1387,6 +1414,14 @@ class DrimController extends ChangeNotifier {
     _biometricLockEnabled = value;
     notifyListeners();
     await _db.setPref(_kPrefBiometricLock, value ? '1' : '0');
+  }
+
+  Future<void> setBiometricTimeoutSeconds(int seconds) async {
+    final normalized =
+        biometricTimeoutOptions.contains(seconds) ? seconds : 300;
+    _biometricTimeoutSeconds = normalized;
+    notifyListeners();
+    await _db.setPref(_kPrefBiometricTimeoutSec, '$normalized');
   }
 
   Future<void> updateLocalStatus(String text) async {
@@ -2001,6 +2036,7 @@ class DrimController extends ChangeNotifier {
     _lastThemeSendAt.clear();
     _unlockedShopKeys = _defaultFreeShopKeys();
     _biometricLockEnabled = false;
+    _biometricTimeoutSeconds = 300;
     _permissionsSetupDone = false;
     _localStatusText = '';
     _peerStatusById.clear();
@@ -3204,6 +3240,11 @@ class DrimController extends ChangeNotifier {
               latestRow.status == ChatMessageStatus.read ||
               latestRow.status == ChatMessageStatus.recalled);
       if (!alreadyConfirmed) {
+        await _db.alignMessageToQueueTailIfOvertaken(
+          message.msgId,
+          peer.userId,
+          isGroup: false,
+        );
         await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
       }
     } catch (e) {
@@ -3260,6 +3301,13 @@ class DrimController extends ChangeNotifier {
         carry: true,
       );
       if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
+      if (onlyTo == null) {
+        await _db.alignMessageToQueueTailIfOvertaken(
+          message.msgId,
+          group.groupId,
+          isGroup: true,
+        );
+      }
       await _db.updateMessageStatus(message.msgId, ChatMessageStatus.sent);
     } catch (e) {
       if (_cancelledMsgIds.contains(message.msgId.toLowerCase())) return;
@@ -3764,6 +3812,16 @@ class DrimController extends ChangeNotifier {
     final acked = await _db.getMessageById(ackedId);
     if (acked == null || acked.isGroup || acked.conversationId != peerId) return;
     await _dataMule.removeCustodyPacket(ackedId);
+    if (acked.status != ChatMessageStatus.delivered &&
+        acked.status != ChatMessageStatus.read &&
+        acked.status != ChatMessageStatus.recalled) {
+      await _db.alignMessageToQueueTailIfOvertaken(
+        acked.msgId,
+        peerId,
+        isGroup: false,
+        enforceAgeWindow: acked.status == ChatMessageStatus.sent,
+      );
+    }
     await _db.updateMessageStatus(
       receipt.acknowledgedMsgId,
       ChatMessageStatus.delivered,
