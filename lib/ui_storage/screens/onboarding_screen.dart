@@ -83,6 +83,132 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
   }
 
+  void _openRestoreBackupSheet() {
+    final l10n = DrimL10n.of(context);
+    final restoreCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    var busy = false;
+    String? errorMsg;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: DrimColors.surfaceRaised,
+      shape: const RoundedRectangleBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(DrimTokens.radiusPanel)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              MediaQuery.viewInsetsOf(ctx).bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: DrimColors.hairline,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Text(l10n.backupRestoreTab, style: DrimType.title),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: restoreCtrl,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: InputDecoration(
+                      hintText: l10n.backupPasteHint,
+                      filled: true,
+                      fillColor: DrimColors.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      hintText: l10n.backupPassphraseHint,
+                      filled: true,
+                      fillColor: DrimColors.surface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            setModal(() {
+                              busy = true;
+                              errorMsg = null;
+                            });
+                            try {
+                              await widget.controller.restoreEncryptedBackup(
+                                backupString: restoreCtrl.text,
+                                passphrase: passCtrl.text,
+                              );
+                              HapticFeedback.mediumImpact();
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            } catch (_) {
+                              setModal(() {
+                                errorMsg = l10n.backupInvalidToast;
+                                busy = false;
+                              });
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      backgroundColor: DrimColors.inkPrimary,
+                      foregroundColor: DrimColors.inkOnLight,
+                      shape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(DrimTokens.radiusPill),
+                      ),
+                    ),
+                    child: Text(
+                      l10n.backupRestoreCta,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      errorMsg!,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: DrimColors.danger,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = DrimL10n.of(context);
@@ -245,6 +371,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 color: DrimColors.inkOnLight,
                               ),
                             ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: _creating ? null : _openRestoreBackupSheet,
+                    child: Text(
+                      l10n.onboardingRestoreCta,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: DrimColors.inkSecondary,
+                      ),
                     ),
                   ),
                 ],

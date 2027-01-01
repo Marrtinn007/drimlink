@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -34,6 +35,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -41,6 +44,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
@@ -63,6 +67,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -70,12 +75,19 @@ import kotlin.math.roundToInt
 private class AndroidBatchJob(
     val peripheralId: String,
     val chunks: List<ByteArray>,
-    val completion: (String?) -> Unit
+    private val completion: (String?) -> Unit
 ) {
     var nextIndex: Int = 0
     var awaitingAck: Boolean = false
     val barrierInterval: Int = 12
     var timeoutRunnable: Runnable? = null
+    private val finished = AtomicBoolean(false)
+
+    fun finishOnce(err: String?) {
+        if (finished.compareAndSet(false, true)) {
+            completion(err)
+        }
+    }
 }
 
 /**
@@ -89,6 +101,8 @@ class DrimLinkBlePlugin :
     EventChannel.StreamHandler,
     ActivityAware,
     PluginRegistry.RequestPermissionsResultListener,
+    PluginRegistry.ActivityResultListener,
+    PluginRegistry.NewIntentListener,
     Application.ActivityLifecycleCallbacks {
 
     companion object {
@@ -99,6 +113,7 @@ class DrimLinkBlePlugin :
         private const val REQ_AUDIO_PERMS = 7404
         private const val REQ_CAM_PERM = 7405
         private const val REQ_MIC_PERM = 7406
+        private const val REQ_CONFIRM_CREDENTIAL = 7407
         // Android silently blocks an app that restarts scanning 5 times in 30 seconds.
         private const val SCAN_MODE_DELAY_MS = 8000L
         private const val FAST_SEARCH_MS = 15000L
@@ -150,12 +165,18 @@ class DrimLinkBlePlugin :
     private val prepareTimeouts = ConcurrentHashMap<String, Runnable>()
     private val activeBatchJobs = ConcurrentHashMap<String, AndroidBatchJob>()
 
+    private var pendingBlePermResult: MethodChannel.Result? = null
     private var pendingPhotoPermResult: MethodChannel.Result? = null
     private var pendingNotifPermResult: MethodChannel.Result? = null
     private var pendingAudioPermResult: MethodChannel.Result? = null
     private var pendingCamPermResult: MethodChannel.Result? = null
     private var pendingMicPermResult: MethodChannel.Result? = null
+    private var pendingBiometricResult: MethodChannel.Result? = null
+    private var pendingNotificationTap: Map<String, Any>? = null
     private var pendingStartAfterBlePerm: (() -> Unit)? = null
+    private val permPrefs by lazy {
+        context.getSharedPreferences("drimlink_perm_prefs", Context.MODE_PRIVATE)
+    }
 
     // Offline Voice Messages (MediaRecorder / MediaPlayer)
     private var mediaRecorder: MediaRecorder? = null
@@ -208,10 +229,15 @@ class DrimLinkBlePlugin :
         activity = binding.activity
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
+        binding.addActivityResultListener(this)
+        binding.addOnNewIntentListener(this)
+        handleNotificationIntent(binding.activity.intent)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeRequestPermissionsResultListener(this)
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
         activity = null
     }
@@ -220,12 +246,40 @@ class DrimLinkBlePlugin :
         activity = binding.activity
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
+        binding.addActivityResultListener(this)
+        binding.addOnNewIntentListener(this)
+        handleNotificationIntent(binding.activity.intent)
     }
 
     override fun onDetachedFromActivity() {
         activityBinding?.removeRequestPermissionsResultListener(this)
+        activityBinding?.removeActivityResultListener(this)
+        activityBinding?.removeOnNewIntentListener(this)
         activityBinding = null
         activity = null
+    }
+
+    override fun onNewIntent(intent: Intent): Boolean {
+        handleNotificationIntent(intent)
+        return false
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val convId = intent?.getStringExtra("drimlink_conv_id")?.trim()?.lowercase() ?: ""
+        if (convId.isEmpty()) return
+        val isGroup = intent?.getBooleanExtra("drimlink_is_group", false) ?: false
+        intent?.removeExtra("drimlink_conv_id")
+        intent?.removeExtra("drimlink_is_group")
+        val payload: Map<String, Any> = mapOf(
+            "type" to "notificationTapped",
+            "conversationId" to convId,
+            "isGroup" to isGroup
+        )
+        if (eventSink != null) {
+            emitEvent(payload)
+        } else {
+            pendingNotificationTap = payload
+        }
     }
 
     override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) {}
@@ -249,6 +303,10 @@ class DrimLinkBlePlugin :
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
         emitAdapterState()
+        pendingNotificationTap?.let { tap ->
+            pendingNotificationTap = null
+            emitEvent(tap)
+        }
     }
 
     override fun onCancel(arguments: Any?) {
@@ -442,9 +500,12 @@ class DrimLinkBlePlugin :
                 result.success(true)
             }
 
-            // Native Biometrics & Offline Backup Share
-            "canAuthenticateBiometrics" -> result.success(false)
-            "authenticateBiometrics" -> result.success(true)
+            // Native Biometrics / Device Credential Lock & Offline Backup Share
+            "canAuthenticateBiometrics" -> {
+                val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                result.success(km?.isDeviceSecure == true)
+            }
+            "authenticateBiometrics" -> handleAuthenticateBiometrics(call, result)
             "shareTextFile" -> handleShareTextFile(call, result)
 
             // First-Launch Permissions Status & Requests
@@ -452,9 +513,13 @@ class DrimLinkBlePlugin :
             "requestBluetoothPermission" -> {
                 if (hasBlePermissions()) {
                     result.success("granted")
+                } else if (activity == null) {
+                    result.success("denied")
                 } else {
+                    pendingBlePermResult?.success("notDetermined")
+                    pendingBlePermResult = result
+                    markPermAsked("bt")
                     requestBlePermissions()
-                    result.success("notDetermined")
                 }
             }
             "requestCameraPermission" -> handleRequestSinglePermission(
@@ -493,8 +558,25 @@ class DrimLinkBlePlugin :
         }
     }
 
+    private fun markPermAsked(key: String) {
+        try {
+            permPrefs.edit().putBoolean("asked_$key", true).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resolveDeniedOrPending(perms: Array<out String>): String {
+        val act = activity ?: return "denied"
+        val permanentlyDenied = perms.any {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(act, it)
+        }
+        return if (permanentlyDenied) "denied" else "notDetermined"
+    }
+
     private fun requestBlePermissions() {
         val act = activity ?: return
+        markPermAsked("bt")
         ActivityCompat.requestPermissions(act, requiredBlePermissions(), REQ_BLE_PERMS)
     }
 
@@ -518,13 +600,16 @@ class DrimLinkBlePlugin :
                     pendingStartAfterBlePerm?.invoke()
                 }
                 pendingStartAfterBlePerm = null
+                pendingBlePermResult?.success(if (granted) "granted" else resolveDeniedOrPending(permissions))
+                pendingBlePermResult = null
                 emitAdapterState()
                 return true
             }
 
             REQ_PHOTO_PERMS -> {
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                pendingPhotoPermResult?.success(if (granted) "authorized" else "denied")
+                val status = if (granted) "authorized" else if (resolveDeniedOrPending(permissions) == "denied") "denied" else "notDetermined"
+                pendingPhotoPermResult?.success(status)
                 pendingPhotoPermResult = null
                 return true
             }
@@ -552,14 +637,14 @@ class DrimLinkBlePlugin :
 
             REQ_CAM_PERM -> {
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                pendingCamPermResult?.success(if (granted) "granted" else "denied")
+                pendingCamPermResult?.success(if (granted) "granted" else resolveDeniedOrPending(permissions))
                 pendingCamPermResult = null
                 return true
             }
 
             REQ_MIC_PERM -> {
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                pendingMicPermResult?.success(if (granted) "granted" else "denied")
+                pendingMicPermResult?.success(if (granted) "granted" else resolveDeniedOrPending(permissions))
                 pendingMicPermResult = null
                 return true
             }
@@ -606,8 +691,13 @@ class DrimLinkBlePlugin :
         gattClients.clear()
         ingressChars.clear()
         negotiatedWriteLen.clear()
-        activeBatchJobs.values.forEach { it.completion("BLE stopped") }
+        val pendingJobs = activeBatchJobs.values.toList()
         activeBatchJobs.clear()
+        for (job in pendingJobs) {
+            job.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            job.timeoutRunnable = null
+            job.finishOnce("BLE stopped")
+        }
     }
 
     private fun startHeartbeat() {
@@ -1004,9 +1094,12 @@ class DrimLinkBlePlugin :
                     gatt.discoverServices()
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                activeBatchJobs.remove(addr)?.let { job ->
-                    job.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-                    job.completion("Disconnected during BLE transfer")
+                mainHandler.post {
+                    activeBatchJobs.remove(addr)?.let { job ->
+                        job.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        job.timeoutRunnable = null
+                        job.finishOnce("Disconnected during BLE transfer")
+                    }
                 }
                 finishPrepare(addr, null, "Disconnected before GATT setup finished")
                 emitEvent(
@@ -1078,21 +1171,23 @@ class DrimLinkBlePlugin :
             status: Int
         ) {
             val addr = gatt.device.address
-            val job = activeBatchJobs[addr] ?: return
-            job.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-            job.timeoutRunnable = null
+            mainHandler.post {
+                val job = activeBatchJobs[addr] ?: return@post
+                job.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                job.timeoutRunnable = null
 
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                activeBatchJobs.remove(addr)
-                job.completion("BLE write failed status=$status")
-                return
-            }
-            job.awaitingAck = false
-            if (job.nextIndex >= job.chunks.size) {
-                activeBatchJobs.remove(addr)
-                job.completion(null)
-            } else {
-                pumpBatchJob(addr)
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    activeBatchJobs.remove(addr)
+                    job.finishOnce("BLE write failed status=$status")
+                    return@post
+                }
+                job.awaitingAck = false
+                if (job.nextIndex >= job.chunks.size) {
+                    activeBatchJobs.remove(addr)
+                    job.finishOnce(null)
+                } else {
+                    pumpBatchJob(addr)
+                }
             }
         }
     }
@@ -1127,13 +1222,21 @@ class DrimLinkBlePlugin :
         completion: (String?) -> Unit
     ) {
         connectAndPreparePeripheral(peripheralId) { _, err ->
-            if (err != null) {
-                completion(err)
-                return@connectAndPreparePeripheral
+            mainHandler.post {
+                if (err != null) {
+                    completion(err)
+                    return@post
+                }
+                // Never orphan an active job for the same peripheral
+                activeBatchJobs.remove(peripheralId)?.let { prev ->
+                    prev.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    prev.timeoutRunnable = null
+                    prev.finishOnce("Replaced by newer BLE batch transfer")
+                }
+                val job = AndroidBatchJob(peripheralId, chunks, completion)
+                activeBatchJobs[peripheralId] = job
+                pumpBatchJob(peripheralId)
             }
-            val job = AndroidBatchJob(peripheralId, chunks, completion)
-            activeBatchJobs[peripheralId] = job
-            pumpBatchJob(peripheralId)
         }
     }
 
@@ -1143,13 +1246,13 @@ class DrimLinkBlePlugin :
         val char = ingressChars[addr]
         if (gatt == null || char == null) {
             activeBatchJobs.remove(addr)
-            job.completion("Peer disconnected")
+            job.finishOnce("Peer disconnected")
             return
         }
         if (job.awaitingAck) return
         if (job.nextIndex >= job.chunks.size) {
             activeBatchJobs.remove(addr)
-            job.completion(null)
+            job.finishOnce(null)
             return
         }
 
@@ -1179,7 +1282,7 @@ class DrimLinkBlePlugin :
 
         if (!initiated) {
             activeBatchJobs.remove(addr)
-            job.completion("writeCharacteristic initiation failed")
+            job.finishOnce("writeCharacteristic initiation failed")
             return
         }
 
@@ -1249,6 +1352,7 @@ class DrimLinkBlePlugin :
             return
         }
         pendingNotifPermResult = result
+        markPermAsked("notif")
         ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMS)
     }
 
@@ -1256,6 +1360,8 @@ class DrimLinkBlePlugin :
         val id = call.argument<String>("id") ?: "msg"
         val title = call.argument<String>("title") ?: "DrimLink"
         val body = call.argument<String>("body") ?: ""
+        val convId = call.argument<String>("conversationId") ?: ""
+        val isGroup = call.argument<Boolean>("isGroup") ?: false
         val isSos = call.argument<Boolean>("isSos") ?: false
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -1264,7 +1370,13 @@ class DrimLinkBlePlugin :
             return
         }
         ensureNotificationChannels()
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            if (convId.isNotEmpty()) {
+                putExtra("drimlink_conv_id", convId)
+                putExtra("drimlink_is_group", isGroup)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
         val pending = launchIntent?.let {
             PendingIntent.getActivity(
                 context,
@@ -1300,6 +1412,7 @@ class DrimLinkBlePlugin :
             return
         }
         pendingPhotoPermResult = result
+        markPermAsked("photos")
         ActivityCompat.requestPermissions(act, arrayOf(perm), REQ_PHOTO_PERMS)
     }
 
@@ -1543,16 +1656,26 @@ class DrimLinkBlePlugin :
         }
     }
 
+    private fun statusForPerms(perms: Array<String>, askedKey: String): String {
+        if (perms.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
+            return "granted"
+        }
+        if (!permPrefs.getBoolean("asked_$askedKey", false)) {
+            return "notDetermined"
+        }
+        return resolveDeniedOrPending(perms)
+    }
+
     private fun handleGetPermissionsStatus(result: MethodChannel.Result) {
-        val bt = if (hasBlePermissions()) "granted" else "notDetermined"
+        val bt = statusForPerms(requiredBlePermissions(), "bt")
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+            statusForPerms(arrayOf(Manifest.permission.POST_NOTIFICATIONS), "notif")
         } else {
             "granted"
         }
-        val photos = if (ContextCompat.checkSelfPermission(context, photoReadPermission()) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        val cam = if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
-        val mic = if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) "granted" else "notDetermined"
+        val photos = statusForPerms(arrayOf(photoReadPermission()), "photos")
+        val cam = statusForPerms(arrayOf(Manifest.permission.CAMERA), "cam")
+        val mic = statusForPerms(arrayOf(Manifest.permission.RECORD_AUDIO), "mic")
         result.success(
             mapOf(
                 "bluetooth" to bt,
@@ -1578,9 +1701,91 @@ class DrimLinkBlePlugin :
             result.success("denied")
             return
         }
-        if (reqCode == REQ_CAM_PERM) pendingCamPermResult = result
-        if (reqCode == REQ_MIC_PERM) pendingMicPermResult = result
+        if (reqCode == REQ_CAM_PERM) {
+            pendingCamPermResult = result
+            markPermAsked("cam")
+        }
+        if (reqCode == REQ_MIC_PERM) {
+            pendingMicPermResult = result
+            markPermAsked("mic")
+        }
         ActivityCompat.requestPermissions(act, arrayOf(permission), reqCode)
+    }
+
+    private fun handleAuthenticateBiometrics(call: MethodCall, result: MethodChannel.Result) {
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val act = activity
+        if (km == null || !km.isDeviceSecure || act == null) {
+            result.success(false)
+            return
+        }
+        val reason = call.argument<String>("reason") ?: "Unlock DrimLink"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val done = AtomicBoolean(false)
+                val prompt = BiometricPrompt.Builder(act)
+                    .setTitle("DrimLink")
+                    .setDescription(reason)
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    )
+                    .build()
+                prompt.authenticate(
+                    CancellationSignal(),
+                    act.mainExecutor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult?) {
+                            if (done.compareAndSet(false, true)) {
+                                mainHandler.post { result.success(true) }
+                            }
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            if (done.compareAndSet(false, true)) {
+                                mainHandler.post { result.success(false) }
+                            }
+                        }
+                    }
+                )
+                return
+            } catch (_: Exception) {
+                // Fall back to KeyguardManager credential screen below
+            }
+        }
+        launchConfirmCredentialIntent(km, act, reason, result)
+    }
+
+    private fun launchConfirmCredentialIntent(
+        km: KeyguardManager,
+        act: Activity,
+        reason: String,
+        result: MethodChannel.Result
+    ) {
+        try {
+            @Suppress("DEPRECATION")
+            val intent = km.createConfirmDeviceCredentialIntent("DrimLink", reason)
+            if (intent == null) {
+                result.success(false)
+                return
+            }
+            pendingBiometricResult?.success(false)
+            pendingBiometricResult = result
+            act.startActivityForResult(intent, REQ_CONFIRM_CREDENTIAL)
+        } catch (_: Exception) {
+            result.success(false)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQ_CONFIRM_CREDENTIAL) {
+            val cb = pendingBiometricResult
+            pendingBiometricResult = null
+            cb?.success(resultCode == Activity.RESULT_OK)
+            return true
+        }
+        return false
     }
 
     private fun handleOpenAppSettings(result: MethodChannel.Result) {
@@ -1645,6 +1850,7 @@ class DrimLinkBlePlugin :
             return
         }
         pendingAudioPermResult = result
+        markPermAsked("mic")
         ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO_PERMS)
     }
 

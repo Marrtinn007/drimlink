@@ -146,6 +146,10 @@ class MeshRouterService {
         _transport.incomingPacketsStream.listen(_onRawPacketReceived);
   }
 
+  void clearSeenCache() {
+    _seenCache.clear();
+  }
+
   /// Feeds an opaque zero-knowledge [MeshPacket] (e.g. from Data Mule handoff)
   /// into the exact same deduplication, AEAD verification, and receipt pipeline.
   Future<bool> ingestExternalPacket(Uint8List rawBytes) async {

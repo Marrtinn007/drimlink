@@ -17,6 +17,12 @@ class DrimBackupPayload {
   final String finishId;
   final String qrStyleId;
   final String avatarFrameId;
+  final String bubbleStyleId;
+  final String wallpaperId;
+  final bool wallpaperBlur;
+  final double wallpaperDim;
+  final String statusText;
+  final Map<String, Map<String, dynamic>> chatStyles;
   final List<String> unlockedItemIds;
 
   const DrimBackupPayload({
@@ -29,6 +35,12 @@ class DrimBackupPayload {
     required this.finishId,
     required this.qrStyleId,
     required this.avatarFrameId,
+    this.bubbleStyleId = 'classic',
+    this.wallpaperId = 'oled_void',
+    this.wallpaperBlur = false,
+    this.wallpaperDim = 0.0,
+    this.statusText = '',
+    this.chatStyles = const {},
     required this.unlockedItemIds,
   });
 
@@ -49,6 +61,12 @@ class DrimBackupPayload {
         'finish': finishId,
         'qrStyle': qrStyleId,
         'frame': avatarFrameId,
+        'bubble': bubbleStyleId,
+        'wallpaper': wallpaperId,
+        if (wallpaperBlur) 'wallBlur': 1,
+        if (wallpaperDim > 0) 'wallDim': wallpaperDim,
+        if (statusText.isNotEmpty) 'status': statusText,
+        if (chatStyles.isNotEmpty) 'chatStyles': chatStyles,
         'unlocked': unlockedItemIds,
       };
 
@@ -75,6 +93,16 @@ class DrimBackupPayload {
         .toList();
 
     final unlockedRaw = (map['unlocked'] as List?) ?? const [];
+    final chatStylesRaw = map['chatStyles'];
+    final parsedChatStyles = <String, Map<String, dynamic>>{};
+    if (chatStylesRaw is Map) {
+      for (final entry in chatStylesRaw.entries) {
+        if (entry.key is String && entry.value is Map) {
+          parsedChatStyles[entry.key as String] =
+              Map<String, dynamic>.from(entry.value as Map)..remove('cw');
+        }
+      }
+    }
     return DrimBackupPayload(
       identity: identity,
       localAvatarBytes:
@@ -86,6 +114,12 @@ class DrimBackupPayload {
       finishId: (map['finish'] as String?) ?? 'volt',
       qrStyleId: (map['qrStyle'] as String?) ?? 'obsidian',
       avatarFrameId: (map['frame'] as String?) ?? 'none',
+      bubbleStyleId: (map['bubble'] as String?) ?? 'classic',
+      wallpaperId: (map['wallpaper'] as String?) ?? 'oled_void',
+      wallpaperBlur: (map['wallBlur'] as num?)?.toInt() == 1 || map['wallBlur'] == true,
+      wallpaperDim: ((map['wallDim'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 0.7),
+      statusText: (map['status'] as String?) ?? '',
+      chatStyles: parsedChatStyles,
       unlockedItemIds: unlockedRaw.map((e) => e.toString()).toList(),
     );
   }
@@ -147,6 +181,8 @@ class DrimBackupGroup {
   final String name;
   final Uint8List secretKeyBytes;
   final String? creatorId;
+  final Uint8List? creatorSignKey;
+  final int keyEpoch;
   final bool isPinned;
 
   const DrimBackupGroup({
@@ -154,6 +190,8 @@ class DrimBackupGroup {
     required this.name,
     required this.secretKeyBytes,
     this.creatorId,
+    this.creatorSignKey,
+    this.keyEpoch = 0,
     this.isPinned = false,
   });
 
@@ -162,15 +200,26 @@ class DrimBackupGroup {
         'name': name,
         'sk': base64Encode(secretKeyBytes),
         if (creatorId != null && creatorId!.isNotEmpty) 'cid': creatorId,
+        if (creatorSignKey != null && creatorSignKey!.length == 32)
+          'csk': base64Encode(creatorSignKey!),
+        if (keyEpoch > 0) 'ep': keyEpoch,
         if (isPinned) 'p': 1,
       };
 
   static DrimBackupGroup fromJson(Map<String, dynamic> map) {
+    final cskRaw = map['csk'] as String?;
+    Uint8List? parsedCsk;
+    if (cskRaw != null && cskRaw.isNotEmpty) {
+      final decoded = Uint8List.fromList(base64Decode(cskRaw));
+      if (decoded.length == 32) parsedCsk = decoded;
+    }
     return DrimBackupGroup(
       groupId: (map['gid'] as String).toLowerCase(),
       name: (map['name'] as String?) ?? 'Group',
       secretKeyBytes: Uint8List.fromList(base64Decode(map['sk'] as String)),
       creatorId: map['cid'] as String?,
+      creatorSignKey: parsedCsk,
+      keyEpoch: (map['ep'] as num?)?.toInt() ?? 0,
       isPinned: (map['p'] as num?)?.toInt() == 1,
     );
   }

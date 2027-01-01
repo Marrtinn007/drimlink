@@ -6,9 +6,12 @@ import 'package:drimlink/identity_crypto/backup_service.dart';
 import 'package:drimlink/identity_crypto/crypto_service.dart';
 import 'package:drimlink/identity_crypto/identity_models.dart';
 import 'package:drimlink/identity_crypto/key_storage.dart';
+import 'package:drimlink/mesh_router/dedup_cache.dart';
 import 'package:drimlink/mesh_router/mesh_router_service.dart';
 import 'package:drimlink/ui_storage/controller/drim_controller.dart';
 import 'package:drimlink/ui_storage/controller/notification_policy.dart';
+import 'package:drimlink/ui_storage/screens/onboarding_screen.dart';
+import 'package:drimlink/ui_storage/screens/permissions_setup_screen.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
 import 'package:drimlink/ui_storage/widgets/drim_chat_cosmetics.dart';
 import 'package:drimlink/ui_storage/widgets/drim_launch_intro.dart';
@@ -438,6 +441,141 @@ void main() {
       expect(DrimBubbleStyle.fromId(env1.bubbleStyleId), equals(DrimBubbleStyle.matteClassic));
       expect(DrimBubbleStyle.fromId(env2.bubbleStyleId), equals(DrimBubbleStyle.cyberVisor));
       expect(DrimBubbleStyle.fromId(env3.bubbleStyleId), equals(DrimBubbleStyle.sakuraSilk));
+    });
+
+    test('Personal Spark Shop wallpaper (rev 0) never overwrites a friend shared room theme', () {
+      const personalDefault = ChatAppearance(
+        wallpaper: DrimChatWallpaper.winterSnow,
+        bubbleStyle: DrimBubbleStyle.frostGlacier,
+        wallpaperBlur: true,
+        wallpaperDim: 0.25,
+        rev: 0,
+      );
+      const friendShared = ChatAppearance(
+        finish: DrimFinish.newYearEve,
+        wallpaper: DrimChatWallpaper.newYearEve,
+        rev: 1,
+      );
+      expect(personalDefault.toShared()['r'], 0);
+      expect(personalDefault.toShared()['w'], 'oled_void');
+      expect(
+        ChatAppearance.compareShared(
+          friendShared.toShared(),
+          personalDefault.toShared(),
+        ),
+        1,
+      );
+    });
+
+    test('Backup round-trips group keyEpoch, creatorSignKey, wallpaper, bubble & chatStyles', () async {
+      final crypto = CryptoService(keyStorage: InMemoryKeyStorage());
+      final me = await crypto.createIdentity(nickname: 'Martin');
+      final signPub = await crypto.signingPublicKey();
+      final grp = crypto.generateGroupCredentials(
+        groupName: 'VIP Stage',
+        creatorId: me.userId,
+      );
+
+      final payload = DrimBackupPayload(
+        identity: me,
+        sparkBalance: 88,
+        relayedCount: 12,
+        finishId: DrimFinish.voltField.id,
+        qrStyleId: DrimQrStyle.newYearQr.id,
+        avatarFrameId: DrimAvatarFrame.goldCrown.id,
+        bubbleStyleId: DrimBubbleStyle.frostGlacier.id,
+        wallpaperId: DrimChatWallpaper.winterSnow.id,
+        wallpaperBlur: true,
+        wallpaperDim: 0.35,
+        statusText: 'Front row',
+        chatStyles: {
+          'g:${grp.groupId}': {
+            'f': DrimFinish.newYearEve.id,
+            'w': DrimChatWallpaper.newYearEve.id,
+            'b': DrimBubbleStyle.midnightSpark.id,
+            'r': 2,
+            'me': true,
+            'cw': '/local/device/only.jpg',
+          },
+        },
+        unlockedItemIds: [DrimChatWallpaper.winterSnow.shopKey],
+        peers: const [],
+        groups: [
+          DrimBackupGroup(
+            groupId: grp.groupId,
+            name: grp.groupName,
+            secretKeyBytes: grp.secretKeyBytes,
+            creatorId: me.userId,
+            creatorSignKey: signPub,
+            keyEpoch: 1700000005,
+            isPinned: true,
+          ),
+        ],
+      );
+
+      final encrypted = await DrimBackupService.encryptBackup(
+        payload: payload,
+        passphrase: 'stage-passphrase',
+      );
+      final restored = await DrimBackupService.decryptBackup(
+        encoded: encrypted,
+        passphrase: 'stage-passphrase',
+      );
+
+      expect(restored.bubbleStyleId, DrimBubbleStyle.frostGlacier.id);
+      expect(restored.wallpaperId, DrimChatWallpaper.winterSnow.id);
+      expect(restored.wallpaperBlur, isTrue);
+      expect(restored.wallpaperDim, closeTo(0.35, 0.001));
+      expect(restored.statusText, 'Front row');
+      expect(restored.groups.single.keyEpoch, 1700000005);
+      expect(restored.groups.single.creatorSignKey, signPub);
+      // Device-local file paths ('cw') are stripped safely on restore
+      expect(restored.chatStyles['g:${grp.groupId}']?.containsKey('cw'), isFalse);
+    });
+
+    test('SeenMessageCache.clear resets deduplication state cleanly', () {
+      final cache = SeenMessageCache();
+      expect(cache.markIfNew('aabbccddeeff0011'), isTrue);
+      expect(cache.contains('aabbccddeeff0011'), isTrue);
+      cache.clear();
+      expect(cache.contains('aabbccddeeff0011'), isFalse);
+      expect(cache.markIfNew('aabbccddeeff0011'), isTrue);
+    });
+
+    testWidgets('Onboarding offers Restore from backup and Permissions never traps user', (
+      tester,
+    ) async {
+      final ctrl = DrimController(
+        cryptoService: CryptoService(keyStorage: InMemoryKeyStorage()),
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(home: OnboardingScreen(controller: ctrl)),
+      );
+      expect(find.text('Restore from backup'), findsOneWidget);
+      await tester.tap(find.text('Restore from backup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore backup'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Restore backup'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PermissionsSetupScreen(
+            controller: ctrl,
+            initialPreviewStates: const {
+              'bluetooth': 'notDetermined',
+              'notifications': 'notDetermined',
+              'photos': 'denied',
+              'camera': 'notDetermined',
+              'microphone': 'notDetermined',
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Skip for now'), findsOneWidget);
     });
   });
 }

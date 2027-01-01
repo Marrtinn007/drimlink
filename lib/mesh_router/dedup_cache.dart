@@ -44,4 +44,8 @@ class SeenMessageCache {
     if (ts == null) return false;
     return now.difference(ts) <= ttlExpiry;
   }
+
+  void clear() {
+    _seen.clear();
+  }
 }

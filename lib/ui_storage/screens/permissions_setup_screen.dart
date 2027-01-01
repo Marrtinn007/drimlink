@@ -96,6 +96,8 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
 
   bool get _allGranted => _grantedCount == _keys.length;
 
+  bool get _bluetoothGranted => _states['bluetooth'] == _PermState.granted;
+
   Future<void> _handleToggle(String key) async {
     if (_busyRequest || widget.initialPreviewStates != null) return;
     final current = _states[key] ?? _PermState.notAsked;
@@ -148,7 +150,7 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
   }
 
   Future<void> _continue() async {
-    if (!_allGranted || _finishing) return;
+    if (_finishing) return;
     HapticFeedback.mediumImpact();
     setState(() => _finishing = true);
     await widget.controller.completePermissionsSetup();
@@ -310,8 +312,8 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                           ),
                         ),
                       DrimTouchable(
-                        haptic: _allGranted,
-                        onTap: _allGranted && !_finishing ? _continue : null,
+                        haptic: _bluetoothGranted,
+                        onTap: _bluetoothGranted && !_finishing ? _continue : null,
                         semanticLabel: l10n.permContinueCta,
                         child: AnimatedContainer(
                           duration: DrimTokens.stateTransition,
@@ -320,7 +322,7 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                           height: 52,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: _allGranted
+                            color: _bluetoothGranted
                                 ? DrimColors.inkPrimary
                                 : DrimColors.surfaceRaised,
                             borderRadius:
@@ -340,13 +342,27 @@ class _PermissionsSetupScreenState extends State<PermissionsSetupScreen>
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w600,
-                                    color: _allGranted
+                                    color: _bluetoothGranted
                                         ? DrimColors.inkOnLight
                                         : DrimColors.inkMuted,
                                   ),
                                 ),
                         ),
                       ),
+                      if (!_bluetoothGranted) ...[
+                        const SizedBox(height: 6),
+                        TextButton(
+                          onPressed: _finishing ? null : _continue,
+                          child: Text(
+                            l10n.permSkipForNow,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: DrimColors.inkSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

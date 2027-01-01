@@ -507,8 +507,10 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     if (widget.isGroup) {
+      final liveGroup =
+          widget.controller.findGroup(widget.group!.groupId) ?? widget.group!;
       await widget.controller.sendToGroup(
-        group: widget.group!,
+        group: liveGroup,
         kind: kind,
         text: text,
         imageBytes: imageBytes,
@@ -520,8 +522,10 @@ class _ChatScreenState extends State<ChatScreen>
         replyToSenderName: replySender,
       );
     } else {
+      final livePeer =
+          widget.controller.findContact(widget.peer!.userId) ?? widget.peer!;
       await widget.controller.sendToPeer(
-        peer: widget.peer!,
+        peer: livePeer,
         kind: kind,
         text: text,
         imageBytes: imageBytes,

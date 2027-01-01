@@ -1383,6 +1383,17 @@ class DrimDatabase {
         where: 'conversation_id = ?',
         whereArgs: [id],
       );
+      await txn.delete(
+        'message_acks',
+        where: 'conversation_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete('peer_prekeys', where: 'user_id = ?', whereArgs: [id]);
+      await txn.delete(
+        'signing_keys',
+        where: 'scope = ? AND user_id = ?',
+        whereArgs: [friendScope, id],
+      );
       await txn.delete('peers', where: 'user_id = ?', whereArgs: [id]);
     });
   }

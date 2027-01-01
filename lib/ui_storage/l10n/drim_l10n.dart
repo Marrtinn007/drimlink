@@ -55,6 +55,8 @@ class DrimL10n {
   String get onboardingNameError =>
       t('Please enter your name', 'กรุณาใส่ชื่อของคุณ');
   String get onboardingCta => t('Start chatting', 'เริ่มใช้งาน');
+  String get onboardingRestoreCta =>
+      t('Restore from backup', 'กู้คืนจากไฟล์สำรอง');
 
   // ---- Home / Tabs ----
   String get tabChats => t('Chats', 'แชท');
@@ -749,10 +751,11 @@ class DrimL10n {
         'ไม่ได้รับอนุญาต · แตะเพื่อเปิดการตั้งค่า',
       );
   String get permEnableAllHint => t(
-        'Allow all items above to continue',
-        'กรุณาเปิดอนุญาตให้ครบทุกรายการเพื่อไปต่อ',
+        'Allow Bluetooth to discover nearby friends (others are optional)',
+        'เปิดบลูทูธเพื่อค้นหาเพื่อนใกล้ตัว (รายการอื่นเปิดทีหลังได้)',
       );
   String get permContinueCta => t('Continue', 'ไปต่อ');
+  String get permSkipForNow => t('Skip for now', 'ข้ามไปก่อน');
 
   // ---- Signature Status & Offline Nudge ----
   String get signalStatusPlaceholder => t('Set live status…', 'ตั้งสถานะสั้นๆ…');

@@ -88,6 +88,8 @@ public class DrimLinkBlePlugin: NSObject,
   private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
   private var bgTaskReleaseWork: DispatchWorkItem?
   private var pendingNotificationTap: [String: Any]?
+  private var pendingBtPermissionResults: [FlutterResult] = []
+  private var pendingBtPermTimer: DispatchWorkItem?
 
   // P2P Wi-Fi Burst (MultipeerConnectivity AWDL)
   private var mcPeerId: MCPeerID?
@@ -895,20 +897,25 @@ public class DrimLinkBlePlugin: NSObject,
         result("denied")
         return
       }
-      // Instantiate CBCentralManager to trigger the native iOS Bluetooth permission dialog
+      pendingBtPermissionResults.append(result)
+      // Instantiate CBCentralManager WITH RestoreIdentifierKey so first-launch setup
+      // preserves CoreBluetooth background state restoration when startDualRole runs later.
       if centralManager == nil {
         centralManager = CBCentralManager(
           delegate: self,
           queue: nil,
-          options: [CBCentralManagerOptionShowPowerAlertKey: true]
+          options: [
+            CBCentralManagerOptionRestoreIdentifierKey: Self.kCentralRestoreId,
+            CBCentralManagerOptionShowPowerAlertKey: true
+          ]
         )
       }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-        switch CBManager.authorization {
-        case .allowedAlways: result("granted")
-        case .denied, .restricted: result("denied")
-        default: result("notDetermined")
+      if pendingBtPermTimer == nil {
+        let fallback = DispatchWorkItem { [weak self] in
+          self?.finishBtPermissionCallbacksIfResolved(force: true)
         }
+        pendingBtPermTimer = fallback
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15.0, execute: fallback)
       }
 
     case "requestCameraPermission":
@@ -1248,12 +1255,34 @@ public class DrimLinkBlePlugin: NSObject,
   }
 
   public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    finishBtPermissionCallbacksIfResolved(force: false)
     if central.state == .poweredOn && shouldRunDualRole {
       startScanningIfReady()
       startHeartbeat()
       syncConnectedPeersInternal()
     }
     emitAdapterState()
+  }
+
+  private func finishBtPermissionCallbacksIfResolved(force: Bool) {
+    let auth = CBManager.authorization
+    if !force && auth == .notDetermined { return }
+    pendingBtPermTimer?.cancel()
+    pendingBtPermTimer = nil
+    guard !pendingBtPermissionResults.isEmpty else { return }
+    let callbacks = pendingBtPermissionResults
+    pendingBtPermissionResults.removeAll()
+    let status: String
+    switch auth {
+    case .allowedAlways: status = "granted"
+    case .denied, .restricted: status = "denied"
+    default: status = "notDetermined"
+    }
+    DispatchQueue.main.async {
+      for cb in callbacks {
+        cb(status)
+      }
+    }
   }
 
   private func startScanningIfReady() {

@@ -80,6 +80,15 @@ class ChatAppearance {
   /// The part of the look everyone in the chat shares. `cw` is the byte length of
   /// the album photo, which travels separately in the envelope's image field.
   Map<String, dynamic> toShared() {
+    if (rev == 0) {
+      return const {
+        'r': 0,
+        'f': 'volt',
+        'w': 'oled_void',
+        'bl': false,
+        'dm': 0.0,
+      };
+    }
     final photo =
         customWallpaperPath == null ? null : File(customWallpaperPath!);
     return {
@@ -365,16 +374,37 @@ class DrimController extends ChangeNotifier {
   String? get customWallpaperPath => _customWallpaperPath;
 
   /// Returns the independent Theme/Wallpaper/Bubble configured for a specific DM or Group.
-  /// Falls back to a clean pure OLED default (never forces a global theme onto untouched chats).
+  /// Untouched chats inherit the user's personal Spark Shop wallpaper and bubble defaults
+  /// without marking `rev > 0` (so personal shop defaults never overwrite shared room themes).
   ChatAppearance appearanceForChat(String conversationId, {required bool isGroup}) {
     final key = _convKey(conversationId, isGroup: isGroup);
-    return _chatAppearances[key] ??
-        ChatAppearance(
-          finish: DrimFinish.voltField,
-          wallpaper: DrimChatWallpaper.pureOled,
-          bubbleStyle: _activeBubbleStyle,
-          wallpaperDim: ChatAppearance.defaultWallpaperDim,
-        );
+    final saved = _chatAppearances[key];
+    final hasPersonalWall = _activeWallpaper != DrimChatWallpaper.pureOled ||
+        (_customWallpaperPath != null && _customWallpaperPath!.isNotEmpty);
+    final defaultDim = hasPersonalWall
+        ? (_wallpaperDim > 0 ? _wallpaperDim : ChatAppearance.defaultWallpaperDim)
+        : _wallpaperDim;
+    if (saved == null) {
+      return ChatAppearance(
+        finish: DrimFinish.voltField,
+        wallpaper: _activeWallpaper,
+        bubbleStyle: _activeBubbleStyle,
+        wallpaperBlur: _wallpaperBlur,
+        wallpaperDim: defaultDim,
+        customWallpaperPath: _customWallpaperPath,
+      );
+    }
+    if (saved.rev == 0) {
+      return saved.copyWith(
+        wallpaper: _activeWallpaper,
+        wallpaperBlur: _wallpaperBlur,
+        wallpaperDim: defaultDim,
+        customWallpaperPath: _customWallpaperPath,
+        clearCustomWallpaper:
+            _customWallpaperPath == null || _customWallpaperPath!.isEmpty,
+      );
+    }
+    return saved;
   }
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
@@ -1232,7 +1262,7 @@ class DrimController extends ChangeNotifier {
   }
 
   Future<void> _deleteOldWallpaper(String? path, {String? keep}) async {
-    if (path == null || path == keep) return;
+    if (path == null || path == keep || path == _customWallpaperPath) return;
     try {
       await File(path).delete();
     } catch (_) {}
@@ -1300,8 +1330,9 @@ class DrimController extends ChangeNotifier {
       await _persistUnlockedShop();
     }
     final key = _convKey(conversationId, isGroup: isGroup);
-    final cur = appearanceForChat(conversationId, isGroup: isGroup);
-    _chatAppearances[key] = cur.copyWith(bubbleStyle: style);
+    final existing = _chatAppearances[key];
+    _chatAppearances[key] =
+        (existing ?? const ChatAppearance()).copyWith(bubbleStyle: style);
     notifyListeners();
     await _persistChatAppearances();
     return true;
@@ -1515,6 +1546,15 @@ class DrimController extends ChangeNotifier {
       finishId: _activeFinish.id,
       qrStyleId: _activeQrStyle.id,
       avatarFrameId: _activeAvatarFrame.id,
+      bubbleStyleId: _activeBubbleStyle.id,
+      wallpaperId: _activeWallpaper.id,
+      wallpaperBlur: _wallpaperBlur,
+      wallpaperDim: _wallpaperDim,
+      statusText: _localStatusText,
+      chatStyles: {
+        for (final e in _chatAppearances.entries)
+          e.key: (Map<String, dynamic>.from(e.value.toJson())..remove('cw')),
+      },
       unlockedItemIds: _unlockedShopKeys.toList()..sort(),
       peers: allPeers
           .map(
@@ -1522,6 +1562,7 @@ class DrimController extends ChangeNotifier {
               userId: p.userId,
               nickname: p.nickname,
               publicKeyBytes: p.publicKeyBytes,
+              avatarBytes: p.avatarBytes,
               isMutual: p.isMutual,
               isBlocked: p.isBlocked,
               isPinned: p.isPinned,
@@ -1536,6 +1577,8 @@ class DrimController extends ChangeNotifier {
               name: g.name,
               secretKeyBytes: g.secretKeyBytes,
               creatorId: g.creatorId,
+              creatorSignKey: g.creatorSignKey,
+              keyEpoch: g.keyEpoch,
               isPinned: g.isPinned,
             ),
           )
@@ -1577,12 +1620,26 @@ class DrimController extends ChangeNotifier {
     _activeFinish = DrimFinish.fromId(payload.finishId);
     _activeQrStyle = DrimQrStyle.fromId(payload.qrStyleId);
     _activeAvatarFrame = DrimAvatarFrame.fromId(payload.avatarFrameId);
+    _activeBubbleStyle = DrimBubbleStyle.fromId(payload.bubbleStyleId);
+    _activeWallpaper = DrimChatWallpaper.fromId(payload.wallpaperId);
+    _wallpaperBlur = payload.wallpaperBlur;
+    _wallpaperDim = payload.wallpaperDim.clamp(0.0, 0.7);
+    _localStatusText = payload.statusText.trim();
+    _chatAppearances
+      ..clear()
+      ..addEntries(
+        payload.chatStyles.entries.map(
+          (e) => MapEntry(e.key, ChatAppearance.fromJson(e.value)),
+        ),
+      );
     _unlockedShopKeys = {
       ..._defaultFreeShopKeys(),
       ...payload.unlockedItemIds,
       _activeFinish.shopKey,
       _activeQrStyle.shopKey,
       _activeAvatarFrame.shopKey,
+      _activeBubbleStyle.shopKey,
+      _activeWallpaper.shopKey,
     };
 
     await _db.setPref(_kPrefSparks, '$_sparkBalance');
@@ -1590,6 +1647,12 @@ class DrimController extends ChangeNotifier {
     await _db.setPref(_kPrefFinish, _activeFinish.id);
     await _db.setPref(_kPrefQrStyle, _activeQrStyle.id);
     await _db.setPref(_kPrefAvatarFrame, _activeAvatarFrame.id);
+    await _db.setPref(_kPrefBubbleStyle, _activeBubbleStyle.id);
+    await _db.setPref(_kPrefWallpaper, _activeWallpaper.id);
+    await _db.setPref(_kPrefWallpaperBlur, _wallpaperBlur ? '1' : '0');
+    await _db.setPref(_kPrefWallpaperDim, _wallpaperDim.toStringAsFixed(2));
+    await _db.setPref(_kPrefStatusText, _localStatusText);
+    await _persistChatAppearances();
     await _persistUnlockedShop();
 
     for (final p in payload.peers) {
@@ -1597,6 +1660,7 @@ class DrimController extends ChangeNotifier {
         userId: p.userId,
         nickname: p.nickname,
         publicKeyBytes: p.publicKeyBytes,
+        avatarBytes: p.avatarBytes,
         avatarFrameId: p.avatarFrameId,
       );
       if (p.isMutual) await _db.markPeerMutual(p.userId);
@@ -1610,7 +1674,16 @@ class DrimController extends ChangeNotifier {
         name: g.name,
         secretKeyBytes: g.secretKeyBytes,
         creatorId: g.creatorId,
+        keyEpoch: g.keyEpoch,
       );
+      if (g.creatorId != null && g.creatorSignKey != null) {
+        await _db.saveSigningKey(
+          scope: g.groupId,
+          userId: g.creatorId!,
+          publicKey: g.creatorSignKey!,
+          overwrite: true,
+        );
+      }
       if (g.isPinned) await _db.setGroupPinned(g.groupId, pinned: true);
       await _db.upsertGroupMember(
         groupId: g.groupId,
@@ -1618,12 +1691,15 @@ class DrimController extends ChangeNotifier {
         nickname: payload.identity.nickname,
         avatarBytes: _localAvatarBytes,
       );
+      _membersByGroup[g.groupId.toLowerCase()] =
+          await _db.getGroupMembers(g.groupId);
     }
 
     await _refreshLists();
-    if (_bleReceiveEnabled) {
+    if (_bleReceiveEnabled && _permissionsSetupDone) {
       await _startMeshStack(payload.identity);
     }
+    notifyListeners();
     return (peers: payload.peers.length, groups: payload.groups.length);
   }
 
@@ -1875,12 +1951,40 @@ class DrimController extends ChangeNotifier {
 
   /// Irreversibly wipes all local chats, friends, groups, custody packets, prefs, and identity keys.
   Future<void> panicWipe() async {
+    for (final t in _themeShareTimers.values) {
+      t.cancel();
+    }
+    _themeShareTimers.clear();
+    for (final t in _groupAckTimers.values) {
+      t.cancel();
+    }
+    _groupAckTimers.clear();
+
     await stopVoicePlayback();
     _meshStarted = false;
     await _ble.stop();
     await _syncRadio();
     await _db.wipeAllData();
     await _crypto.clearIdentity();
+    _router.clearSeenCache();
+
+    // Remove any stored custom chat wallpaper image files on disk
+    try {
+      final dbDir = Directory(await getDatabasesPath());
+      if (await dbDir.exists()) {
+        await for (final entity in dbDir.list()) {
+          if (entity is File) {
+            final base = p.basename(entity.path);
+            if (base == 'drim_custom_wallpaper.jpg' ||
+                (base.startsWith('drim_wall_') && base.endsWith('.jpg'))) {
+              try {
+                await entity.delete();
+              } catch (_) {}
+            }
+          }
+        }
+      }
+    } catch (_) {}
 
     _identity = null;
     _localAvatarBytes = null;
@@ -1889,6 +1993,12 @@ class DrimController extends ChangeNotifier {
     _activeAvatarFrame = DrimAvatarFrame.none;
     _activeBubbleStyle = DrimBubbleStyle.matteClassic;
     _activeWallpaper = DrimChatWallpaper.pureOled;
+    _wallpaperBlur = false;
+    _wallpaperDim = 0.0;
+    _customWallpaperPath = null;
+    _chatAppearances.clear();
+    _unsentLooks.clear();
+    _lastThemeSendAt.clear();
     _unlockedShopKeys = _defaultFreeShopKeys();
     _biometricLockEnabled = false;
     _permissionsSetupDone = false;
@@ -1921,6 +2031,9 @@ class DrimController extends ChangeNotifier {
     _lastReadSentByConv.clear();
     _groupAcks.clear();
     _pendingGroupAcks.clear();
+    _unackedResendCount.clear();
+    _lastResendAt.clear();
+    _lastKeyNoticeAt.clear();
     _openSos.clear();
     _cancelledMsgIds.clear();
     _lastGroupHelloAt.clear();
@@ -2305,7 +2418,7 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _announceGroupJoin(GroupRoom group) async {
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
+    if (me == null || !_bleReceiveEnabled) return;
     try {
       await _ble.refreshDiscovery();
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -2329,7 +2442,7 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _sendGroupHelloThrottled(GroupRoom group) async {
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
+    if (me == null || !_bleReceiveEnabled) return;
     final key = group.groupId.toLowerCase();
     final last = _lastGroupHelloAt[key];
     if (last != null &&
@@ -2791,10 +2904,20 @@ class DrimController extends ChangeNotifier {
 
   Future<void> deleteFriend(String peerUserId) async {
     final id = peerUserId.toLowerCase();
+    final key = _convKey(id, isGroup: false);
+    _themeShareTimers.remove(key)?.cancel();
+    _unsentLooks.remove(key);
+    _lastThemeSendAt.remove(key);
+    final oldLook = _chatAppearances.remove(key);
+    if (oldLook != null) {
+      await _deleteOldWallpaper(oldLook.customWallpaperPath);
+      await _persistChatAppearances();
+    }
+    _peerStatusById.remove(id);
     await _db.deletePeerAndHistory(id);
-    _messagesByConv.remove(_convKey(id, isGroup: false));
-    _reactionsByConv.remove(_convKey(id, isGroup: false));
-    _lastReadSentByConv.remove(_convKey(id, isGroup: false));
+    _messagesByConv.remove(key);
+    _reactionsByConv.remove(key);
+    _lastReadSentByConv.remove(key);
     await _refreshLists();
   }
 
@@ -2806,13 +2929,22 @@ class DrimController extends ChangeNotifier {
 
   Future<void> _forgetGroup(String groupId) async {
     final id = groupId.toLowerCase();
+    final key = _convKey(id, isGroup: true);
+    _themeShareTimers.remove(key)?.cancel();
+    _unsentLooks.remove(key);
+    _lastThemeSendAt.remove(key);
+    final oldLook = _chatAppearances.remove(key);
+    if (oldLook != null) {
+      await _deleteOldWallpaper(oldLook.customWallpaperPath);
+      await _persistChatAppearances();
+    }
     _groupAcks.remove(id);
     _openSos.removeWhere((_, s) => s.incoming.groupId?.toLowerCase() == id);
-    _messagesByConv.remove(_convKey(id, isGroup: true));
-    _reactionsByConv.remove(_convKey(id, isGroup: true));
+    _messagesByConv.remove(key);
+    _reactionsByConv.remove(key);
     _membersByGroup.remove(id);
     _groupReadCountsByGroup.remove(id);
-    _lastReadSentByConv.remove(_convKey(id, isGroup: true));
+    _lastReadSentByConv.remove(key);
     await _refreshLists();
   }
 
@@ -2890,9 +3022,11 @@ class DrimController extends ChangeNotifier {
       status: ChatMessageStatus.sending,
     );
 
+    final livePeer =
+        findContact(peer.userId) ?? (await _db.getPeerById(peer.userId)) ?? peer;
     await _db.insertMessage(msg);
-    await _reloadConversation(peer.userId, isGroup: false);
-    await _transmitPeerMessage(peer: peer, message: msg);
+    await _reloadConversation(livePeer.userId, isGroup: false);
+    await _transmitPeerMessage(peer: livePeer, message: msg);
   }
 
   Future<void> sendToGroup({
@@ -2937,9 +3071,12 @@ class DrimController extends ChangeNotifier {
       status: ChatMessageStatus.sending,
     );
 
+    final liveGroup = findGroup(group.groupId) ??
+        (await _db.getGroupById(group.groupId)) ??
+        group;
     await _db.insertMessage(msg);
-    await _reloadConversation(group.groupId, isGroup: true);
-    await _transmitGroupMessage(group: group, message: msg);
+    await _reloadConversation(liveGroup.groupId, isGroup: true);
+    await _transmitGroupMessage(group: liveGroup, message: msg);
   }
 
   Future<void> retryMessage(ChatMessage message) async {
@@ -2982,7 +3119,7 @@ class DrimController extends ChangeNotifier {
     await _reloadConversation(message.conversationId, isGroup: message.isGroup);
 
     final me = _identity;
-    if (me == null || !_bleReceiveEnabled || !_sendReadReceiptsEnabled) return;
+    if (me == null || !_bleReceiveEnabled) return;
 
     final env = RichPayloadEnvelope(
       kind: RichMessageKind.unsend,
