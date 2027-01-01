@@ -423,6 +423,16 @@ class _WallpaperMotionPainter extends CustomPainter {
         _paintEmbers(canvas, size);
       case DrimChatWallpaper.cyberGrid:
         _paintNeonRain(canvas, size);
+      case DrimChatWallpaper.jellyfishTide:
+      case DrimChatWallpaper.starlightCamp:
+      case DrimChatWallpaper.origamiSky:
+        _paintAuroraShimmer(canvas, size);
+      case DrimChatWallpaper.lanternAlley:
+      case DrimChatWallpaper.rainyGreenhouse:
+      case DrimChatWallpaper.twilightPier:
+      case DrimChatWallpaper.matchaMorning:
+      case DrimChatWallpaper.velvetDunes:
+        break;
     }
   }
 

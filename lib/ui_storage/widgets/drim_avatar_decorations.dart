@@ -131,7 +131,7 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
                 height: artExtent,
                 child: IgnorePointer(
                   child: Transform.scale(
-                    scale: breath,
+                    scale: frame.pieces.isNotEmpty ? 1.0 : breath,
                     child: Image.asset(
                       assetPath,
                       width: artExtent,
@@ -143,6 +143,15 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
                   ),
                 ),
               ),
+
+              // Independent multi-piece animated charm layers (ears, wings, jellyfish, wisps, clouds)
+              for (final piece in frame.pieces)
+                _buildAnimatedPiece(
+                  piece: piece,
+                  avatarSize: widget.size,
+                  phase: phase,
+                  noMotion: noMotion,
+                ),
 
               // Delicate orbiting sparkles / glints around 3D frame (only on medium+ avatars)
               if (widget.size >= 38)
@@ -209,6 +218,105 @@ class _DrimAvatarFrameRingState extends State<DrimAvatarFrameRing>
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) => buildVisual(c.value),
+    );
+  }
+
+  /// Positions and animates one independent ornament piece around the avatar ring.
+  Widget _buildAnimatedPiece({
+    required DrimFramePieceSpec piece,
+    required double avatarSize,
+    required double phase,
+    required bool noMotion,
+  }) {
+    final pSize = avatarSize * piece.sizeRatio;
+    final t = (phase + piece.phaseOffset) % 1.0;
+    final rad = t * math.pi * 2.0;
+
+    var ox = piece.dx * avatarSize;
+    var oy = piece.dy * avatarSize;
+    var angle = 0.0;
+    var scaleX = 1.0;
+    var scaleY = 1.0;
+    var opacity = 1.0;
+    Alignment pivot = Alignment.center;
+
+    if (!noMotion) {
+      switch (piece.motion) {
+        case DrimFramePieceMotion.earTwitch:
+          // Playful quick double-twitch once per cycle, calm in between.
+          final burst = (t < 0.22)
+              ? math.sin((t / 0.22) * math.pi * 2.0) * 0.17
+              : math.sin(rad) * 0.035;
+          angle = burst * piece.amplitude;
+          pivot = Alignment.bottomCenter;
+        case DrimFramePieceMotion.wingFlapLeft:
+          final flap = math.sin(rad * 2.0);
+          angle = -0.10 + flap * 0.18;
+          scaleX = 0.92 + flap * 0.10;
+          pivot = Alignment.centerRight;
+        case DrimFramePieceMotion.wingFlapRight:
+          final flap = math.sin(rad * 2.0);
+          angle = 0.10 - flap * 0.18;
+          scaleX = 0.92 + flap * 0.10;
+          pivot = Alignment.centerLeft;
+        case DrimFramePieceMotion.bobFloat:
+          oy += math.sin(rad) * (avatarSize * 0.065 * piece.amplitude);
+          ox += math.cos(rad) * (avatarSize * 0.022 * piece.amplitude);
+          angle = math.sin(rad * 0.5) * 0.08 * piece.amplitude;
+        case DrimFramePieceMotion.orbit360:
+          final orbitR = avatarSize * piece.amplitude;
+          ox = math.cos(rad) * orbitR;
+          oy = math.sin(rad) * orbitR;
+          final pulse = 0.92 + 0.14 * math.sin(rad * 3.0);
+          scaleX = pulse;
+          scaleY = pulse;
+        case DrimFramePieceMotion.swayPendulum:
+          angle = math.sin(rad * 2.0) * 0.16 * piece.amplitude;
+          pivot = Alignment.topCenter;
+        case DrimFramePieceMotion.twinkle:
+          final tw = 0.5 + 0.5 * math.sin(rad * 2.0);
+          final sc = 0.86 + tw * 0.24;
+          scaleX = sc;
+          scaleY = sc;
+          opacity = 0.65 + tw * 0.35;
+          oy -= tw * (avatarSize * 0.04);
+      }
+    }
+
+    Widget img = Image.asset(
+      piece.assetPath,
+      width: pSize,
+      height: pSize,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+    );
+
+    if (angle != 0.0) {
+      img = Transform.rotate(
+        angle: angle,
+        alignment: pivot,
+        child: img,
+      );
+    }
+    if (scaleX != 1.0 || scaleY != 1.0) {
+      img = Transform.scale(
+        scaleX: scaleX,
+        scaleY: scaleY,
+        alignment: pivot,
+        child: img,
+      );
+    }
+    if (opacity < 0.99) {
+      img = Opacity(opacity: opacity.clamp(0.0, 1.0), child: img);
+    }
+
+    return Positioned(
+      left: (avatarSize - pSize) / 2 + ox,
+      top: (avatarSize - pSize) / 2 + oy,
+      width: pSize,
+      height: pSize,
+      child: IgnorePointer(child: img),
     );
   }
 }

@@ -19,6 +19,7 @@ import '../../mesh_router/mesh_router_service.dart';
 import '../storage/drim_database.dart';
 import '../storage/models.dart';
 import '../theme/drim_theme.dart';
+import '../widgets/notification_avatar_renderer.dart';
 import 'notification_policy.dart';
 
 /// Per-conversation visual appearance (Theme, Wallpaper, Blur/Dim, Album Photo & Bubble Style).
@@ -3808,6 +3809,18 @@ class DrimController extends ChangeNotifier {
       hidePreviews: _hideNotificationPreviews,
     );
     if (payload == null) return;
+    Uint8List? avatarPng;
+    if (!_hideNotificationPreviews) {
+      final senderContact = findContact(incoming.senderUserId);
+      if (senderContact != null &&
+          senderContact.avatarBytes != null &&
+          senderContact.avatarBytes!.isNotEmpty) {
+        avatarPng = await DrimNotificationAvatarRenderer.renderFramedAvatarPng(
+          avatarBytes: senderContact.avatarBytes,
+          frame: DrimAvatarFrame.fromId(senderContact.avatarFrameId),
+        );
+      }
+    }
     await _ble.nativePlatform.showLocalNotification(
       id: payload.id,
       title: payload.title,
@@ -3815,6 +3828,9 @@ class DrimController extends ChangeNotifier {
       conversationId: payload.conversationId,
       isGroup: payload.isGroup,
       isSos: payload.isSos,
+      avatarPng: avatarPng,
+      senderName: resolvedSenderName,
+      senderId: incoming.senderUserId,
     );
   }
 

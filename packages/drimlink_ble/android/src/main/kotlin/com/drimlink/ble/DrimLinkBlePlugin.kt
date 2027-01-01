@@ -52,8 +52,10 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.drawable.IconCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -1363,6 +1365,9 @@ class DrimLinkBlePlugin :
         val convId = call.argument<String>("conversationId") ?: ""
         val isGroup = call.argument<Boolean>("isGroup") ?: false
         val isSos = call.argument<Boolean>("isSos") ?: false
+        val avatarPng = call.argument<ByteArray>("avatarPng")
+        val senderName = call.argument<String>("senderName") ?: title
+        val senderId = call.argument<String>("senderId") ?: convId
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         if (nm == null) {
@@ -1392,6 +1397,29 @@ class DrimLinkBlePlugin :
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pending)
+
+        if (avatarPng != null && avatarPng.isNotEmpty()) {
+            val bmp = try {
+                BitmapFactory.decodeByteArray(avatarPng, 0, avatarPng.size)
+            } catch (_: Throwable) {
+                null
+            }
+            if (bmp != null) {
+                builder.setLargeIcon(bmp)
+                val sender = Person.Builder()
+                    .setKey(senderId.ifEmpty { id })
+                    .setName(senderName)
+                    .setIcon(IconCompat.createWithBitmap(bmp))
+                    .build()
+                val style = NotificationCompat.MessagingStyle(sender)
+                    .addMessage(body, System.currentTimeMillis(), sender)
+                if (isGroup) {
+                    style.setConversationTitle(title)
+                    style.setGroupConversation(true)
+                }
+                builder.setStyle(style)
+            }
+        }
 
         nm.notify(id.hashCode(), builder.build())
         result.success(true)

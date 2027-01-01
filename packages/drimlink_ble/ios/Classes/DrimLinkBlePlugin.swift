@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import CoreBluetooth
 import UserNotifications
+import Intents
 import Photos
 import CoreImage
 import MultipeerConnectivity
@@ -498,6 +499,9 @@ public class DrimLinkBlePlugin: NSObject,
       let convId = (args["conversationId"] as? String) ?? ""
       let isGroup = (args["isGroup"] as? Bool) ?? false
       let isSos = (args["isSos"] as? Bool) ?? false
+      let senderName = (args["senderName"] as? String) ?? title
+      let senderId = (args["senderId"] as? String) ?? convId
+      let avatarData = (args["avatarPng"] as? FlutterStandardTypedData)?.data
 
       let content = UNMutableNotificationContent()
       content.title = title
@@ -517,7 +521,72 @@ public class DrimLinkBlePlugin: NSObject,
       if isSos {
         AudioServicesPlayAlertSound(kSystemSoundID_Vibrate)
       }
-      let req = UNNotificationRequest(identifier: "dl-\(id)", content: content, trigger: nil)
+
+      var finalContent: UNNotificationContent = content
+      if let imgData = avatarData, !imgData.isEmpty {
+        // Check if this signed bundle carries Apple's Communication Notifications entitlement
+        // (available with paid Apple Developer profiles; absent on free Apple ID Sideloadly).
+        var hasCommEntitlement = false
+        if let provPath = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+           let provBytes = try? Data(contentsOf: URL(fileURLWithPath: provPath)),
+           let provText = String(data: provBytes, encoding: .isoLatin1),
+           provText.contains("com.apple.developer.usernotifications.communication") {
+          hasCommEntitlement = true
+        }
+
+        if !hasCommEntitlement {
+          // On free Apple ID / Sideloadly, attach the framed avatar PNG directly so
+          // the notification banner still displays the friend's circular photo + frame.
+          let tmpUrl = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dl_notif_\(UUID().uuidString).png")
+          if (try? imgData.write(to: tmpUrl, options: .atomic)) != nil,
+             let attachment = try? UNNotificationAttachment(
+               identifier: "avatar",
+               url: tmpUrl,
+               options: [UNNotificationAttachmentOptionsTypeHintKey: "public.png"]
+             ) {
+            content.attachments = [attachment]
+          }
+        }
+
+        if #available(iOS 15.0, *) {
+          let handle = INPersonHandle(value: senderId.isEmpty ? id : senderId, type: .unknown)
+          let avatarImage = INImage(imageData: imgData)
+          let sender = INPerson(
+            personHandle: handle,
+            nameComponents: nil,
+            displayName: senderName,
+            image: avatarImage,
+            contactIdentifier: nil,
+            customIdentifier: senderId.isEmpty ? id : senderId,
+            isMe: false,
+            suggestionType: .none
+          )
+          let intent = INSendMessageIntent(
+            recipients: nil,
+            outgoingMessageType: .outgoingMessageText,
+            content: body,
+            speakableGroupName: isGroup ? INSpeakableString(spokenPhrase: title) : nil,
+            conversationIdentifier: convId.isEmpty ? id : convId,
+            serviceName: "DrimLink",
+            sender: sender,
+            attachments: nil
+          )
+          if isGroup {
+            intent.setImage(avatarImage, forParameterNamed: \.speakableGroupName)
+          } else {
+            intent.setImage(avatarImage, forParameterNamed: \.sender)
+          }
+          let interaction = INInteraction(intent: intent, response: nil)
+          interaction.direction = .incoming
+          interaction.donate(completion: nil)
+          if let updated = try? content.updating(from: intent) {
+            finalContent = updated
+          }
+        }
+      }
+
+      let req = UNNotificationRequest(identifier: "dl-\(id)", content: finalContent, trigger: nil)
       UNUserNotificationCenter.current().add(req) { error in
         DispatchQueue.main.async {
           result(error == nil)

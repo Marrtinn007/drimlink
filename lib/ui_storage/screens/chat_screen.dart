@@ -1449,7 +1449,7 @@ class _ChatScreenState extends State<ChatScreen>
                     ? DrimThemeAtmosphere(
                         finish: finish,
                         reduceMotion: widget.controller.reduceMotion,
-                        intensity: 0.35,
+                        intensity: 0.78,
                       )
                     : DrimChatWallpaperBackdrop(
                         wallpaper: activeWallpaper,

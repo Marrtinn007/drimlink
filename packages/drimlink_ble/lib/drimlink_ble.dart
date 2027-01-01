@@ -319,6 +319,9 @@ class DrimLinkBle {
     String? conversationId,
     bool isGroup = false,
     bool isSos = false,
+    Uint8List? avatarPng,
+    String? senderName,
+    String? senderId,
   }) async {
     try {
       await _methods.invokeMethod<bool>('showLocalNotification', {
@@ -328,6 +331,10 @@ class DrimLinkBle {
         'conversationId': conversationId,
         'isGroup': isGroup,
         'isSos': isSos,
+        if (avatarPng != null && avatarPng.isNotEmpty) 'avatarPng': avatarPng,
+        if (senderName != null && senderName.isNotEmpty)
+          'senderName': senderName,
+        if (senderId != null && senderId.isNotEmpty) 'senderId': senderId,
       });
     } catch (_) {}
   }

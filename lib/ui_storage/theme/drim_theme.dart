@@ -13,6 +13,8 @@ enum DrimAtmosphereKind {
   cyberRain,
   goldDust,
   forestFireflies,
+  jellyfishGlow,
+  matchaPollen,
 }
 
 /// 10 Full Living App Themes unlocked in the Drim Spark Shop.
@@ -47,9 +49,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFF0A84FF),
     accentInk: Color(0xFF06131F),
     accentMuted: Color(0xFF102033),
-    canvasColor: Color(0xFF02060C),
-    surfaceColor: Color(0xFF0F1622),
-    surfaceRaisedColor: Color(0xFF162133),
+    canvasColor: Color(0xFF040B18),
+    surfaceColor: Color(0xFF0E1829),
+    surfaceRaisedColor: Color(0xFF16243B),
     bubbleFill: Color(0xFF0A84FF),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.starlight,
@@ -64,10 +66,10 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFE0F2FE),
     accentInk: Color(0xFF061522),
     accentMuted: Color(0xFF102538),
-    canvasColor: Color(0xFF030711),
-    surfaceColor: Color(0xFF0D1626),
-    surfaceRaisedColor: Color(0xFF152238),
-    bubbleFill: Color(0xFF1D4E7A),
+    canvasColor: Color(0xFF061121),
+    surfaceColor: Color(0xFF0E1B30),
+    surfaceRaisedColor: Color(0xFF162844),
+    bubbleFill: Color(0xFF1D5B8E),
     bubbleInk: Color(0xFFF0F9FF),
     atmosphere: DrimAtmosphereKind.snowfall,
   ),
@@ -81,9 +83,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFF472B6),
     accentInk: Color(0xFF140D04),
     accentMuted: Color(0xFF2B200B),
-    canvasColor: Color(0xFF07050C),
-    surfaceColor: Color(0xFF161120),
-    surfaceRaisedColor: Color(0xFF21192E),
+    canvasColor: Color(0xFF0E0818),
+    surfaceColor: Color(0xFF1A1228),
+    surfaceRaisedColor: Color(0xFF261A38),
     bubbleFill: Color(0xFFD97706),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.newYearFireworks,
@@ -98,9 +100,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFFDA4AF),
     accentInk: Color(0xFF1B0A13),
     accentMuted: Color(0xFF2B1422),
-    canvasColor: Color(0xFF0A050A),
-    surfaceColor: Color(0xFF191019),
-    surfaceRaisedColor: Color(0xFF241724),
+    canvasColor: Color(0xFF140914),
+    surfaceColor: Color(0xFF221222),
+    surfaceRaisedColor: Color(0xFF2E1A2F),
     bubbleFill: Color(0xFFBE185D),
     bubbleInk: Color(0xFFFFF1F2),
     atmosphere: DrimAtmosphereKind.sakuraPetals,
@@ -115,9 +117,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFA78BFA),
     accentInk: Color(0xFF041A13),
     accentMuted: Color(0xFF0E2924),
-    canvasColor: Color(0xFF03090E),
-    surfaceColor: Color(0xFF0D171F),
-    surfaceRaisedColor: Color(0xFF152430),
+    canvasColor: Color(0xFF05111B),
+    surfaceColor: Color(0xFF0D1E2B),
+    surfaceRaisedColor: Color(0xFF152C3D),
     bubbleFill: Color(0xFF0D9488),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.auroraWaves,
@@ -132,9 +134,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFF59E0B),
     accentInk: Color(0xFFFFFFFF),
     accentMuted: Color(0xFF2B1614),
-    canvasColor: Color(0xFF090405),
-    surfaceColor: Color(0xFF190F11),
-    surfaceRaisedColor: Color(0xFF241619),
+    canvasColor: Color(0xFF140709),
+    surfaceColor: Color(0xFF211013),
+    surfaceRaisedColor: Color(0xFF2E171B),
     bubbleFill: Color(0xFFDC2626),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.risingEmbers,
@@ -149,9 +151,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFF22D3EE),
     accentInk: Color(0xFF12081F),
     accentMuted: Color(0xFF231433),
-    canvasColor: Color(0xFF060510),
-    surfaceColor: Color(0xFF141124),
-    surfaceRaisedColor: Color(0xFF1D1833),
+    canvasColor: Color(0xFF0B081D),
+    surfaceColor: Color(0xFF16122E),
+    surfaceRaisedColor: Color(0xFF211B40),
     bubbleFill: Color(0xFF7C3AED),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.cyberRain,
@@ -166,9 +168,9 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFFDE68A),
     accentInk: Color(0xFF0A0A0D),
     accentMuted: Color(0xFF2A1F0C),
-    canvasColor: Color(0xFF090704),
-    surfaceColor: Color(0xFF18140D),
-    surfaceRaisedColor: Color(0xFF231D13),
+    canvasColor: Color(0xFF120E07),
+    surfaceColor: Color(0xFF1F190F),
+    surfaceRaisedColor: Color(0xFF2C2316),
     bubbleFill: Color(0xFFB45309),
     bubbleInk: Color(0xFFFFFBEB),
     atmosphere: DrimAtmosphereKind.goldDust,
@@ -183,12 +185,46 @@ enum DrimFinish {
     secondaryAccent: Color(0xFFFDE047),
     accentInk: Color(0xFF051A13),
     accentMuted: Color(0xFF0E2920),
-    canvasColor: Color(0xFF030A07),
-    surfaceColor: Color(0xFF0D1A14),
-    surfaceRaisedColor: Color(0xFF14261E),
+    canvasColor: Color(0xFF05120C),
+    surfaceColor: Color(0xFF0E2018),
+    surfaceRaisedColor: Color(0xFF162F24),
     bubbleFill: Color(0xFF059669),
     bubbleInk: Color(0xFFFFFFFF),
     atmosphere: DrimAtmosphereKind.forestFireflies,
+  ),
+  bioluminescentTide(
+    id: 'jelly_tide',
+    label: 'Jellyfish Tide',
+    edition: 'Deep Glow',
+    sparkCost: 22,
+    isAnimated: true,
+    accent: Color(0xFF7AE8FF),
+    secondaryAccent: Color(0xFFF0ABFC),
+    accentInk: Color(0xFF061524),
+    accentMuted: Color(0xFF0E263D),
+    canvasColor: Color(0xFF050E22),
+    surfaceColor: Color(0xFF0D1B36),
+    surfaceRaisedColor: Color(0xFF15284C),
+    bubbleFill: Color(0xFF2563EB),
+    bubbleInk: Color(0xFFF0FAFF),
+    atmosphere: DrimAtmosphereKind.jellyfishGlow,
+  ),
+  matchaDusk(
+    id: 'matcha_dusk',
+    label: 'Matcha Dusk',
+    edition: 'Botanical',
+    sparkCost: 20,
+    isAnimated: true,
+    accent: Color(0xFFA7E887),
+    secondaryAccent: Color(0xFFFDE68A),
+    accentInk: Color(0xFF0D1E0B),
+    accentMuted: Color(0xFF1A2B18),
+    canvasColor: Color(0xFF0C140D),
+    surfaceColor: Color(0xFF162218),
+    surfaceRaisedColor: Color(0xFF203023),
+    bubbleFill: Color(0xFF4D7C46),
+    bubbleInk: Color(0xFFF6FBE9),
+    atmosphere: DrimAtmosphereKind.matchaPollen,
   );
 
   final String id;
@@ -312,7 +348,40 @@ enum DrimQrStyle {
   }
 }
 
-/// High-craft 3D Avatar Decoration Frames (real transparent PNG artworks + animated sparkle/glow VFX).
+/// Independent per-piece animation physics for multi-piece animated avatar frames.
+enum DrimFramePieceMotion {
+  earTwitch,
+  wingFlapLeft,
+  wingFlapRight,
+  bobFloat,
+  orbit360,
+  swayPendulum,
+  twinkle,
+}
+
+/// Specification of one independent animated ornament piece attached to a [DrimAvatarFrame].
+/// Offsets [dx], [dy], and [sizeRatio] are relative to the avatar diameter `size`.
+class DrimFramePieceSpec {
+  final String assetPath;
+  final double dx;
+  final double dy;
+  final double sizeRatio;
+  final DrimFramePieceMotion motion;
+  final double phaseOffset;
+  final double amplitude;
+
+  const DrimFramePieceSpec({
+    required this.assetPath,
+    required this.dx,
+    required this.dy,
+    required this.sizeRatio,
+    required this.motion,
+    this.phaseOffset = 0.0,
+    this.amplitude = 1.0,
+  });
+}
+
+/// High-craft 3D & Multi-Piece Animated Avatar Decoration Frames.
 enum DrimAvatarFrame {
   none(
     id: 'none',
@@ -322,6 +391,227 @@ enum DrimAvatarFrame {
     assetPath: null,
     artScale: 1.0,
     colors: [],
+  ),
+  // --- Brand-New Multi-Piece Animated Living Frames ---
+  jellyHalo(
+    id: 'jelly_halo',
+    label: 'Jellyfish Halo',
+    sparkCost: 26,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/parts/jelly_ring.png',
+    artScale: 1.52,
+    colors: [Color(0xFF7AE8FF), Color(0xFFC89BFF), Color(0xFFF5A8E8)],
+    pieces: [
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/jelly_big.png',
+        dx: -0.44,
+        dy: -0.50,
+        sizeRatio: 0.72,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.0,
+        amplitude: 1.1,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/jelly_small.png',
+        dx: 0.44,
+        dy: 0.40,
+        sizeRatio: 0.56,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.48,
+        amplitude: 0.95,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/jelly_bubbles.png',
+        dx: 0.46,
+        dy: -0.42,
+        sizeRatio: 0.48,
+        motion: DrimFramePieceMotion.twinkle,
+        phaseOffset: 0.22,
+      ),
+    ],
+  ),
+  matchaShiba(
+    id: 'matcha_shiba',
+    label: 'Matcha Shiba',
+    sparkCost: 26,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/parts/shiba_ring.png',
+    artScale: 1.52,
+    colors: [Color(0xFFF8C87A), Color(0xFFA7E887), Color(0xFFEF476F)],
+    pieces: [
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/shiba_ear_l.png',
+        dx: -0.40,
+        dy: -0.52,
+        sizeRatio: 0.62,
+        motion: DrimFramePieceMotion.earTwitch,
+        phaseOffset: 0.0,
+        amplitude: 1.0,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/shiba_ear_r.png',
+        dx: 0.40,
+        dy: -0.52,
+        sizeRatio: 0.62,
+        motion: DrimFramePieceMotion.earTwitch,
+        phaseOffset: 0.35,
+        amplitude: -1.0,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/shiba_bell.png',
+        dx: 0.40,
+        dy: 0.44,
+        sizeRatio: 0.52,
+        motion: DrimFramePieceMotion.swayPendulum,
+        phaseOffset: 0.15,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/shiba_leaf.png',
+        dx: -0.44,
+        dy: 0.42,
+        sizeRatio: 0.46,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.6,
+        amplitude: 0.75,
+      ),
+    ],
+  ),
+  lunarMoth(
+    id: 'lunar_moth',
+    label: 'Lunar Moth',
+    sparkCost: 28,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/parts/moth_ring.png',
+    artScale: 1.52,
+    colors: [Color(0xFFC4B5FD), Color(0xFFFDE68A), Color(0xFF818CF8)],
+    pieces: [
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/moth_wing_l.png',
+        dx: -0.58,
+        dy: -0.04,
+        sizeRatio: 0.70,
+        motion: DrimFramePieceMotion.wingFlapLeft,
+        phaseOffset: 0.0,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/moth_wing_r.png',
+        dx: 0.58,
+        dy: -0.04,
+        sizeRatio: 0.70,
+        motion: DrimFramePieceMotion.wingFlapRight,
+        phaseOffset: 0.0,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/moth_moon.png',
+        dx: 0.36,
+        dy: -0.54,
+        sizeRatio: 0.50,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.25,
+        amplitude: 0.85,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/moth_star.png',
+        dx: -0.40,
+        dy: 0.46,
+        sizeRatio: 0.44,
+        motion: DrimFramePieceMotion.twinkle,
+        phaseOffset: 0.5,
+      ),
+    ],
+  ),
+  kitsuneFlame(
+    id: 'kitsune_flame',
+    label: 'Kitsune Flame',
+    sparkCost: 28,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/parts/kitsune_ring.png',
+    artScale: 1.52,
+    colors: [Color(0xFFFF4D6D), Color(0xFF7AE8FF), Color(0xFFFDE68A)],
+    pieces: [
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/kitsune_ear_l.png',
+        dx: -0.38,
+        dy: -0.54,
+        sizeRatio: 0.62,
+        motion: DrimFramePieceMotion.earTwitch,
+        phaseOffset: 0.1,
+        amplitude: 0.9,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/kitsune_ear_r.png',
+        dx: 0.38,
+        dy: -0.54,
+        sizeRatio: 0.62,
+        motion: DrimFramePieceMotion.earTwitch,
+        phaseOffset: 0.55,
+        amplitude: -0.9,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/kitsune_wisp.png',
+        dx: 0.58,
+        dy: 0.0,
+        sizeRatio: 0.42,
+        motion: DrimFramePieceMotion.orbit360,
+        phaseOffset: 0.0,
+        amplitude: 0.60,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/kitsune_charm.png',
+        dx: -0.44,
+        dy: 0.46,
+        sizeRatio: 0.48,
+        motion: DrimFramePieceMotion.swayPendulum,
+        phaseOffset: 0.3,
+      ),
+    ],
+  ),
+  cloudSprout(
+    id: 'cloud_sprout',
+    label: 'Cloud Sprout',
+    sparkCost: 24,
+    isAnimated: true,
+    assetPath: 'assets/shop/frames/parts/cloud_ring.png',
+    artScale: 1.52,
+    colors: [Color(0xFF93E2FF), Color(0xFFC6FF78), Color(0xFFFFD6EC)],
+    pieces: [
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/cloud_sprout.png',
+        dx: 0.0,
+        dy: -0.60,
+        sizeRatio: 0.52,
+        motion: DrimFramePieceMotion.swayPendulum,
+        phaseOffset: 0.0,
+        amplitude: 0.85,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/cloud_l.png',
+        dx: -0.46,
+        dy: 0.40,
+        sizeRatio: 0.62,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.15,
+        amplitude: 0.9,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/cloud_r.png',
+        dx: 0.46,
+        dy: -0.36,
+        sizeRatio: 0.54,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.65,
+        amplitude: 0.8,
+      ),
+      DrimFramePieceSpec(
+        assetPath: 'assets/shop/frames/parts/cloud_drop.png',
+        dx: 0.44,
+        dy: 0.44,
+        sizeRatio: 0.42,
+        motion: DrimFramePieceMotion.bobFloat,
+        phaseOffset: 0.38,
+        amplitude: 1.15,
+      ),
+    ],
   ),
   goldCrown(
     id: 'gold_crown',
@@ -435,6 +725,7 @@ enum DrimAvatarFrame {
   final String? assetPath;
   final double artScale;
   final List<Color> colors;
+  final List<DrimFramePieceSpec> pieces;
 
   String get shopKey => 'frame:$id';
 
@@ -446,10 +737,14 @@ enum DrimAvatarFrame {
     required this.assetPath,
     required this.artScale,
     required this.colors,
+    this.pieces = const [],
   });
 
   /// How far the frame artwork extends past each edge of an avatar of [size].
-  double overflowAt(double size) => size * (artScale - 1) / 2;
+  double overflowAt(double size) {
+    final effectiveScale = pieces.isNotEmpty ? 1.82 : artScale;
+    return size * (effectiveScale - 1) / 2;
+  }
 
   static DrimAvatarFrame fromId(String? raw) {
     for (final f in DrimAvatarFrame.values) {
@@ -552,6 +847,67 @@ enum DrimBubbleStyle {
     textColor: Color(0xFFFFF4E8),
     contentPadding: EdgeInsets.fromLTRB(22, 20, 24, 18),
     previewTint: Color(0xFFF2C252),
+  ),
+  // --- Brand-New Original Cute Sculpted 9-Slice Mascot Bubbles ---
+  shibaToast(
+    id: 'shiba_toast',
+    label: 'Shiba Toast',
+    sparkCost: 22,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_shiba_toast.png',
+    textColor: Color(0xFF3A2210),
+    contentPadding: EdgeInsets.fromLTRB(22, 24, 22, 18),
+    previewTint: Color(0xFFFBE5B8),
+  ),
+  axolotlBlush(
+    id: 'axolotl_blush',
+    label: 'Axolotl Blush',
+    sparkCost: 22,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_axolotl_blush.png',
+    textColor: Color(0xFF4A182D),
+    contentPadding: EdgeInsets.fromLTRB(24, 22, 24, 18),
+    previewTint: Color(0xFFFFDCE8),
+  ),
+  redPandaNap(
+    id: 'red_panda',
+    label: 'Red Panda Nap',
+    sparkCost: 24,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_red_panda.png',
+    textColor: Color(0xFF3E1C0E),
+    contentPadding: EdgeInsets.fromLTRB(22, 24, 24, 18),
+    previewTint: Color(0xFFFCE8D5),
+  ),
+  bobaGhost(
+    id: 'boba_ghost',
+    label: 'Boba Ghost',
+    sparkCost: 20,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_boba_ghost.png',
+    textColor: Color(0xFF362519),
+    contentPadding: EdgeInsets.fromLTRB(22, 24, 22, 18),
+    previewTint: Color(0xFFF7EFE2),
+  ),
+  spaceWhale(
+    id: 'space_whale',
+    label: 'Space Whale',
+    sparkCost: 24,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_space_whale.png',
+    textColor: Color(0xFFF0F6FF),
+    contentPadding: EdgeInsets.fromLTRB(22, 22, 22, 18),
+    previewTint: Color(0xFF1D2654),
+  ),
+  matchaBear(
+    id: 'matcha_bear',
+    label: 'Matcha Bear',
+    sparkCost: 22,
+    isAnimated: false,
+    bubbleAsset: 'assets/shop/bubbles/bubble_matcha_bear.png',
+    textColor: Color(0xFF213C1E),
+    contentPadding: EdgeInsets.fromLTRB(22, 24, 22, 18),
+    previewTint: Color(0xFFD7ECC9),
   );
 
   final String id;
@@ -649,6 +1005,71 @@ enum DrimChatWallpaper {
     isAnimated: false,
     assetPath: null,
     swatch: Color(0xFF1F2B1A),
+  ),
+  // --- Brand-New Original Studio Illustrated Chat Wallpapers ---
+  lanternAlley(
+    id: 'lantern_alley',
+    label: 'Lantern Alley',
+    sparkCost: 20,
+    isAnimated: false,
+    assetPath: 'assets/shop/wallpapers/wall_midnight_ramen.jpg',
+    swatch: Color(0xFF2A181D),
+  ),
+  rainyGreenhouse(
+    id: 'rainy_greenhouse',
+    label: 'Rainy Greenhouse',
+    sparkCost: 20,
+    isAnimated: false,
+    assetPath: 'assets/shop/wallpapers/wall_glass_greenhouse.jpg',
+    swatch: Color(0xFF8FB09C),
+  ),
+  jellyfishTide(
+    id: 'jellyfish_tide',
+    label: 'Jellyfish Tide',
+    sparkCost: 22,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_jellyfish_tide.jpg',
+    swatch: Color(0xFF0A1B3A),
+  ),
+  twilightPier(
+    id: 'twilight_pier',
+    label: 'Twilight Pier',
+    sparkCost: 20,
+    isAnimated: false,
+    assetPath: 'assets/shop/wallpapers/wall_peach_sunset_pier.jpg',
+    swatch: Color(0xFFB77B8E),
+  ),
+  origamiSky(
+    id: 'origami_sky',
+    label: 'Origami Sky',
+    sparkCost: 18,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_paper_planes.jpg',
+    swatch: Color(0xFF8EA7E5),
+  ),
+  matchaMorning(
+    id: 'matcha_morning',
+    label: 'Matcha Morning',
+    sparkCost: 18,
+    isAnimated: false,
+    assetPath: 'assets/shop/wallpapers/wall_mochi_bakery.jpg',
+    swatch: Color(0xFFD9C3A8),
+  ),
+  starlightCamp(
+    id: 'starlight_camp',
+    label: 'Starlight Camp',
+    sparkCost: 22,
+    isAnimated: true,
+    assetPath: 'assets/shop/wallpapers/wall_starlight_camp.jpg',
+    swatch: Color(0xFF0E1A3B),
+  ),
+  velvetDunes(
+    id: 'velvet_dunes',
+    label: 'Velvet Dunes',
+    sparkCost: 18,
+    isAnimated: false,
+    assetPath: 'assets/shop/wallpapers/wall_terracotta_dunes.jpg',
+    swatch: Color(0xFFA85D63),
   );
 
   final String id;

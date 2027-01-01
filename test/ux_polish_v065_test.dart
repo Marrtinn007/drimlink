@@ -8,8 +8,10 @@ import 'package:drimlink/ui_storage/screens/spark_shop_screen.dart';
 import 'package:drimlink/ui_storage/storage/models.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
 import 'package:drimlink/ui_storage/widgets/chat_theme_sheet.dart';
+import 'package:drimlink/ui_storage/widgets/drim_chat_cosmetics.dart';
 import 'package:drimlink/ui_storage/widgets/drim_chat_route.dart';
 import 'package:drimlink/ui_storage/widgets/drim_primitives.dart';
+import 'package:drimlink/ui_storage/widgets/notification_avatar_renderer.dart';
 import 'package:drimlink/ui_storage/widgets/spark_confirm_dialog.dart';
 
 ChatMessage _msg({
@@ -380,6 +382,82 @@ void main() {
       expect(find.text('ธีมแชท'), findsOneWidget);
       expect(find.text('พื้นหลัง'), findsOneWidget);
       expect(find.text('กรอบข้อความ'), findsNothing);
+    });
+  });
+
+  group('v0.7.0 Studio Art Pack & Rich Notification Avatar', () {
+    testWidgets('Multi-piece animated frames and stretchy 9-slice mascot bubbles render cleanly', (
+      tester,
+    ) async {
+      final multiPieceFrames =
+          DrimAvatarFrame.values.where((f) => f.pieces.isNotEmpty).toList();
+      expect(multiPieceFrames.length, greaterThanOrEqualTo(5));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  Wrap(
+                    spacing: 24,
+                    runSpacing: 24,
+                    children: [
+                      for (final frame in multiPieceFrames)
+                        DrimAvatar(
+                          label: 'Daly',
+                          size: 56,
+                          finish: DrimFinish.bioluminescentTide,
+                          frame: frame,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // Test both tiny 1-word AND tall multi-line stretch on new mascot bubbles
+                  for (final style in [
+                    DrimBubbleStyle.shibaToast,
+                    DrimBubbleStyle.axolotlBlush,
+                    DrimBubbleStyle.redPandaNap,
+                    DrimBubbleStyle.bobaGhost,
+                    DrimBubbleStyle.spaceWhale,
+                    DrimBubbleStyle.matchaBear,
+                  ]) ...[
+                    DrimBubbleDecorator(
+                      style: style,
+                      finish: DrimFinish.voltField,
+                      borderRadius: BorderRadius.circular(18),
+                      maxWidth: 260,
+                      reduceMotion: false,
+                      builder: (c) => Text('555', style: TextStyle(color: c)),
+                    ),
+                    DrimBubbleDecorator(
+                      style: style,
+                      finish: DrimFinish.voltField,
+                      borderRadius: BorderRadius.circular(18),
+                      maxWidth: 260,
+                      reduceMotion: false,
+                      builder: (c) => Text(
+                        'ข้อความยาวหลายบรรทัดเพื่อทดสอบการยืดทั้งแนวนอนและแนวตั้งแบบไม่แตกและไม่เบี้ยวเลยครับ',
+                        style: TextStyle(color: c),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(find.byType(DrimAvatar), findsNWidgets(multiPieceFrames.length));
+    });
+
+    test('Notification avatar renderer returns null when sender has no photo', () async {
+      final resNull = await DrimNotificationAvatarRenderer.renderFramedAvatarPng(
+        avatarBytes: null,
+        frame: DrimAvatarFrame.jellyHalo,
+      );
+      expect(resNull, isNull);
     });
   });
 }

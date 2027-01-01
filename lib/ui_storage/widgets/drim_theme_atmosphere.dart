@@ -116,17 +116,35 @@ class _ThemeAtmospherePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Base theme canvas fill
+    // 1. Rich vertical velvet atmospheric canvas gradient (upgraded so every theme is unmistakably distinct)
+    final topTint = Color.lerp(
+          finish.canvasColor,
+          finish.accent,
+          (compact ? 0.14 : 0.10) * intensity,
+        ) ??
+        finish.canvasColor;
+    final botTint = Color.lerp(
+          finish.canvasColor,
+          finish.secondaryAccent,
+          (compact ? 0.10 : 0.07) * intensity,
+        ) ??
+        finish.canvasColor;
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = finish.canvasColor,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [topTint, finish.canvasColor, botTint],
+          stops: const [0.0, 0.52, 1.0],
+        ).createShader(Offset.zero & size),
     );
 
     // 2. Signature atmospheric top-right & bottom-left soft OLED horizon glow
-    final glowR = size.shortestSide * (compact ? 1.05 : 0.92);
+    final glowR = size.shortestSide * (compact ? 1.10 : 0.96);
     final topGlow = Offset(
-      size.width * (0.84 + math.sin(phase * math.pi * 2.0) * 0.05),
-      size.height * (compact ? 0.14 : 0.06),
+      size.width * (0.82 + math.sin(phase * math.pi * 2.0) * 0.06),
+      size.height * (compact ? 0.16 : 0.10),
     );
     canvas.drawCircle(
       topGlow,
@@ -134,9 +152,9 @@ class _ThemeAtmospherePainter extends CustomPainter {
       Paint()
         ..shader = RadialGradient(
           colors: [
-            finish.accent.withAlpha((34 * intensity).round().clamp(0, 80)),
+            finish.accent.withAlpha((52 * intensity).round().clamp(0, 96)),
             finish.secondaryAccent
-                .withAlpha((16 * intensity).round().clamp(0, 48)),
+                .withAlpha((24 * intensity).round().clamp(0, 58)),
             Colors.transparent,
           ],
           stops: const [0.0, 0.45, 1.0],
@@ -144,23 +162,23 @@ class _ThemeAtmospherePainter extends CustomPainter {
     );
 
     final botGlow = Offset(
-      size.width * 0.16,
-      size.height * (compact ? 0.92 : 0.88),
+      size.width * 0.18,
+      size.height * (compact ? 0.90 : 0.86),
     );
     canvas.drawCircle(
       botGlow,
-      glowR * 0.85,
+      glowR * 0.88,
       Paint()
         ..shader = RadialGradient(
           colors: [
             finish.secondaryAccent
-                .withAlpha((24 * intensity).round().clamp(0, 60)),
+                .withAlpha((36 * intensity).round().clamp(0, 72)),
             Colors.transparent,
           ],
-        ).createShader(Rect.fromCircle(center: botGlow, radius: glowR * 0.85)),
+        ).createShader(Rect.fromCircle(center: botGlow, radius: glowR * 0.88)),
     );
 
-    // 3. Theme-specific living particles & delicate corner ornaments
+    // 3. Theme-specific living particles, silhouettes & delicate ornaments
     switch (finish.atmosphere) {
       case DrimAtmosphereKind.horizonGlow:
         break;
@@ -182,6 +200,10 @@ class _ThemeAtmospherePainter extends CustomPainter {
         _paintGoldDust(canvas, size);
       case DrimAtmosphereKind.forestFireflies:
         _paintForestFireflies(canvas, size);
+      case DrimAtmosphereKind.jellyfishGlow:
+        _paintJellyfishGlow(canvas, size);
+      case DrimAtmosphereKind.matchaPollen:
+        _paintMatchaPollen(canvas, size);
     }
   }
 
@@ -368,7 +390,32 @@ class _ThemeAtmospherePainter extends CustomPainter {
   }
 
   void _paintSakuraPetals(Canvas canvas, Size size) {
-    final count = compact ? 10 : 22;
+    // Soft glowing crescent moon behind upper-right drifting petals
+    final moonPos = Offset(size.width * 0.82, size.height * (compact ? 0.24 : 0.18));
+    final moonR = compact ? 13.0 : 28.0;
+    canvas.drawCircle(
+      moonPos,
+      moonR * 2.4,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFBCFE8).withAlpha((54 * intensity).round().clamp(0, 90)),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: moonPos, radius: moonR * 2.4)),
+    );
+    canvas.drawCircle(
+      moonPos,
+      moonR,
+      Paint()..color = const Color(0xFFFFF1F2).withAlpha((110 * intensity).round().clamp(0, 150)),
+    );
+    canvas.drawCircle(
+      moonPos.translate(moonR * 0.34, -moonR * 0.14),
+      moonR * 0.88,
+      Paint()..color = finish.canvasColor,
+    );
+
+    final count = compact ? 10 : 24;
     for (var i = 0; i < count; i++) {
       final seed = (i * 0.531) % 1.0;
       final progress = (seed + phase * (0.9 + (i % 3) * 0.3)) % 1.0;
@@ -447,6 +494,31 @@ class _ThemeAtmospherePainter extends CustomPainter {
   }
 
   void _paintRisingEmbers(Canvas canvas, Size size) {
+    // Signature glowing solar eclipse corona ring in upper center-right
+    final ec = Offset(size.width * 0.76, size.height * (compact ? 0.26 : 0.20));
+    final er = compact ? 14.0 : 34.0;
+    canvas.drawCircle(
+      ec,
+      er * 2.2,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFF5A47).withAlpha((62 * intensity).round().clamp(0, 95)),
+            const Color(0xFFF59E0B).withAlpha((24 * intensity).round().clamp(0, 48)),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: ec, radius: er * 2.2)),
+    );
+    canvas.drawCircle(ec, er, Paint()..color = finish.canvasColor);
+    canvas.drawCircle(
+      ec,
+      er,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = compact ? 1.5 : 2.2
+        ..color = const Color(0xFFFF785A).withAlpha((140 * intensity).round().clamp(0, 185)),
+    );
+
     final count = compact ? 12 : 24;
     for (var i = 0; i < count; i++) {
       final seed = (i * 0.413) % 1.0;
@@ -552,18 +624,92 @@ class _ThemeAtmospherePainter extends CustomPainter {
     }
   }
 
+  void _paintJellyfishGlow(Canvas canvas, Size size) {
+    // Luminous drifting ocean orbs & rising bioluminescent pearls
+    final count = compact ? 10 : 22;
+    for (var i = 0; i < count; i++) {
+      final seed = (i * 0.437) % 1.0;
+      final t = (seed + phase * (0.65 + (i % 3) * 0.25)) % 1.0;
+      final y = size.height * (1.0 - t);
+      final x = (((i * 79.3) % 100.0) / 100.0 * size.width) +
+          math.sin(t * math.pi * 4.0 + i) * (compact ? 8 : 20);
+      final pulse = 0.4 + 0.6 * math.sin(phase * math.pi * 4.0 + i * 1.7);
+      final r = (compact ? 3.2 : 7.5) * (0.6 + (i % 3) * 0.35);
+      final col = i.isEven ? const Color(0xFF7AE8FF) : const Color(0xFFF0ABFC);
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              col.withAlpha((145 * pulse * intensity).round().clamp(0, 195)),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(x, y), radius: r)),
+      );
+    }
+  }
+
+  void _paintMatchaPollen(Canvas canvas, Size size) {
+    // Calm floating botanical matcha & warm sunlit pollen motes
+    final count = compact ? 10 : 20;
+    for (var i = 0; i < count; i++) {
+      final bx = ((i * 63.7) % 100.0) / 100.0 * size.width;
+      final by = ((i * 39.1 + 10) % 90.0) / 100.0 * size.height;
+      final x = bx + math.sin(phase * math.pi * 2.0 + i * 1.3) * (compact ? 7 : 18);
+      final y = by + math.cos(phase * math.pi * 2.0 + i * 1.7) * (compact ? 5 : 14);
+      final pulse = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase * math.pi * 4.0 + i));
+      final r = (compact ? 3.0 : 5.8) * pulse;
+      final col = i % 3 == 0 ? const Color(0xFFFDE68A) : const Color(0xFFA7E887);
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              col.withAlpha((130 * pulse * intensity).round().clamp(0, 185)),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(x, y), radius: r)),
+      );
+    }
+  }
+
   void _paintStarlight(Canvas canvas, Size size, {int? maxCount}) {
-    final count = maxCount ?? (compact ? 14 : 28);
+    final count = maxCount ?? (compact ? 14 : 30);
     for (var i = 0; i < count; i++) {
       final x = ((i * 97.3 + 11) % 100.0) / 100.0 * size.width;
       final y = ((i * 53.7 + 7) % 100.0) / 100.0 * size.height;
       final tw = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase * math.pi * 4.0 + i * 1.8));
-      final al = (tw * 125 * intensity).round().clamp(16, 175);
+      final al = (tw * 145 * intensity).round().clamp(18, 195);
       canvas.drawCircle(
         Offset(x, y),
-        (i % 4 == 0 ? 1.7 : 1.0),
+        (i % 4 == 0 ? 1.8 : 1.0),
         Paint()..color = const Color(0xFFE0F2FE).withAlpha(al),
       );
+    }
+    // Delicate periodic shooting star in full-screen view
+    if (!compact && maxCount == null) {
+      final st = (phase * 2.0) % 1.0;
+      if (st < 0.18) {
+        final p = st / 0.18;
+        final sx = size.width * (0.88 - p * 0.42);
+        final sy = size.height * (0.12 + p * 0.18);
+        final fade = math.sin(p * math.pi);
+        canvas.drawLine(
+          Offset(sx, sy),
+          Offset(sx + 48, sy - 21),
+          Paint()
+            ..strokeWidth = 1.6
+            ..strokeCap = StrokeCap.round
+            ..shader = LinearGradient(
+              colors: [
+                const Color(0xFFE0F2FE).withAlpha((180 * fade * intensity).round()),
+                Colors.transparent,
+              ],
+            ).createShader(Rect.fromPoints(Offset(sx, sy), Offset(sx + 48, sy - 21))),
+        );
+      }
     }
   }
 

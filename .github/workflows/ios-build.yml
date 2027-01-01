@@ -118,6 +118,10 @@ jobs:
           if "_drimlink._tcp" not in services:
               services.append("_drimlink._tcp")
           data["NSBonjourServices"] = services
+          activities = list(data.get("NSUserActivityTypes", []))
+          if "INSendMessageIntent" not in activities:
+              activities.append("INSendMessageIntent")
+          data["NSUserActivityTypes"] = activities
           with plist_path.open("wb") as f:
               plistlib.dump(data, f)
           PY_BONJOUR
