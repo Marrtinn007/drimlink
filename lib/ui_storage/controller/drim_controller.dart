@@ -400,6 +400,7 @@ class DrimController extends ChangeNotifier {
     if (saved.rev == 0) {
       return saved.copyWith(
         wallpaper: _activeWallpaper,
+        bubbleStyle: _activeBubbleStyle,
         wallpaperBlur: _wallpaperBlur,
         wallpaperDim: defaultDim,
         customWallpaperPath: _customWallpaperPath,
@@ -407,7 +408,7 @@ class DrimController extends ChangeNotifier {
             _customWallpaperPath == null || _customWallpaperPath!.isEmpty,
       );
     }
-    return saved;
+    return saved.copyWith(bubbleStyle: _activeBubbleStyle);
   }
   Set<String> get unlockedShopKeys => Set.unmodifiable(_unlockedShopKeys);
   bool get biometricLockEnabled => _biometricLockEnabled;
@@ -1041,6 +1042,23 @@ class DrimController extends ChangeNotifier {
 
   Future<void> selectFinish(DrimFinish finish) async {
     await unlockOrEquipFinish(finish);
+  }
+
+  /// Unlocks a Spark Shop item into the user's wardrobe without immediately
+  /// overwriting any room or global setting (used for Chat Themes & Wallpapers
+  /// before choosing which chat to apply them to).
+  Future<bool> unlockShopItem({
+    required String shopKey,
+    required int cost,
+  }) async {
+    if (cost <= 0 || _unlockedShopKeys.contains(shopKey)) return true;
+    if (_sparkBalance < cost) return false;
+    _sparkBalance -= cost;
+    _unlockedShopKeys.add(shopKey);
+    notifyListeners();
+    await _db.setPref(_kPrefSparks, '$_sparkBalance');
+    await _persistUnlockedShop();
+    return true;
   }
 
   Future<bool> unlockOrEquipFinish(DrimFinish finish) async {
@@ -3031,11 +3049,10 @@ class DrimController extends ChangeNotifier {
     if (me == null) return;
     _openSos.remove(replyToMsgId?.toLowerCase());
 
-    // Permanently stamp the exact bubble style active at send time on this message.
+    // Permanently stamp the user's personal bubble style active at send time.
     // Changing bubble styles later NEVER alters earlier messages!
     // (Over BLE, 'classic' is still omitted automatically = 0 extra bytes.)
-    final chatBubble = appearanceForChat(peer.userId, isGroup: false).bubbleStyle;
-    final bubbleId = chatBubble.id;
+    final bubbleId = _activeBubbleStyle.id;
 
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),
@@ -3081,10 +3098,8 @@ class DrimController extends ChangeNotifier {
     if (me == null) return;
     _openSos.remove(replyToMsgId?.toLowerCase());
 
-    // Permanently stamp the exact bubble style active at send time on this message.
-    final chatBubble =
-        appearanceForChat(group.groupId, isGroup: true).bubbleStyle;
-    final bubbleId = chatBubble.id;
+    // Permanently stamp the user's personal bubble style active at send time.
+    final bubbleId = _activeBubbleStyle.id;
 
     final msg = ChatMessage(
       msgId: ByteCodec.toHex(MeshPacket.generateRandomMsgId()),

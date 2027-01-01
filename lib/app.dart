@@ -372,7 +372,7 @@ class _DrimLinkAppState extends State<DrimLinkApp> with WidgetsBindingObserver {
         return SparkShopScreen(
           key: const ValueKey('tour_shop_walls'),
           controller: _controller,
-          initialCategory: 2,
+          initialCategory: 4,
         );
       case 'real_ios_13_shop_themes':
         return ChatScreen(

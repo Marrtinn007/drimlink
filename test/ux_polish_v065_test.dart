@@ -4,8 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:drimlink/ui_storage/controller/drim_controller.dart';
 import 'package:drimlink/ui_storage/l10n/drim_l10n.dart';
+import 'package:drimlink/ui_storage/screens/spark_shop_screen.dart';
 import 'package:drimlink/ui_storage/storage/models.dart';
 import 'package:drimlink/ui_storage/theme/drim_theme.dart';
+import 'package:drimlink/ui_storage/widgets/chat_theme_sheet.dart';
 import 'package:drimlink/ui_storage/widgets/drim_chat_route.dart';
 import 'package:drimlink/ui_storage/widgets/drim_primitives.dart';
 import 'package:drimlink/ui_storage/widgets/spark_confirm_dialog.dart';
@@ -295,6 +297,89 @@ void main() {
       await tester.tap(find.text('ยืนยันแลก (20 ⚡)'));
       await tester.pumpAndSettle();
       expect(lastResult, isTrue);
+    });
+  });
+
+  group('2-Zone Cosmetics architecture (Me vs This Chat)', () {
+    testWidgets('SparkShopScreen shows all 5 categories with clear Me vs Chat room zone hints', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(600, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final ctrl = DrimController();
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('th'),
+          supportedLocales: const [Locale('en'), Locale('th')],
+          localizationsDelegates: const [
+            DrimL10n.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: SparkShopScreen(controller: ctrl, initialCategory: 0),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Personal zone (Frames)
+      expect(find.text('ตัวคุณ'), findsOneWidget);
+      expect(find.text('กรอบโปรไฟล์'), findsOneWidget);
+      expect(find.text('กรอบข้อความ'), findsOneWidget);
+      expect(find.text('การ์ด QR'), findsOneWidget);
+
+      // Switch to Themes tab -> Room zone badge + Use in chat chip
+      await tester.drag(find.byType(ListView).first, const Offset(-200, 0));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('ธีมแชท'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('ห้องแชท'), findsOneWidget);
+      expect(find.text('ใช้ในแชท'), findsWidgets);
+    });
+
+    testWidgets('ChatThemeSheet shows only 2 room tabs (Theme & Wallpaper, no duplicate Bubble tab)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(600, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final ctrl = DrimController();
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('th'),
+          supportedLocales: const [Locale('en'), Locale('th')],
+          localizationsDelegates: const [
+            DrimL10n.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TextButton(
+                onPressed: () => showChatThemeSheet(
+                  ctx,
+                  controller: ctrl,
+                  conversationId: 'peer_1',
+                  isGroup: false,
+                  chatTitle: 'Mint',
+                ),
+                child: const Text('OPEN_SHEET'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('OPEN_SHEET'));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('ธีมแชท'), findsOneWidget);
+      expect(find.text('พื้นหลัง'), findsOneWidget);
+      expect(find.text('กรอบข้อความ'), findsNothing);
     });
   });
 }

@@ -58,7 +58,7 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
   @override
   void initState() {
     super.initState();
-    _tab = widget.initialTab.clamp(0, 2);
+    _tab = widget.initialTab.clamp(0, 1);
   }
 
   void _toast(String msg) {
@@ -140,7 +140,6 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
         final tabs = [
           l10n.isThai ? 'ธีมแชท' : 'Theme',
           l10n.isThai ? 'พื้นหลัง' : 'Wallpaper',
-          l10n.isThai ? 'กรอบข้อความ' : 'Bubble',
         ];
 
         return Container(
@@ -185,14 +184,10 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            _tab == 2
-                                ? (l10n.isThai
-                                    ? 'กรอบข้อความของคุณ คนอื่นใช้ของตัวเอง'
-                                    : 'Your bubble. Others keep their own')
-                                : (l10n.isThai
-                                    ? 'ทุกคนในห้องนี้เห็นเหมือนกัน'
-                                    : 'Everyone in this chat sees this'),
-                            maxLines: 1,
+                            l10n.isThai
+                                ? 'ทุกคนในห้องนี้เห็นเหมือนกัน · กรอบข้อความปรับที่ร้านค้า Spark'
+                                : 'Everyone in this chat sees this · Your bubble lives in Spark Shop',
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
@@ -292,11 +287,9 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
               Flexible(
                 child: SingleChildScrollView(
                   padding: EdgeInsets.fromLTRB(18, 0, 18, bottomPad + 20),
-                  child: switch (_tab) {
-                    0 => _buildThemesGrid(appearance, l10n),
-                    1 => _buildWallpapersTab(appearance, l10n),
-                    _ => _buildBubblesTab(appearance, l10n),
-                  },
+                  child: _tab == 0
+                      ? _buildThemesGrid(appearance, l10n)
+                      : _buildWallpapersTab(appearance, l10n),
                 ),
               ),
             ],
@@ -528,59 +521,6 @@ class _ChatThemeSheetBodyState extends State<_ChatThemeSheetBody> {
       ],
     );
   }
-
-  Widget _buildBubblesTab(ChatAppearance appearance, DrimL10n l10n) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10, left: 2),
-          child: Text(
-            l10n.isThai
-                ? 'มีผลเฉพาะข้อความใหม่ที่ส่งหลังจากนี้ ข้อความเก่าจะคงลายเดิมไว้ (ส่งแค่รหัสลาย ~14 ไบต์ ไม่ส่งภาพ)'
-                : 'Applies to new messages only — earlier bubbles stay as sent (~14B ID, zero image data)',
-            style: const TextStyle(
-              fontSize: 12,
-              color: DrimColors.inkMuted,
-            ),
-          ),
-        ),
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: 2,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 0.96,
-          children: [
-            for (final style in DrimBubbleStyle.values)
-              _SheetBubbleTile(
-                style: style,
-                finish: appearance.finish,
-                equipped: appearance.bubbleStyle == style,
-                unlocked: style.sparkCost == 0 ||
-                    widget.controller.isShopItemUnlocked(style.shopKey),
-                reduceMotion: widget.controller.reduceMotion,
-                l10n: l10n,
-                onTap: () => _applyItem(
-                  alreadyUnlocked: style.sparkCost == 0 ||
-                      widget.controller.isShopItemUnlocked(style.shopKey),
-                  cost: style.sparkCost,
-                  action: () => widget.controller.unlockOrEquipChatBubble(
-                    conversationId: widget.conversationId,
-                    isGroup: widget.isGroup,
-                    style: style,
-                  ),
-                  label: style.label,
-                  finish: appearance.finish,
-                  l10n: l10n,
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
 }
 
 class _SheetThemeTile extends StatelessWidget {
@@ -778,99 +718,6 @@ class _SheetWallpaperTile extends StatelessWidget {
                 else if (!unlocked)
                   Text(
                     '${wallpaper.sparkCost}⚡',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: DrimColors.inkSecondary,
-                      fontFeatures: DrimType.tabular,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetBubbleTile extends StatelessWidget {
-  final DrimBubbleStyle style;
-  final DrimFinish finish;
-  final bool equipped;
-  final bool unlocked;
-  final bool reduceMotion;
-  final DrimL10n l10n;
-  final VoidCallback onTap;
-
-  const _SheetBubbleTile({
-    required this.style,
-    required this.finish,
-    required this.equipped,
-    required this.unlocked,
-    required this.reduceMotion,
-    required this.l10n,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: DrimTokens.microFast,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: DrimColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: equipped ? finish.accent : DrimColors.hairline,
-            width: equipped ? 1.6 : 0.8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Spacer(),
-            Center(
-              child: DrimBubbleDecorator(
-                style: style,
-                finish: finish,
-                borderRadius: BorderRadius.circular(18),
-                maxWidth: 140,
-                reduceMotion: reduceMotion,
-                builder: (c) => Text(
-                  l10n.finishPreviewOutgoing,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: c,
-                  ),
-                ),
-              ),
-            ),
-            const Spacer(),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    style.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: DrimColors.inkPrimary,
-                    ),
-                  ),
-                ),
-                if (equipped)
-                  Icon(Icons.check_circle_rounded, size: 15, color: finish.accent)
-                else if (!unlocked)
-                  Text(
-                    '${style.sparkCost}⚡',
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,

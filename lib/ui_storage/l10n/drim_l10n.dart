@@ -707,7 +707,7 @@ class DrimL10n {
   // Drim Spark Shop
   String get sparkShopTitle => t('Spark Shop', 'ร้านค้า Drim Spark');
   String get sparkShopCta => t('Shop', 'ร้านค้า');
-  String get sparkShopTabThemes => t('Themes', 'ธีมสี');
+  String get sparkShopTabThemes => t('Themes', 'ธีมแชท');
   String get sparkShopTabQr => t('QR Cards', 'การ์ด QR');
   String get sparkShopTabFrames => t('Frames', 'กรอบโปรไฟล์');
   String get sparkShopTabBubbles => t('Bubbles', 'กรอบข้อความ');
@@ -716,6 +716,42 @@ class DrimL10n {
   String get sparkFree => t('Free', 'ฟรี');
   String get sparkEquipped => t('Equipped', 'ใช้งานอยู่');
   String get sparkOwned => t('Owned', 'มีแล้ว');
+  String get sparkUseInChat => t('Use in chat', 'ใช้ในแชท');
+  String get sparkZoneMeBadge => t('Your style', 'ตัวคุณ');
+  String get sparkZoneChatBadge => t('Chat room', 'ห้องแชท');
+  String get sparkHintFrames => t(
+        'Friends see your profile frame everywhere in DrimLink',
+        'เพื่อนเห็นกรอบโปรไฟล์นี้ของคุณทุกที่ในแอป',
+      );
+  String get sparkHintBubbles => t(
+        'Shown on your new messages in every chat — stays visible on any theme',
+        'ติดไปกับทุกข้อความใหม่ที่คุณส่ง ไม่หายเวลาเปลี่ยนธีมแชท',
+      );
+  String get sparkHintQr => t(
+        'Shown on your QR pass when pairing or sharing with friends',
+        'แสดงบนบัตร QR ตอนเปิดให้เพื่อนสแกนหรือแชร์รูป QR',
+      );
+  String get sparkHintThemes => t(
+        'Unlock once, apply to any chat — everyone in that room sees it',
+        'ปลดล็อกครั้งเดียว แตะเลือกห้องที่จะใช้ (เห็นเหมือนกันทั้งห้อง)',
+      );
+  String get sparkHintWallpapers => t(
+        'Unlock once, apply to any chat — adjust blur or album photo inside chat',
+        'ปลดล็อกครั้งเดียว แตะเลือกห้องที่จะใช้ (ปรับเบลอ/รูปอัลบั้มได้ในแชท)',
+      );
+  String sparkApplySheetTitle(String label) =>
+      isThai ? 'เลือกห้องที่จะใช้ "$label"' : 'Apply "$label" to a chat';
+  String get sparkApplySheetSub => t(
+        'Everyone in the selected chat will see this look.',
+        'ทุกคนในห้องแชทที่เลือกจะเห็นหน้าตานี้เหมือนกัน',
+      );
+  String get sparkApplyNoChats => t(
+        'No chats yet — add a friend first, then long-press inside any chat to apply.',
+        'ยังไม่มีห้องแชท — เพิ่มเพื่อนก่อน แล้วกดค้างในห้องแชทเพื่อใช้งานได้เลย',
+      );
+  String sparkAppliedToChatToast(String item, String chat) => isThai
+      ? 'เปลี่ยน "$item" ให้ห้อง $chat แล้ว'
+      : 'Applied "$item" to $chat';
   String sparkUnlockFor(int cost) =>
       isThai ? 'แลก $cost Spark' : 'Unlock · $cost Spark';
   String get sparkConfirmTitle =>
