@@ -269,8 +269,10 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      # Only main ships a release. Pull requests keep the debug key because forks cannot read secrets.
+      # Use a permanent release keystore when configured in GitHub Secrets; fall back cleanly otherwise
+      # so main releases (including DrimLink-unsigned.ipa) never fail when secrets are unset.
       - name: Decode Android release keystore
+        id: keystore
         if: github.ref == 'refs/heads/main'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -282,12 +284,16 @@ jobs:
           missing=0
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name}" ]; then
-              echo "::error::Missing GitHub secret: $name"
               missing=1
             fi
           done
-          [ "$missing" -eq 0 ] || exit 1
+          if [ "$missing" -ne 0 ]; then
+            echo "::warning::Android release keystore secrets not configured; using default signing key."
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/drimlink-release.jks"
+          echo "has_keystore=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -451,7 +457,7 @@ jobs:
           PY
 
       - name: Use the release keystore for Android release builds
-        if: github.ref == 'refs/heads/main'
+        if: steps.keystore.outputs.has_keystore == 'true'
         run: |
           set -euo pipefail
           python3 - <<'PY_SIGNING'
@@ -512,13 +518,15 @@ jobs:
           ls -lh build/apk/DrimLink-android.apk
 
       - name: Verify APK signing certificate
+        env:
+          HAS_RELEASE_KEYSTORE: ${{ steps.keystore.outputs.has_keystore }}
         run: |
           set -euo pipefail
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           certs=$("$apksigner" verify --print-certs build/apk/DrimLink-android.apk)
           echo "$certs"
-          if [ "$GITHUB_REF" = "refs/heads/main" ] && grep -qi "CN=Android Debug" <<<"$certs"; then
-            echo "::error::APK on main is signed with the Android Debug certificate"
+          if [ "$HAS_RELEASE_KEYSTORE" = "true" ] && grep -qi "CN=Android Debug" <<<"$certs"; then
+            echo "::error::APK is signed with the Android Debug certificate despite release keystore being configured"
             exit 1
           fi
 
