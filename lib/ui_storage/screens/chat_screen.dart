@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1275,6 +1275,8 @@ class _ChatScreenState extends State<ChatScreen>
             : const <({String nickname, Uint8List? avatarBytes})>[];
 
         final activeWallpaper = chatAppearance.wallpaper;
+        final headerTopInset =
+            MediaQuery.paddingOf(context).top + kToolbarHeight;
 
         return Stack(
           children: [
@@ -1299,9 +1301,32 @@ class _ChatScreenState extends State<ChatScreen>
               ),
               child: Scaffold(
           backgroundColor: finish.canvasColor,
+          extendBodyBehindAppBar: true,
           appBar: AppBar(
-            backgroundColor: finish.canvasColor,
-            titleSpacing: 0,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            automaticallyImplyLeading: false,
+            leadingWidth: Navigator.canPop(context) ? 62 : 16,
+            leading: Navigator.canPop(context)
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: Center(
+                      child: _FrostedHeaderIconButton(
+                        icon: Icons.arrow_back_ios_new_rounded,
+                        iconSize: 17,
+                        reduceTransparency:
+                            widget.controller.reduceTransparency,
+                        tooltip: MaterialLocalizations.of(context)
+                            .backButtonTooltip,
+                        onTap: () => Navigator.of(context).maybePop(),
+                      ),
+                    ),
+                  )
+                : null,
+            titleSpacing: Navigator.canPop(context) ? 4 : 16,
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isGroup
@@ -1343,6 +1368,12 @@ class _ChatScreenState extends State<ChatScreen>
                             fontWeight: FontWeight.w600,
                             letterSpacing: -0.2,
                             color: DrimColors.inkPrimary,
+                            shadows: [
+                              Shadow(
+                                color: Color(0x88000000),
+                                blurRadius: 8,
+                              ),
+                            ],
                           ),
                         ),
                         Row(
@@ -1370,7 +1401,13 @@ class _ChatScreenState extends State<ChatScreen>
                                       : FontWeight.w400,
                                   color: isOnline
                                       ? DrimColors.signalLive
-                                      : DrimColors.inkMuted,
+                                      : DrimColors.inkSecondary,
+                                  shadows: const [
+                                    Shadow(
+                                      color: Color(0x88000000),
+                                      blurRadius: 6,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -1383,62 +1420,60 @@ class _ChatScreenState extends State<ChatScreen>
               ),
             ),
             actions: [
-              if (widget.isGroup)
-                IconButton(
-                  tooltip: l10n.detailsTitle,
-                  icon: const Icon(
-                    Icons.more_horiz_rounded,
-                    size: 24,
-                    color: DrimColors.inkPrimary,
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Center(
+                  child: _FrostedHeaderIconButton(
+                    icon: widget.isGroup
+                        ? Icons.more_horiz_rounded
+                        : Icons.info_outline_rounded,
+                    iconSize: widget.isGroup ? 21 : 19,
+                    reduceTransparency: widget.controller.reduceTransparency,
+                    tooltip: l10n.detailsTitle,
+                    onTap: widget.isGroup
+                        ? () =>
+                            _showGroupMenuSheet(context, finish, imageMessages)
+                        : () =>
+                            _showDetailsSheet(context, finish, imageMessages),
                   ),
-                  onPressed: () =>
-                      _showGroupMenuSheet(context, finish, imageMessages),
-                )
-              else
-                IconButton(
-                  tooltip: l10n.detailsTitle,
-                  icon: const Icon(
-                    Icons.info_outline_rounded,
-                    size: 21,
-                    color: DrimColors.inkSecondary,
-                  ),
-                  onPressed: () =>
-                      _showDetailsSheet(context, finish, imageMessages),
                 ),
-              const SizedBox(width: 4),
+              ),
             ],
           ),
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: Listener(
-                onPointerDown: _onPointerDownForKeyboard,
-                onPointerMove: (e) => _onPointerMoveForKeyboard(e, context),
-                onPointerUp: (e) => _onPointerEndForKeyboard(e.pointer),
-                onPointerCancel: (e) => _onPointerEndForKeyboard(e.pointer),
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: (activeWallpaper == DrimChatWallpaper.pureOled &&
-                              (chatAppearance.customWallpaperPath == null ||
-                                  chatAppearance.customWallpaperPath!.isEmpty))
-                          ? DrimThemeAtmosphere(
-                              finish: finish,
-                              reduceMotion: widget.controller.reduceMotion,
-                              intensity: 0.35,
-                            )
-                          : DrimChatWallpaperBackdrop(
-                              wallpaper: activeWallpaper,
-                              accent: finish.accent,
-                              reduceMotion: widget.controller.reduceMotion,
-                              blurEnabled: chatAppearance.wallpaperBlur,
-                              dimLevel: chatAppearance.wallpaperDim,
-                              customImagePath:
-                                  chatAppearance.customWallpaperPath,
-                            ),
-                    ),
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: (activeWallpaper == DrimChatWallpaper.pureOled &&
+                        (chatAppearance.customWallpaperPath == null ||
+                            chatAppearance.customWallpaperPath!.isEmpty))
+                    ? DrimThemeAtmosphere(
+                        finish: finish,
+                        reduceMotion: widget.controller.reduceMotion,
+                        intensity: 0.35,
+                      )
+                    : DrimChatWallpaperBackdrop(
+                        wallpaper: activeWallpaper,
+                        accent: finish.accent,
+                        reduceMotion: widget.controller.reduceMotion,
+                        blurEnabled: chatAppearance.wallpaperBlur,
+                        dimLevel: chatAppearance.wallpaperDim,
+                        customImagePath: chatAppearance.customWallpaperPath,
+                      ),
+              ),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Listener(
+                    onPointerDown: _onPointerDownForKeyboard,
+                    onPointerMove: (e) => _onPointerMoveForKeyboard(e, context),
+                    onPointerUp: (e) => _onPointerEndForKeyboard(e.pointer),
+                    onPointerCancel: (e) => _onPointerEndForKeyboard(e.pointer),
+                    child: Stack(
+                      children: [
                     Column(
                       children: [
+                        if (txProgress != null || _searchMode)
+                          SizedBox(height: headerTopInset),
                         if (txProgress != null)
                           LinearProgressIndicator(
                             value: txProgress,
@@ -1613,17 +1648,26 @@ class _ChatScreenState extends State<ChatScreen>
                                   chatTitle: liveTitle,
                                 );
                               },
-                              child: messages.isEmpty
-                                  ? _buildEmptyChat(gutter)
-                                  : ListView.builder(
-                                    controller: _scrollCtrl,
-                                    reverse: true,
-                                    keyboardDismissBehavior:
-                                        ScrollViewKeyboardDismissBehavior.manual,
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: gutter,
-                                      vertical: 14,
-                                    ),
+                                child: messages.isEmpty
+                                    ? Padding(
+                                        padding: EdgeInsets.only(
+                                          top: headerTopInset,
+                                        ),
+                                        child: _buildEmptyChat(gutter),
+                                      )
+                                    : ListView.builder(
+                                      controller: _scrollCtrl,
+                                      reverse: true,
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior.manual,
+                                      padding: EdgeInsets.fromLTRB(
+                                        gutter,
+                                        _searchMode
+                                            ? 12
+                                            : headerTopInset + 16,
+                                        gutter,
+                                        14,
+                                      ),
                                     itemCount: messages.length,
                                     findChildIndexCallback: (Key key) {
                                       if (key is ValueKey<String>) {
@@ -2427,6 +2471,20 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
               ),
             ),
+          ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: _ProgressiveChatHeaderVeil(
+                    topInset: headerTopInset,
+                    tintColor: finish.canvasColor,
+                    reduceTransparency: widget.controller.reduceTransparency,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
             ),
@@ -5435,6 +5493,139 @@ class _DoubleTapHeartWrapperState extends State<_DoubleTapHeartWrapper>
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// iOS 26 / Instagram DM circular frosted header button (`<`, `(i)`, `...`).
+class _FrostedHeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final double iconSize;
+  final bool reduceTransparency;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _FrostedHeaderIconButton({
+    required this.icon,
+    required this.iconSize,
+    this.reduceTransparency = false,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Container(
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: reduceTransparency
+            ? DrimColors.surfaceRaised
+            : Colors.white.withAlpha(22),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Colors.white.withAlpha(38),
+          width: 0.75,
+        ),
+      ),
+      child: Icon(
+        icon,
+        size: iconSize,
+        color: DrimColors.inkPrimary,
+      ),
+    );
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: reduceTransparency
+                ? pill
+                : ClipOval(
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                      child: pill,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Progressive frosted blur + smooth vertical fade behind the floating chat header.
+///
+/// Sits above the scrolling messages/photos and below the transparent [AppBar],
+/// so photos and messages melt softly into blur with zero hard cutoff line.
+class _ProgressiveChatHeaderVeil extends StatelessWidget {
+  final double topInset;
+  final Color tintColor;
+  final bool reduceTransparency;
+
+  const _ProgressiveChatHeaderVeil({
+    required this.topInset,
+    required this.tintColor,
+    required this.reduceTransparency,
+  });
+
+  Widget _blurBand(double height, double sigma) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: height,
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalHeight = topInset + 34.0;
+    return SizedBox(
+      height: totalHeight,
+      child: Stack(
+        children: [
+          if (!reduceTransparency) ...[
+            _blurBand(topInset + 22.0, 1.5),
+            _blurBand(topInset + 8.0, 3.5),
+            _blurBand(topInset * 0.90, 7.0),
+            _blurBand(topInset * 0.62, 12.0),
+          ],
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.36, 0.58, 0.76, 0.90, 1.0],
+                  colors: [
+                    tintColor.withAlpha(reduceTransparency ? 250 : 238),
+                    tintColor.withAlpha(reduceTransparency ? 235 : 204),
+                    tintColor.withAlpha(reduceTransparency ? 185 : 148),
+                    tintColor.withAlpha(reduceTransparency ? 105 : 76),
+                    tintColor.withAlpha(reduceTransparency ? 32 : 22),
+                    tintColor.withAlpha(0),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
